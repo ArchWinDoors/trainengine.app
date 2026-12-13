@@ -271,4 +271,77 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(finishRes.statusCode, 200);
     assert.equal(finishRes.json().session.status, "completed");
   });
+
+  it("toggles Maintenance Mode Light Switch (503 for public/clients, bypass for Platform Admin) and renders branded 404", async () => {
+    const adminLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "trainengine.app" },
+      payload: { email: "admin@trainengine.app", password: "ChangeMe123!" },
+    });
+    const adminCookie = adminLogin.headers["set-cookie"] as string;
+
+    // 1. Flip Maintenance Light Switch ON
+    const enableRes = await app.inject({
+      method: "PUT",
+      url: "/api/platform/maintenance",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { enabled: true, message: "Upgrading Postgres indexes — back in 5 minutes." },
+    });
+    assert.equal(enableRes.statusCode, 200);
+    assert.equal(enableRes.json().maintenance.enabled, true);
+
+    // 2. Public visitor on Apex domain receives HTTP 503 with branded maintenance HTML & admin dialog
+    const maintHtml = await app.inject({
+      method: "GET",
+      url: "/",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(maintHtml.statusCode, 503);
+    assert.match(maintHtml.body, /Upgrading Postgres indexes/);
+    assert.match(maintHtml.body, /id="maint-admin-dialog"/);
+
+    // 3. Non-admin API call gets 503 JSON
+    const blockedApi = await app.inject({
+      method: "GET",
+      url: "/api/client/home",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(blockedApi.statusCode, 503);
+    assert.equal(blockedApi.json().maintenance, true);
+
+    // 4. Platform Admin still bypasses maintenance mode to manage the platform
+    const adminCheck = await app.inject({
+      method: "GET",
+      url: "/api/platform/trainers",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(adminCheck.statusCode, 200);
+
+    // 5. Flip Maintenance Light Switch OFF — traffic resumes immediately
+    const disableRes = await app.inject({
+      method: "PUT",
+      url: "/api/platform/maintenance",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { enabled: false },
+    });
+    assert.equal(disableRes.statusCode, 200);
+    assert.equal(disableRes.json().maintenance.enabled, false);
+
+    const liveRes = await app.inject({
+      method: "GET",
+      url: "/",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(liveRes.statusCode, 200);
+
+    // 6. Unknown domain serves branded HTTP 404 page
+    const notFoundHtml = await app.inject({
+      method: "GET",
+      url: "/nonexistent",
+      headers: { "x-dev-host": "unlinked-domain.example.com" },
+    });
+    assert.equal(notFoundHtml.statusCode, 404);
+    assert.match(notFoundHtml.body, /ERR 404/);
+  });
 });
