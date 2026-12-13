@@ -254,10 +254,16 @@ export function PlatformDashboardPage() {
                     <td className="py-4 px-4">
                       <div className="flex flex-col gap-1">
                         {t.domains.map((d) => (
-                          <span key={d.hostname} className="font-mono text-xs text-on-surface-secondary">
+                          <a
+                            key={d.hostname}
+                            href={`https://${d.hostname}/login`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono text-xs text-on-surface-secondary hover:text-primary underline-offset-2 hover:underline"
+                          >
                             {d.hostname}{" "}
                             <span className="text-[10px] text-primary uppercase">({d.verificationStatus})</span>
-                          </span>
+                          </a>
                         ))}
                       </div>
                     </td>

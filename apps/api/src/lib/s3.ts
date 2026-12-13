@@ -11,6 +11,7 @@ function getS3Client(): S3Client | null {
   if (!s3Client) {
     s3Client = new S3Client({
       region: config.AWS_REGION,
+      ...(config.S3_ENDPOINT ? { endpoint: config.S3_ENDPOINT } : {}),
       credentials: {
         accessKeyId: config.AWS_ACCESS_KEY_ID,
         secretAccessKey: config.AWS_SECRET_ACCESS_KEY,

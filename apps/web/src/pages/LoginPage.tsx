@@ -58,9 +58,9 @@ export function LoginPage() {
   }
 
   return (
-    <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-8 flex flex-col justify-between gap-6">
+    <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-10 flex flex-col justify-center gap-6">
       {/* Top Brand Header */}
-      <div className="flex flex-col items-center text-center gap-3 pt-4">
+      <div className="flex flex-col items-center text-center gap-3">
         {isPlatform ? (
           <img
             src="/brand/trainengine-dark.jpeg"
@@ -282,7 +282,7 @@ export function LoginPage() {
       </section>
 
       {tenant?.showPoweredBy !== false && (
-        <footer className="flex items-center justify-center gap-1.5 pb-2 text-xs">
+        <footer className="flex items-center justify-center gap-1.5 pt-2 text-xs">
           <span className="text-on-surface-secondary">Powered by</span>
           <span className="font-semibold text-on-surface">TrainEngine</span>
         </footer>

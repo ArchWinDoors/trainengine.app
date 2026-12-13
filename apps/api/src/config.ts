@@ -47,8 +47,9 @@ const EnvSchema = z.object({
     .default("false"),
 
   MEDIA_CDN_BASE_URL: z.string().default("https://cdn.trainengine.app"),
-  AWS_REGION: z.string().default("ap-southeast-2"),
-  S3_MEDIA_BUCKET: z.string().default("trainengine-media-prod"),
+  AWS_REGION: z.string().default("auto"),
+  S3_ENDPOINT: z.string().optional().default(""),
+  S3_MEDIA_BUCKET: z.string().default("trainengine-media"),
   AWS_ACCESS_KEY_ID: z.string().optional().default(""),
   AWS_SECRET_ACCESS_KEY: z.string().optional().default(""),
 
