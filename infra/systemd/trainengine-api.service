@@ -7,9 +7,9 @@ Wants=network-online.target
 Type=simple
 User=trainengine
 Group=trainengine
-WorkingDirectory=/opt/trainengine/apps/api
-EnvironmentFile=/opt/trainengine/.env
-ExecStart=/usr/bin/node /opt/trainengine/apps/api/dist/server.js
+WorkingDirectory=/var/www/trainengine.app/apps/api
+EnvironmentFile=/var/www/trainengine.app/.env
+ExecStart=/usr/bin/node /var/www/trainengine.app/apps/api/dist/server.js
 Restart=always
 RestartSec=3
 

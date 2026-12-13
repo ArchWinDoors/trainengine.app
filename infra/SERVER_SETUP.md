@@ -17,9 +17,9 @@ sudo apt install -y nodejs
 Create the dedicated non-root system user and directories:
 
 ```bash
-sudo useradd --system --shell /usr/sbin/nologin --create-home --home-dir /opt/trainengine trainengine
-sudo mkdir -p /var/www/trainengine/dist /var/www/certbot /etc/nginx/conf.d/trainengine-custom-domains /var/data/trainengine/uploads/public /var/data/trainengine/uploads/private /var/backups/trainengine
-sudo chown -R trainengine:trainengine /opt/trainengine /var/www/trainengine /var/data/trainengine
+sudo useradd --system --shell /usr/sbin/nologin --create-home --home-dir /var/www/trainengine.app trainengine
+sudo mkdir -p /var/www/trainengine.app /var/www/certbot /etc/nginx/conf.d/trainengine-custom-domains /var/data/trainengine/uploads/public /var/data/trainengine/uploads/private /var/backups/trainengine
+sudo chown -R trainengine:trainengine /var/www/trainengine.app /var/data/trainengine
 ```
 
 ---
@@ -33,7 +33,7 @@ sudo -u postgres psql \
   -v ON_ERROR_STOP=1 \
   -v migrator_pw=REPLACE_WITH_STRONG_MIGRATOR_PW \
   -v app_pw=REPLACE_WITH_STRONG_APP_PW \
-  -f /opt/trainengine/infra/postgres/init-roles.sql
+  -f /var/www/trainengine.app/infra/postgres/init-roles.sql
 ```
 
 Verify `trainengine_app` is strictly non-superuser and cannot bypass Row-Level Security:
@@ -48,7 +48,7 @@ sudo -u postgres psql -c "\du trainengine_*"
 ## 3. Configure `.env`, Build, Migrate & Seed
 
 ```bash
-cd /opt/trainengine
+cd /var/www/trainengine.app
 cp .env.example .env
 # Edit .env with your Postgres passwords, generated 64-char secrets (openssl rand -hex 32),
 # Google/Apple OAuth keys, and AWS S3/CloudFront values.
@@ -71,7 +71,7 @@ npm run db:seed
 ## 4. Enable the Systemd API Service
 
 ```bash
-sudo cp /opt/trainengine/infra/systemd/trainengine-api.service /etc/systemd/system/
+sudo cp /var/www/trainengine.app/infra/systemd/trainengine-api.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now trainengine-api
 sudo systemctl status trainengine-api
@@ -117,11 +117,10 @@ sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
 sudo certbot renew --dry-run
 ```
 
-### Install Nginx Config & Deploy Built React Assets
+### Install Nginx Config
 ```bash
-sudo cp -r /opt/trainengine/apps/web/dist/* /var/www/trainengine/dist/
-sudo cp /opt/trainengine/infra/nginx/snippets/trainengine-common.conf /etc/nginx/snippets/
-sudo cp /opt/trainengine/infra/nginx/trainengine.conf /etc/nginx/sites-available/
+sudo cp /var/www/trainengine.app/infra/nginx/snippets/trainengine-common.conf /etc/nginx/snippets/
+sudo cp /var/www/trainengine.app/infra/nginx/trainengine.conf /etc/nginx/sites-available/
 sudo ln -sf /etc/nginx/sites-available/trainengine.conf /etc/nginx/sites-enabled/trainengine.conf
 sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
@@ -131,8 +130,8 @@ sudo nginx -t && sudo systemctl reload nginx
 Once the trainer adds their custom domain in **Brand & Domain** and points their DNS `CNAME` to `proxy.trainengine.app` (or `A` record to your server IP), run one zero-downtime command:
 
 ```bash
-sudo chmod +x /opt/trainengine/infra/scripts/provision-custom-domain-ssl.sh
-sudo /opt/trainengine/infra/scripts/provision-custom-domain-ssl.sh app.coachsarah.com ops@trainengine.app
+sudo chmod +x /var/www/trainengine.app/infra/scripts/provision-custom-domain-ssl.sh
+sudo /var/www/trainengine.app/infra/scripts/provision-custom-domain-ssl.sh app.coachsarah.com ops@trainengine.app
 ```
 
 This issues a Let's Encrypt certificate via `/var/www/certbot`, writes a minimal TLS server block in `/etc/nginx/conf.d/trainengine-custom-domains/app.coachsarah.com.conf` (sharing the same single React build & Fastify backend), validates `nginx -t`, reloads Nginx, and auto-renews via `certbot.timer`.
@@ -154,8 +153,8 @@ This issues a Let's Encrypt certificate via `/var/www/certbot`, writes a minimal
 ## 7. Daily Backups
 
 ```bash
-chmod +x /opt/trainengine/infra/scripts/backup-postgres.sh
+chmod +x /var/www/trainengine.app/infra/scripts/backup-postgres.sh
 sudo crontab -e
 # Add:
-# 0 3 * * * /opt/trainengine/infra/scripts/backup-postgres.sh >> /var/log/trainengine-backup.log 2>&1
+# 0 3 * * * /var/www/trainengine.app/infra/scripts/backup-postgres.sh >> /var/log/trainengine-backup.log 2>&1
 ```

@@ -2,7 +2,7 @@
 # ============================================================
 # Daily compressed PostgreSQL backup for Train Engine
 # Add to root or postgres crontab:
-#   0 3 * * * /opt/trainengine/infra/scripts/backup-postgres.sh >> /var/log/trainengine-backup.log 2>&1
+#   0 3 * * * /var/www/trainengine.app/infra/scripts/backup-postgres.sh >> /var/log/trainengine-backup.log 2>&1
 # ============================================================
 set -euo pipefail
 
