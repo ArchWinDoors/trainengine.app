@@ -18,7 +18,7 @@ Create the dedicated non-root system user and directories:
 
 ```bash
 sudo useradd --system --shell /usr/sbin/nologin --create-home --home-dir /opt/trainengine trainengine
-sudo mkdir -p /var/www/trainengine/dist /var/data/trainengine/uploads/public /var/data/trainengine/uploads/private /var/backups/trainengine
+sudo mkdir -p /var/www/trainengine/dist /var/www/certbot /etc/nginx/conf.d/trainengine-custom-domains /var/data/trainengine/uploads/public /var/data/trainengine/uploads/private /var/backups/trainengine
 sudo chown -R trainengine:trainengine /opt/trainengine /var/www/trainengine /var/data/trainengine
 ```
 
@@ -93,17 +93,33 @@ curl -s http://127.0.0.1:4000/api/health
 | `A` | `proxy` | `<SERVER_IP>` | CNAME target for trainer custom domains |
 | `CNAME` | `cdn` | `<CLOUDFRONT_DOMAIN>` | CloudFront Exercise Library (`cdn.trainengine.app`) |
 
-### Issue Wildcard SSL Certificate (`trainengine.app` + `*.trainengine.app`)
+### Issue Wildcard SSL Certificate via Certbot (`trainengine.app` + `*.trainengine.app`)
+This single certificate covers `trainengine.app`, `www.trainengine.app`, `auth.trainengine.app`, and **all** trainer subdomains (`*.trainengine.app`):
+
 ```bash
+# Using Cloudflare DNS plugin (or swap for your DNS provider's certbot plugin / --manual --preferred-challenges dns)
 sudo certbot certonly \
   --dns-cloudflare \
   --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
+  --email ops@trainengine.app \
+  --agree-tos \
   -d trainengine.app \
   -d '*.trainengine.app'
 ```
 
-### Install Nginx Config
+### Enable Automatic Nginx Reload on Certbot Renewal
 ```bash
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh > /dev/null <<'EOF'
+#!/usr/bin/env bash
+nginx -t && systemctl reload nginx
+EOF
+sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+sudo certbot renew --dry-run
+```
+
+### Install Nginx Config & Deploy Built React Assets
+```bash
+sudo cp -r /opt/trainengine/apps/web/dist/* /var/www/trainengine/dist/
 sudo cp /opt/trainengine/infra/nginx/snippets/trainengine-common.conf /etc/nginx/snippets/
 sudo cp /opt/trainengine/infra/nginx/trainengine.conf /etc/nginx/sites-available/
 sudo ln -sf /etc/nginx/sites-available/trainengine.conf /etc/nginx/sites-enabled/trainengine.conf
@@ -111,9 +127,15 @@ sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-### Custom Trainer Domains (`app.coachsarah.com`)
-- **Option A (Cloudflare for SaaS — Recommended)**: Enable Custom Hostnames pointing to `proxy.trainengine.app`, install your Cloudflare Origin Certificate at `/etc/nginx/ssl/cloudflare-origin.pem` & `.key`, and keep the Nginx config above as-is.
-- **Option B (100% Self-Hosted via Caddy On-Demand TLS)**: Install Caddy with `infra/caddy/Caddyfile` (which validates domains live against `http://127.0.0.1:4000/api/internal/verify-domain`) and listen Nginx on `127.0.0.1:8080`.
+### Provisioning Certbot SSL for a Trainer's Custom Domain (`app.coachsarah.com`)
+Once the trainer adds their custom domain in **Brand & Domain** and points their DNS `CNAME` to `proxy.trainengine.app` (or `A` record to your server IP), run one zero-downtime command:
+
+```bash
+sudo chmod +x /opt/trainengine/infra/scripts/provision-custom-domain-ssl.sh
+sudo /opt/trainengine/infra/scripts/provision-custom-domain-ssl.sh app.coachsarah.com ops@trainengine.app
+```
+
+This issues a Let's Encrypt certificate via `/var/www/certbot`, writes a minimal TLS server block in `/etc/nginx/conf.d/trainengine-custom-domains/app.coachsarah.com.conf` (sharing the same single React build & Fastify backend), validates `nginx -t`, reloads Nginx, and auto-renews via `certbot.timer`.
 
 ---
 
