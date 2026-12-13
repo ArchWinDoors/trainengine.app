@@ -1,0 +1,28 @@
+[Unit]
+Description=Train Engine White-Label API (Fastify + PostgreSQL)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trainengine
+Group=trainengine
+WorkingDirectory=/opt/trainengine/apps/api
+EnvironmentFile=/opt/trainengine/.env
+ExecStart=/usr/bin/node /opt/trainengine/apps/api/dist/server.js
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/data/trainengine/uploads
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trainengine-api
+
+[Install]
+WantedBy=multi-user.target

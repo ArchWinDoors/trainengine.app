@@ -1,0 +1,768 @@
+import {
+  buildYouTubeEmbedUrl,
+  buildYouTubeThumbnailUrl,
+  CreateCheckInTemplateSchema,
+  CreateClientInviteSchema,
+  CreateCoachNoteSchema,
+  CreateExerciseSchema,
+  CreateHabitSchema,
+  deriveBrandTokens,
+  HostnameSchema,
+  parseYouTubeInput,
+  UpdateBrandingSchema,
+  UpsertTrainerExerciseOverrideSchema,
+  UpsertWorkoutSchemaSchema,
+} from "@trainengine/shared";
+import dns from "node:dns/promises";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { config } from "../config.js";
+import { withRlsTx } from "../db/pool.js";
+import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
+import { resolveCdnUrl } from "../lib/s3.js";
+import { requireRole } from "../middleware/auth.js";
+import { invalidateTenantCache } from "../middleware/tenant.js";
+
+export async function registerTrainerRoutes(app: FastifyInstance) {
+  const trainerOnly = { preHandler: [requireRole("trainer")] };
+
+  // ============================================================
+  // 1. OVERVIEW DASHBOARD KPIs & ATTENTION QUEUE
+  // ============================================================
+  app.get("/api/trainer/overview", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const data = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const [clients, workouts7d, pendingCheckins, recentSessions] = await Promise.all([
+        db.query<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM users WHERE trainer_id = $1 AND role = 'client' AND is_active = TRUE`,
+          [trainerId]
+        ),
+        db.query<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM workout_sessions
+           WHERE trainer_id = $1 AND status = 'completed' AND completed_at >= now() - interval '7 days'`,
+          [trainerId]
+        ),
+        db.query(
+          `SELECT cs.id, cs.client_id, u.full_name AS client_name, u.avatar_url,
+                  ct.title AS template_title, cs.submitted_date, cs.needs_attention, cs.answers, cs.created_at
+           FROM checkin_submissions cs
+           JOIN users u ON u.id = cs.client_id
+           JOIN checkin_templates ct ON ct.id = cs.template_id
+           WHERE cs.trainer_id = $1 AND cs.reviewed_at IS NULL
+           ORDER BY cs.needs_attention DESC, cs.created_at DESC
+           LIMIT 20`,
+          [trainerId]
+        ),
+        db.query(
+          `SELECT ws.id, ws.client_id, u.full_name AS client_name, ws.routine_title,
+                  ws.duration_seconds, ws.completed_at
+           FROM workout_sessions ws
+           JOIN users u ON u.id = ws.client_id
+           WHERE ws.trainer_id = $1 AND ws.status = 'completed'
+           ORDER BY ws.completed_at DESC
+           LIMIT 10`,
+          [trainerId]
+        ),
+      ]);
+      return {
+        kpis: {
+          activeClients: clients.rows[0].count,
+          workoutsLogged7d: workouts7d.rows[0].count,
+          pendingCheckins: pendingCheckins.rows.length,
+          attentionFlags: pendingCheckins.rows.filter((r) => r.needs_attention).length,
+        },
+        pendingCheckins: pendingCheckins.rows,
+        recentActivity: recentSessions.rows,
+      };
+    });
+    return reply.send(data);
+  });
+
+  // ============================================================
+  // 2. CLIENTS DIRECTORY, INVITES & CLIENT 360° WORKSPACE
+  // ============================================================
+  app.get("/api/trainer/clients", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const rows = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const [clients, invites] = await Promise.all([
+        db.query(
+          `SELECT
+             u.id, u.email, u.full_name, u.avatar_url, u.is_active, u.last_login_at, u.created_at,
+             p.goal_summary,
+             (SELECT MAX(completed_at) FROM workout_sessions ws WHERE ws.client_id = u.id AND ws.status = 'completed') AS last_workout_at,
+             (SELECT COUNT(*)::int FROM checkin_submissions cs WHERE cs.client_id = u.id AND cs.reviewed_at IS NULL) AS unread_checkins,
+             (SELECT COUNT(*)::int FROM client_workout_assignments a WHERE a.client_id = u.id AND a.is_active) AS active_routines
+           FROM users u
+           LEFT JOIN client_profiles p ON p.user_id = u.id
+           WHERE u.trainer_id = $1 AND u.role = 'client'
+           ORDER BY u.created_at DESC`,
+          [trainerId]
+        ),
+        db.query(
+          `SELECT id, email, full_name, expires_at, created_at
+           FROM client_invites
+           WHERE trainer_id = $1 AND accepted_at IS NULL AND expires_at > now()
+           ORDER BY created_at DESC`,
+          [trainerId]
+        ),
+      ]);
+      return { clients: clients.rows, pendingInvites: invites.rows };
+    });
+    return reply.send(rows);
+  });
+
+  app.post("/api/trainer/clients/invite", trainerOnly, async (req, reply) => {
+    const parsed = CreateClientInviteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid invite payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const rawToken = generateOpaqueToken(24);
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + 7 * 86_400_000);
+
+    const invite = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO client_invites (trainer_id, email, full_name, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, email, full_name, expires_at`,
+        [trainerId, parsed.data.email.toLowerCase(), parsed.data.fullName ?? null, tokenHash, expiresAt]
+      );
+      return res.rows[0];
+    });
+
+    const proto = config.NODE_ENV === "production" ? "https" : "http";
+    const host = req.tenant?.hostname ?? config.PLATFORM_DOMAIN;
+    return reply.code(201).send({
+      invite,
+      inviteUrl: `${proto}://${host}/invite/${rawToken}`,
+    });
+  });
+
+  app.get<{ Params: { clientId: string } }>("/api/trainer/clients/:clientId/360", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const { clientId } = req.params;
+
+    const data = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const clientRes = await db.query(
+        `SELECT u.id, u.email, u.full_name, u.avatar_url, u.last_login_at, u.created_at,
+                p.sex, p.height_cm, p.date_of_birth, p.timezone, p.goal_summary
+         FROM users u
+         LEFT JOIN client_profiles p ON p.user_id = u.id
+         WHERE u.id = $1 AND u.trainer_id = $2 AND u.role = 'client'`,
+        [clientId, trainerId]
+      );
+      if (clientRes.rowCount === 0) return null;
+
+      const [assignments, sessions, habits, checkins, notes, steps] = await Promise.all([
+        db.query(
+          `SELECT a.id, a.schema_id, a.schedule_days, a.is_active, ws.title, ws.workout_notes
+           FROM client_workout_assignments a
+           JOIN workout_schemas ws ON ws.id = a.schema_id
+           WHERE a.client_id = $1 ORDER BY a.sort_order ASC`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT id, routine_title, status, started_at, completed_at, duration_seconds
+           FROM workout_sessions WHERE client_id = $1 ORDER BY started_at DESC LIMIT 15`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT h.*, (
+             SELECT COUNT(*)::int FROM habit_logs hl
+             WHERE hl.habit_id = h.id AND hl.completed = TRUE AND hl.logged_date >= CURRENT_DATE - 6
+           ) AS completed_last_7d
+           FROM client_habits h WHERE h.client_id = $1 AND h.is_active = TRUE`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT cs.*, ct.title AS template_title
+           FROM checkin_submissions cs
+           JOIN checkin_templates ct ON ct.id = cs.template_id
+           WHERE cs.client_id = $1 ORDER BY cs.created_at DESC LIMIT 10`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT cn.*, u.full_name AS author_name
+           FROM coach_notes cn JOIN users u ON u.id = cn.author_id
+           WHERE cn.client_id = $1 ORDER BY cn.is_pinned DESC, cn.created_at DESC LIMIT 20`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT logged_date, steps FROM step_logs
+           WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
+          [clientId]
+        ),
+      ]);
+
+      return {
+        client: clientRes.rows[0],
+        assignments: assignments.rows,
+        recentSessions: sessions.rows,
+        habits: habits.rows,
+        checkins: checkins.rows,
+        notes: notes.rows,
+        steps: steps.rows,
+      };
+    });
+
+    if (!data) return reply.code(404).send({ error: "Client not found" });
+    return reply.send(data);
+  });
+
+  // Post a Coach Note / Progress Update to a client
+  app.post<{ Params: { clientId: string } }>("/api/trainer/clients/:clientId/notes", trainerOnly, async (req, reply) => {
+    const parsed = CreateCoachNoteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid note payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const note = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO coach_notes (trainer_id, client_id, author_id, title, body, is_pinned)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *`,
+        [
+          trainerId,
+          req.params.clientId,
+          req.authUser!.id,
+          parsed.data.title ?? null,
+          parsed.data.body,
+          parsed.data.isPinned,
+        ]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ note });
+  });
+
+  // Assign pre-defined Workout Schemas to a client
+  app.put<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/assignments",
+    trainerOnly,
+    async (req, reply) => {
+      const schema = z.object({
+        assignments: z.array(
+          z.object({
+            schemaId: z.string().uuid(),
+            scheduleDays: z.array(z.number().int().min(1).max(7)).optional(),
+            sortOrder: z.number().int().min(0).default(0),
+          })
+        ),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid assignments payload" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const { clientId } = req.params;
+
+      await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        await db.query(
+          `UPDATE client_workout_assignments SET is_active = FALSE WHERE client_id = $1 AND trainer_id = $2`,
+          [clientId, trainerId]
+        );
+        for (const [idx, a] of parsed.data.assignments.entries()) {
+          await db.query(
+            `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, schedule_days, sort_order, is_active)
+             VALUES ($1, $2, $3, $4, $5, TRUE)`,
+            [trainerId, clientId, a.schemaId, a.scheduleDays ?? null, a.sortOrder ?? idx]
+          );
+        }
+      });
+      return reply.send({ ok: true });
+    }
+  );
+
+  // Assign a Habit / Daily Goal to a client
+  app.post<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/habits",
+    trainerOnly,
+    async (req, reply) => {
+      const parsed = CreateHabitSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid habit payload", details: parsed.error.flatten() });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const habit = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query(
+          `INSERT INTO client_habits (trainer_id, client_id, title, icon_key, target_value, unit, frequency, coach_note)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           RETURNING *`,
+          [
+            trainerId,
+            req.params.clientId,
+            parsed.data.title,
+            parsed.data.iconKey,
+            parsed.data.targetValue,
+            parsed.data.unit,
+            parsed.data.frequency,
+            parsed.data.coachNote ?? null,
+          ]
+        );
+        return res.rows[0];
+      });
+      return reply.code(201).send({ habit });
+    }
+  );
+
+  // ============================================================
+  // 3. EXERCISE LIBRARY + TRAINER YOUTUBE TECHNIQUE OVERRIDES
+  // ============================================================
+  app.get("/api/trainer/exercises", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const exercises = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `SELECT e.*,
+                o.youtube_video_id AS override_yt_id,
+                o.youtube_start_sec AS override_yt_start,
+                o.default_coach_cue AS override_coach_cue
+         FROM exercises e
+         LEFT JOIN trainer_exercise_overrides o
+           ON o.exercise_id = e.id AND o.trainer_id = $1
+         ORDER BY (e.trainer_id IS NULL) ASC, e.name ASC`,
+        [trainerId]
+      );
+      return res.rows.map((r) => {
+        const ytId = r.override_yt_id ?? r.youtube_video_id ?? null;
+        const ytStart = r.override_yt_start ?? r.youtube_start_sec ?? null;
+        return {
+          id: r.id,
+          isGlobal: r.trainer_id === null,
+          slug: r.slug,
+          name: r.name,
+          category: r.category,
+          primaryMuscles: r.primary_muscles,
+          secondaryMuscles: r.secondary_muscles,
+          equipment: r.equipment,
+          thumbnailUrl: resolveCdnUrl(r.thumbnail_key),
+          posterUrl: resolveCdnUrl(r.poster_key),
+          demoVideoUrl: resolveCdnUrl(r.demo_video_key),
+          demoVideoWebmUrl: resolveCdnUrl(r.demo_video_webm_key),
+          techniqueVideo: ytId
+            ? {
+                youtubeVideoId: ytId,
+                startSec: ytStart,
+                thumbnailUrl: buildYouTubeThumbnailUrl(ytId),
+                embedUrl: buildYouTubeEmbedUrl(ytId, ytStart),
+              }
+            : null,
+          defaultCoachCue: r.override_coach_cue ?? null,
+          instructions: r.instructions,
+          defaultMetrics: r.default_metrics,
+        };
+      });
+    });
+    return reply.send({ exercises });
+  });
+
+  // Trainer creates a custom exercise (optionally backed by their YouTube technique video)
+  app.post("/api/trainer/exercises", trainerOnly, async (req, reply) => {
+    const parsed = CreateExerciseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid exercise payload", details: parsed.error.flatten() });
+    }
+    const d = parsed.data;
+    const yt = d.youtubeUrl ? parseYouTubeInput(d.youtubeUrl) : null;
+    if (d.youtubeUrl && !yt) {
+      return reply.code(400).send({ error: "Invalid YouTube URL (supports watch, youtu.be, shorts, embed)" });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const slug =
+      d.slug ||
+      `${d.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")}-${Date.now().toString(36)}`;
+
+    const created = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO exercises (
+           trainer_id, slug, name, category, primary_muscles, secondary_muscles,
+           equipment, youtube_video_id, youtube_start_sec, instructions, default_metrics
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         RETURNING *`,
+        [
+          trainerId,
+          slug,
+          d.name,
+          d.category,
+          d.primaryMuscles,
+          d.secondaryMuscles,
+          d.equipment ?? null,
+          yt?.videoId ?? null,
+          yt?.startSec ?? null,
+          d.instructions ?? null,
+          d.defaultMetrics,
+        ]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ exercise: created });
+  });
+
+  // Trainer attaches/updates their YouTube technique video & default cue on any global library exercise
+  app.put<{ Params: { exerciseId: string } }>(
+    "/api/trainer/exercises/:exerciseId/override",
+    trainerOnly,
+    async (req, reply) => {
+      const parsed = UpsertTrainerExerciseOverrideSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid override payload", details: parsed.error.flatten() });
+      }
+      const yt = parsed.data.youtubeUrl ? parseYouTubeInput(parsed.data.youtubeUrl) : null;
+      if (parsed.data.youtubeUrl && !yt) {
+        return reply.code(400).send({ error: "Invalid YouTube URL" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const saved = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query(
+          `INSERT INTO trainer_exercise_overrides (trainer_id, exercise_id, youtube_video_id, youtube_start_sec, default_coach_cue, updated_at)
+           VALUES ($1, $2, $3, $4, $5, now())
+           ON CONFLICT (trainer_id, exercise_id) DO UPDATE
+           SET youtube_video_id = EXCLUDED.youtube_video_id,
+               youtube_start_sec = EXCLUDED.youtube_start_sec,
+               default_coach_cue = EXCLUDED.default_coach_cue,
+               updated_at = now()
+           RETURNING *`,
+          [
+            trainerId,
+            req.params.exerciseId,
+            yt?.videoId ?? null,
+            yt?.startSec ?? null,
+            parsed.data.defaultCoachCue ?? null,
+          ]
+        );
+        return res.rows[0];
+      });
+      return reply.send({ override: saved });
+    }
+  );
+
+  // ============================================================
+  // 4. WORKOUT SCHEMAS BUILDER
+  // ============================================================
+  app.get("/api/trainer/schemas", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const schemas = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `SELECT ws.*,
+                (SELECT COUNT(*)::int FROM workout_schema_exercises wse
+                 JOIN workout_schema_sections wss ON wss.id = wse.section_id
+                 WHERE wss.schema_id = ws.id) AS exercise_count,
+                (SELECT COUNT(*)::int FROM client_workout_assignments a
+                 WHERE a.schema_id = ws.id AND a.is_active = TRUE) AS assigned_clients
+         FROM workout_schemas ws
+         WHERE ws.trainer_id = $1
+         ORDER BY ws.updated_at DESC`,
+        [trainerId]
+      );
+      return res.rows;
+    });
+    return reply.send({ schemas });
+  });
+
+  app.post("/api/trainer/schemas", trainerOnly, async (req, reply) => {
+    const parsed = UpsertWorkoutSchemaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid workout schema", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const d = parsed.data;
+
+    // Pre-validate any YouTube URLs before opening transaction
+    for (const sec of d.sections) {
+      for (const ex of sec.exercises) {
+        if (ex.techniqueYoutubeUrl && !parseYouTubeInput(ex.techniqueYoutubeUrl)) {
+          return reply.code(400).send({ error: `Invalid YouTube URL: ${ex.techniqueYoutubeUrl}` });
+        }
+      }
+    }
+
+    const schemaId = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const sRes = await db.query<{ id: string }>(
+        `INSERT INTO workout_schemas (trainer_id, title, hero_image_url, workout_notes, is_template)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id`,
+        [trainerId, d.title, d.heroImageUrl ?? null, d.workoutNotes ?? null, d.isTemplate]
+      );
+      const id = sRes.rows[0].id;
+
+      for (const [sIdx, sec] of d.sections.entries()) {
+        const secRes = await db.query<{ id: string }>(
+          `INSERT INTO workout_schema_sections (trainer_id, schema_id, title, section_type, section_notes, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id`,
+          [trainerId, id, sec.title, sec.sectionType, sec.sectionNotes ?? null, sec.sortOrder ?? sIdx]
+        );
+        const sectionId = secRes.rows[0].id;
+
+        for (const [eIdx, ex] of sec.exercises.entries()) {
+          const yt = ex.techniqueYoutubeUrl ? parseYouTubeInput(ex.techniqueYoutubeUrl) : null;
+          await db.query(
+            `INSERT INTO workout_schema_exercises (
+               trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
+               rep_range_label, time_target_label, rir_target, rest_seconds,
+               tracking_columns, coach_cue, technique_yt_id, technique_yt_start
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            [
+              trainerId,
+              sectionId,
+              ex.exerciseId,
+              ex.sortOrder ?? eIdx,
+              ex.prescribedSets,
+              ex.repRangeLabel ?? null,
+              ex.timeTargetLabel ?? null,
+              ex.rirTarget ?? null,
+              ex.restSeconds ?? 60,
+              ex.trackingColumns,
+              ex.coachCue ?? null,
+              yt?.videoId ?? null,
+              yt?.startSec ?? null,
+            ]
+          );
+        }
+      }
+      return id;
+    });
+
+    return reply.code(201).send({ id: schemaId });
+  });
+
+  // ============================================================
+  // 5. CHECK-IN TEMPLATES & REVIEW QUEUE
+  // ============================================================
+  app.get("/api/trainer/checkin-templates", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const templates = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `SELECT * FROM checkin_templates WHERE trainer_id = $1 ORDER BY created_at DESC`,
+        [trainerId]
+      );
+      return res.rows;
+    });
+    return reply.send({ templates });
+  });
+
+  app.post("/api/trainer/checkin-templates", trainerOnly, async (req, reply) => {
+    const parsed = CreateCheckInTemplateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid check-in template", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const template = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO checkin_templates (trainer_id, title, banner_image_url, questions)
+         VALUES ($1, $2, $3, $4::jsonb)
+         RETURNING *`,
+        [
+          trainerId,
+          parsed.data.title,
+          parsed.data.bannerImageUrl ?? null,
+          JSON.stringify(parsed.data.questions),
+        ]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ template });
+  });
+
+  app.post<{ Params: { submissionId: string } }>(
+    "/api/trainer/checkins/:submissionId/review",
+    trainerOnly,
+    async (req, reply) => {
+      const schema = z.object({
+        trainerFeedback: z.string().trim().max(4000).optional(),
+        alsoPostAsCoachNote: z.boolean().default(true),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid review payload" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+
+      const reviewed = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query<{ id: string; client_id: string }>(
+          `UPDATE checkin_submissions
+           SET reviewed_at = now(),
+               trainer_feedback = COALESCE($2, trainer_feedback)
+           WHERE id = $1 AND trainer_id = $3
+           RETURNING id, client_id`,
+          [req.params.submissionId, parsed.data.trainerFeedback ?? null, trainerId]
+        );
+        const row = res.rows[0];
+        if (!row) return null;
+
+        if (parsed.data.alsoPostAsCoachNote && parsed.data.trainerFeedback) {
+          await db.query(
+            `INSERT INTO coach_notes (trainer_id, client_id, author_id, title, body)
+             VALUES ($1, $2, $3, 'Check-In Feedback', $4)`,
+            [trainerId, row.client_id, req.authUser!.id, parsed.data.trainerFeedback]
+          );
+        }
+        return row;
+      });
+      if (!reviewed) return reply.code(404).send({ error: "Submission not found" });
+      return reply.send({ reviewed });
+    }
+  );
+
+  // ============================================================
+  // 6. WHITE-LABEL BRANDING & CUSTOM DOMAIN MANAGEMENT
+  // ============================================================
+  app.get("/api/trainer/branding", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const result = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const [bRes, dRes, tRes] = await Promise.all([
+        db.query(`SELECT * FROM trainer_branding WHERE trainer_id = $1`, [trainerId]),
+        db.query(`SELECT * FROM trainer_domains WHERE trainer_id = $1 ORDER BY is_primary DESC, created_at ASC`, [trainerId]),
+        db.query(`SELECT slug, allow_self_signup, status FROM trainers WHERE id = $1`, [trainerId]),
+      ]);
+      const branding = bRes.rows[0];
+      return {
+        trainer: tRes.rows[0],
+        branding,
+        derivedTokens: branding
+          ? deriveBrandTokens(branding.primary_color_hex, branding.header_gradient_end_hex)
+          : null,
+        domains: dRes.rows,
+        cnameTarget: `proxy.${config.PLATFORM_DOMAIN}`,
+      };
+    });
+    return reply.send(result);
+  });
+
+  app.put("/api/trainer/branding", trainerOnly, async (req, reply) => {
+    const parsed = UpdateBrandingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid branding payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const d = parsed.data;
+    const tokens = d.primaryColorHex
+      ? deriveBrandTokens(d.primaryColorHex, d.headerGradientEndHex)
+      : null;
+
+    const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `UPDATE trainer_branding
+         SET brand_name = COALESCE($2, brand_name),
+             logo_url = CASE WHEN $3::boolean THEN $4 ELSE logo_url END,
+             favicon_url = CASE WHEN $5::boolean THEN $6 ELSE favicon_url END,
+             hero_banner_url = CASE WHEN $7::boolean THEN $8 ELSE hero_banner_url END,
+             primary_color_hex = COALESCE($9, primary_color_hex),
+             on_primary_hex = COALESCE($10, on_primary_hex),
+             header_gradient_end_hex = COALESCE($11, header_gradient_end_hex),
+             show_powered_by = COALESCE($12, show_powered_by),
+             support_email = CASE WHEN $13::boolean THEN $14 ELSE support_email END,
+             updated_at = now()
+         WHERE trainer_id = $1
+         RETURNING *`,
+        [
+          trainerId,
+          d.brandName ?? null,
+          d.logoUrl !== undefined,
+          d.logoUrl ?? null,
+          d.faviconUrl !== undefined,
+          d.faviconUrl ?? null,
+          d.heroBannerUrl !== undefined,
+          d.heroBannerUrl ?? null,
+          tokens?.primary ?? null,
+          tokens?.onPrimary ?? null,
+          tokens?.headerGradientEnd ?? null,
+          d.showPoweredBy ?? null,
+          d.supportEmail !== undefined,
+          d.supportEmail ?? null,
+        ]
+      );
+      if (d.allowSelfSignup !== undefined) {
+        await db.query(`UPDATE trainers SET allow_self_signup = $2, updated_at = now() WHERE id = $1`, [
+          trainerId,
+          d.allowSelfSignup,
+        ]);
+      }
+      return res.rows[0];
+    });
+
+    invalidateTenantCache(trainerId);
+    return reply.send({
+      branding: updated,
+      derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
+    });
+  });
+
+  app.post("/api/trainer/domains", trainerOnly, async (req, reply) => {
+    const parsed = z.object({ hostname: HostnameSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid domain name", details: parsed.error.flatten() });
+    }
+    const hostname = parsed.data.hostname;
+    if (hostname.endsWith(`.${config.PLATFORM_DOMAIN}`) || hostname === config.PLATFORM_DOMAIN) {
+      return reply.code(400).send({ error: "Custom domains cannot use the platform domain" });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    try {
+      const domain = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query(
+          `INSERT INTO trainer_domains (trainer_id, hostname, is_primary, domain_type, verification_status)
+           VALUES ($1, $2, FALSE, 'custom', 'pending')
+           RETURNING *`,
+          [trainerId, hostname]
+        );
+        return res.rows[0];
+      });
+      return reply.code(201).send({
+        domain,
+        dnsInstructions: {
+          type: "CNAME",
+          host: hostname,
+          target: `proxy.${config.PLATFORM_DOMAIN}`,
+        },
+      });
+    } catch (err: unknown) {
+      if ((err as { code?: string }).code === "23505") {
+        return reply.code(409).send({ error: "This domain is already connected to an account" });
+      }
+      throw err;
+    }
+  });
+
+  // Live DNS CNAME check for a trainer's custom domain
+  app.post<{ Params: { id: string } }>("/api/trainer/domains/:id/verify", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const expectedTarget = `proxy.${config.PLATFORM_DOMAIN}`;
+
+    const domainRow = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query<{ id: string; hostname: string }>(
+        `SELECT id, hostname FROM trainer_domains WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!domainRow) return reply.code(404).send({ error: "Domain not found" });
+
+    let verified = false;
+    let foundRecords: string[] = [];
+    try {
+      foundRecords = await dns.resolveCname(domainRow.hostname);
+      verified = foundRecords.some((r) => r.toLowerCase().replace(/\.$/, "") === expectedTarget);
+    } catch {
+      verified = false;
+    }
+
+    const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `UPDATE trainer_domains
+         SET verification_status = $2,
+             verified_at = CASE WHEN $2 = 'verified' THEN now() ELSE verified_at END
+         WHERE id = $1 AND trainer_id = $3
+         RETURNING *`,
+        [domainRow.id, verified ? "verified" : "pending", trainerId]
+      );
+      return res.rows[0];
+    });
+
+    if (verified) invalidateTenantCache(domainRow.hostname);
+    return reply.send({ domain: updated, verified, expectedTarget, foundRecords });
+  });
+}

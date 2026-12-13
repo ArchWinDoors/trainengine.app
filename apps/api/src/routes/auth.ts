@@ -1,0 +1,502 @@
+import {
+  AcceptInviteSchema,
+  LoginSchema,
+  RegisterSchema,
+} from "@trainengine/shared";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { config } from "../config.js";
+import { withRlsTx } from "../db/pool.js";
+import {
+  generateOpaqueToken,
+  hashPassword,
+  sha256Hex,
+  signStatePayload,
+  verifyPassword,
+  verifyStatePayload,
+} from "../lib/crypto.js";
+import {
+  clearSessionCookie,
+  SESSION_COOKIE_NAME,
+  setSessionCookie,
+} from "../middleware/auth.js";
+
+async function createSessionForUser(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  user: { id: string; trainerId: string | null }
+) {
+  const rawToken = generateOpaqueToken(32);
+  const tokenHash = sha256Hex(rawToken);
+  const expiresAt = new Date(Date.now() + config.SESSION_TTL_DAYS * 86_400_000);
+
+  await withRlsTx({ role: "auth_system" }, async (db) => {
+    await db.query(
+      `INSERT INTO sessions (user_id, trainer_id, token_hash, user_agent, ip_address, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        user.id,
+        user.trainerId,
+        tokenHash,
+        req.headers["user-agent"] ?? null,
+        req.ip ?? null,
+        expiresAt,
+      ]
+    );
+    await db.query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [user.id]);
+  });
+
+  setSessionCookie(reply, rawToken);
+}
+
+interface OAuthStatePayload {
+  trainerId: string;
+  returnHost: string;
+  inviteToken?: string;
+  exp: number;
+  [key: string]: unknown;
+}
+
+export async function registerAuthRoutes(app: FastifyInstance) {
+  // Current session user
+  app.get("/api/auth/me", async (req, reply) => {
+    return reply.send({
+      user: req.authUser ?? null,
+      tenant: req.tenant ?? null,
+    });
+  });
+
+  // Email + Password Login (tenant-scoped on trainer domains; platform_admin on root domain)
+  app.post("/api/auth/login", async (req, reply) => {
+    const parsed = LoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid credentials payload", details: parsed.error.flatten() });
+    }
+    if (!req.tenant) {
+      return reply.code(404).send({ error: "Unknown domain" });
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const userRow = await withRlsTx({ role: "auth_system" }, async (db) => {
+      if (req.tenant!.mode === "platform") {
+        const res = await db.query<{
+          id: string;
+          trainer_id: string | null;
+          role: "platform_admin" | "trainer" | "client";
+          email: string;
+          full_name: string;
+          avatar_url: string | null;
+          password_hash: string | null;
+        }>(
+          `SELECT id, trainer_id, role, email, full_name, avatar_url, password_hash
+           FROM users
+           WHERE trainer_id IS NULL AND role = 'platform_admin' AND LOWER(email) = $1 AND is_active = TRUE
+           LIMIT 1`,
+          [email]
+        );
+        return res.rows[0] ?? null;
+      }
+
+      const res = await db.query<{
+        id: string;
+        trainer_id: string | null;
+        role: "platform_admin" | "trainer" | "client";
+        email: string;
+        full_name: string;
+        avatar_url: string | null;
+        password_hash: string | null;
+      }>(
+        `SELECT id, trainer_id, role, email, full_name, avatar_url, password_hash
+         FROM users
+         WHERE trainer_id = $1 AND LOWER(email) = $2 AND is_active = TRUE
+         LIMIT 1`,
+        [req.tenant!.trainerId, email]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!userRow || !(await verifyPassword(parsed.data.password, userRow.password_hash))) {
+      return reply.code(401).send({ error: "Invalid email or password" });
+    }
+
+    await createSessionForUser(req, reply, { id: userRow.id, trainerId: userRow.trainer_id });
+    return reply.send({
+      user: {
+        id: userRow.id,
+        trainerId: userRow.trainer_id,
+        role: userRow.role,
+        email: userRow.email,
+        fullName: userRow.full_name,
+        avatarUrl: userRow.avatar_url,
+      },
+    });
+  });
+
+  // Self-signup on trainer domain (only when trainer enables allow_self_signup)
+  app.post("/api/auth/register", async (req, reply) => {
+    if (!req.tenant || req.tenant.mode !== "trainer" || !req.tenant.trainerId) {
+      return reply.code(400).send({ error: "Client registration requires a trainer domain" });
+    }
+    if (!req.tenant.allowSelfSignup) {
+      return reply.code(403).send({ error: "This studio is invite-only. Please use your invite link." });
+    }
+    const parsed = RegisterSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid signup payload", details: parsed.error.flatten() });
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const passwordHash = await hashPassword(parsed.data.password);
+
+    try {
+      const created = await withRlsTx({ role: "auth_system" }, async (db) => {
+        const res = await db.query<{ id: string; email: string; full_name: string }>(
+          `INSERT INTO users (trainer_id, role, email, password_hash, full_name)
+           VALUES ($1, 'client', $2, $3, $4)
+           RETURNING id, email, full_name`,
+          [req.tenant!.trainerId, email, passwordHash, parsed.data.fullName]
+        );
+        const user = res.rows[0];
+        await db.query(
+          `INSERT INTO client_profiles (user_id, trainer_id) VALUES ($1, $2)`,
+          [user.id, req.tenant!.trainerId]
+        );
+        return user;
+      });
+
+      await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
+      return reply.code(201).send({
+        user: {
+          id: created.id,
+          trainerId: req.tenant.trainerId,
+          role: "client",
+          email: created.email,
+          fullName: created.full_name,
+          avatarUrl: null,
+        },
+      });
+    } catch (err: unknown) {
+      if ((err as { code?: string }).code === "23505") {
+        return reply.code(409).send({ error: "An account with this email already exists" });
+      }
+      throw err;
+    }
+  });
+
+  // Lookup client invite metadata
+  app.get<{ Params: { token: string } }>("/api/auth/invite/:token", async (req, reply) => {
+    if (!req.tenant || req.tenant.mode !== "trainer") {
+      return reply.code(400).send({ error: "Invalid tenant domain" });
+    }
+    const tokenHash = sha256Hex(req.params.token);
+    const invite = await withRlsTx({ role: "auth_system" }, async (db) => {
+      const res = await db.query<{ email: string; full_name: string | null; expires_at: string }>(
+        `SELECT email, full_name, expires_at
+         FROM client_invites
+         WHERE token_hash = $1 AND trainer_id = $2 AND accepted_at IS NULL AND expires_at > now()
+         LIMIT 1`,
+        [tokenHash, req.tenant!.trainerId]
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!invite) {
+      return reply.code(404).send({ error: "Invite not found or expired" });
+    }
+    return reply.send({ invite });
+  });
+
+  // Accept client invite with email/password
+  app.post<{ Params: { token: string } }>("/api/auth/invite/:token/accept", async (req, reply) => {
+    if (!req.tenant || req.tenant.mode !== "trainer" || !req.tenant.trainerId) {
+      return reply.code(400).send({ error: "Invalid tenant domain" });
+    }
+    const parsed = AcceptInviteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid payload", details: parsed.error.flatten() });
+    }
+
+    const tokenHash = sha256Hex(req.params.token);
+    const passwordHash = await hashPassword(parsed.data.password);
+
+    const created = await withRlsTx({ role: "auth_system" }, async (db) => {
+      const invRes = await db.query<{ id: string; email: string; full_name: string | null }>(
+        `SELECT id, email, full_name
+         FROM client_invites
+         WHERE token_hash = $1 AND trainer_id = $2 AND accepted_at IS NULL AND expires_at > now()
+         FOR UPDATE`,
+        [tokenHash, req.tenant!.trainerId]
+      );
+      const inv = invRes.rows[0];
+      if (!inv) return null;
+
+      const userRes = await db.query<{ id: string; email: string; full_name: string }>(
+        `INSERT INTO users (trainer_id, role, email, password_hash, full_name)
+         VALUES ($1, 'client', $2, $3, $4)
+         ON CONFLICT (trainer_id, email) DO UPDATE SET password_hash = EXCLUDED.password_hash
+         RETURNING id, email, full_name`,
+        [
+          req.tenant!.trainerId,
+          inv.email.toLowerCase(),
+          passwordHash,
+          parsed.data.fullName || inv.full_name || inv.email.split("@")[0],
+        ]
+      );
+      const user = userRes.rows[0];
+      await db.query(
+        `INSERT INTO client_profiles (user_id, trainer_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [user.id, req.tenant!.trainerId]
+      );
+      await db.query(`UPDATE client_invites SET accepted_at = now() WHERE id = $1`, [inv.id]);
+      return user;
+    });
+
+    if (!created) {
+      return reply.code(404).send({ error: "Invite not found or expired" });
+    }
+
+    await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
+    return reply.code(201).send({
+      user: {
+        id: created.id,
+        trainerId: req.tenant.trainerId,
+        role: "client",
+        email: created.email,
+        fullName: created.full_name,
+        avatarUrl: null,
+      },
+    });
+  });
+
+  // Logout
+  app.post("/api/auth/logout", async (req, reply) => {
+    const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+    if (rawToken) {
+      await withRlsTx({ role: "auth_system" }, async (db) => {
+        await db.query(`DELETE FROM sessions WHERE token_hash = $1`, [sha256Hex(rawToken)]);
+      });
+    }
+    clearSessionCookie(reply);
+    return reply.send({ ok: true });
+  });
+
+  // ============================================================
+  // CENTRAL OAUTH BROKER (auth.trainengine.app)
+  // Step 1: Trainer custom domain starts OAuth -> redirects to Google/Apple
+  //         with redirect_uri pinned to https://auth.trainengine.app/api/auth/oauth/:provider/callback
+  // ============================================================
+  app.get<{ Params: { provider: string }; Querystring: { invite?: string } }>(
+    "/api/auth/oauth/:provider/start",
+    async (req, reply) => {
+      const { provider } = req.params;
+      if (provider !== "google" && provider !== "apple") {
+        return reply.code(400).send({ error: "Unsupported OAuth provider" });
+      }
+      if (!req.tenant || req.tenant.mode !== "trainer" || !req.tenant.trainerId) {
+        return reply.code(400).send({ error: "OAuth sign-in must originate from a trainer domain" });
+      }
+
+      const state = signStatePayload(
+        {
+          trainerId: req.tenant.trainerId,
+          returnHost: req.tenant.hostname,
+          inviteToken: req.query.invite,
+          exp: Date.now() + 10 * 60_000,
+        },
+        config.OAUTH_STATE_SECRET
+      );
+
+      const proto = config.NODE_ENV === "production" ? "https" : "http";
+      const callbackUrl = `${proto}://${config.AUTH_DOMAIN}/api/auth/oauth/${provider}/callback`;
+
+      if (provider === "google") {
+        if (!config.GOOGLE_CLIENT_ID) {
+          return reply.code(501).send({ error: "Google OAuth is not configured on this server yet" });
+        }
+        const params = new URLSearchParams({
+          client_id: config.GOOGLE_CLIENT_ID,
+          redirect_uri: callbackUrl,
+          response_type: "code",
+          scope: "openid email profile",
+          state,
+          prompt: "select_account",
+        });
+        return reply.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+      }
+
+      if (!config.APPLE_CLIENT_ID) {
+        return reply.code(501).send({ error: "Apple OAuth is not configured on this server yet" });
+      }
+      const params = new URLSearchParams({
+        client_id: config.APPLE_CLIENT_ID,
+        redirect_uri: callbackUrl,
+        response_type: "code",
+        response_mode: "query",
+        scope: "name email",
+        state,
+      });
+      return reply.redirect(`https://appleid.apple.com/auth/authorize?${params.toString()}`);
+    }
+  );
+
+  // Step 2: Central auth.trainengine.app callback validates provider code and issues 60s exchange code
+  app.get<{
+    Params: { provider: string };
+    Querystring: { code?: string; state?: string; error?: string };
+  }>("/api/auth/oauth/:provider/callback", async (req, reply) => {
+    const { provider } = req.params;
+    const { code, state, error } = req.query;
+    if (error || !code || !state) {
+      return reply.code(400).send({ error: error || "Missing OAuth callback parameters" });
+    }
+    const payload = verifyStatePayload<OAuthStatePayload>(state, config.OAUTH_STATE_SECRET);
+    if (!payload || payload.exp < Date.now()) {
+      return reply.code(400).send({ error: "Invalid or expired OAuth state" });
+    }
+
+    let providerUserId: string;
+    let email: string;
+    let fullName: string;
+    let avatarUrl: string | null = null;
+
+    if (provider === "google") {
+      const proto = config.NODE_ENV === "production" ? "https" : "http";
+      const callbackUrl = `${proto}://${config.AUTH_DOMAIN}/api/auth/oauth/google/callback`;
+      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: config.GOOGLE_CLIENT_ID,
+          client_secret: config.GOOGLE_CLIENT_SECRET,
+          redirect_uri: callbackUrl,
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!tokenRes.ok) {
+        return reply.code(502).send({ error: "Failed to exchange Google OAuth code" });
+      }
+      const tokens = (await tokenRes.json()) as { access_token?: string };
+      const profileRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+      });
+      if (!profileRes.ok) {
+        return reply.code(502).send({ error: "Failed to fetch Google user profile" });
+      }
+      const profile = (await profileRes.json()) as {
+        sub: string;
+        email: string;
+        name?: string;
+        picture?: string;
+      };
+      providerUserId = profile.sub;
+      email = profile.email.toLowerCase();
+      fullName = profile.name || email.split("@")[0];
+      avatarUrl = profile.picture ?? null;
+    } else {
+      return reply.code(501).send({ error: "Apple JWT client_secret exchange requires APPLE_PRIVATE_KEY configuration" });
+    }
+
+    const exchangeCode = generateOpaqueToken(24);
+    const resolvedUser = await withRlsTx({ role: "auth_system" }, async (db) => {
+      // Confirm returnHost belongs to trainerId (prevents open-redirect attacks)
+      const domCheck = await db.query(
+        `SELECT t.allow_self_signup
+         FROM trainer_domains d
+         JOIN trainers t ON t.id = d.trainer_id
+         WHERE d.hostname = $1 AND d.trainer_id = $2 AND t.status = 'active'
+         LIMIT 1`,
+        [payload.returnHost, payload.trainerId]
+      );
+      if (domCheck.rowCount === 0) return null;
+      const allowSelfSignup = Boolean(domCheck.rows[0].allow_self_signup);
+
+      // Existing user for this trainer?
+      const existing = await db.query<{ id: string }>(
+        `SELECT id FROM users WHERE trainer_id = $1 AND LOWER(email) = $2 AND is_active = TRUE LIMIT 1`,
+        [payload.trainerId, email]
+      );
+      let userId = existing.rows[0]?.id;
+
+      if (!userId) {
+        let inviteId: string | null = null;
+        if (payload.inviteToken) {
+          const inv = await db.query<{ id: string }>(
+            `SELECT id FROM client_invites
+             WHERE token_hash = $1 AND trainer_id = $2 AND accepted_at IS NULL AND expires_at > now()
+             LIMIT 1`,
+            [sha256Hex(payload.inviteToken), payload.trainerId]
+          );
+          inviteId = inv.rows[0]?.id ?? null;
+        }
+        if (!allowSelfSignup && !inviteId) {
+          return "INVITE_REQUIRED" as const;
+        }
+        const inserted = await db.query<{ id: string }>(
+          `INSERT INTO users (trainer_id, role, email, full_name, avatar_url)
+           VALUES ($1, 'client', $2, $3, $4)
+           RETURNING id`,
+          [payload.trainerId, email, fullName, avatarUrl]
+        );
+        userId = inserted.rows[0].id;
+        await db.query(
+          `INSERT INTO client_profiles (user_id, trainer_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [userId, payload.trainerId]
+        );
+        if (inviteId) {
+          await db.query(`UPDATE client_invites SET accepted_at = now() WHERE id = $1`, [inviteId]);
+        }
+      }
+
+      await db.query(
+        `INSERT INTO oauth_accounts (user_id, trainer_id, provider, provider_user_id, email)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (trainer_id, provider, provider_user_id) DO NOTHING`,
+        [userId, payload.trainerId, provider, providerUserId, email]
+      );
+
+      await db.query(
+        `INSERT INTO oauth_exchange_codes (code, user_id, trainer_id, return_host, expires_at)
+         VALUES ($1, $2, $3, $4, now() + interval '60 seconds')`,
+        [exchangeCode, userId, payload.trainerId, payload.returnHost]
+      );
+      return { userId };
+    });
+
+    if (resolvedUser === "INVITE_REQUIRED") {
+      return reply.code(403).send({ error: "This studio requires an invitation before signing in" });
+    }
+    if (!resolvedUser) {
+      return reply.code(400).send({ error: "Invalid trainer return domain" });
+    }
+
+    const proto = config.NODE_ENV === "production" ? "https" : "http";
+    return reply.redirect(`${proto}://${payload.returnHost}/api/auth/exchange?code=${exchangeCode}`);
+  });
+
+  // Step 3: Trainer custom domain exchanges one-time code for HttpOnly session cookie on its own domain
+  app.get<{ Querystring: { code?: string } }>("/api/auth/exchange", async (req, reply) => {
+    const code = req.query.code;
+    if (!code || !req.tenant) {
+      return reply.code(400).send({ error: "Missing exchange code" });
+    }
+
+    const consumed = await withRlsTx({ role: "auth_system" }, async (db) => {
+      const res = await db.query<{ user_id: string; trainer_id: string | null }>(
+        `DELETE FROM oauth_exchange_codes
+         WHERE code = $1 AND return_host = $2 AND expires_at > now()
+         RETURNING user_id, trainer_id`,
+        [code, req.tenant!.hostname]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!consumed) {
+      return reply.code(400).send({ error: "Invalid or expired exchange code" });
+    }
+
+    await createSessionForUser(req, reply, {
+      id: consumed.user_id,
+      trainerId: consumed.trainer_id,
+    });
+    return reply.redirect("/");
+  });
+}

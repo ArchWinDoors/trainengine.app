@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --brand-primary: #34D399;
+  --brand-primary-hover: #45DFA4;
+  --brand-primary-pressed: #11C28A;
+  --brand-primary-tint: #003825;
+  --brand-primary-border: #005137;
+  --brand-on-primary: #111112;
+  --brand-header-gradient-start: #34D399;
+  --brand-header-gradient-end: #11C28A;
+  accent-color: var(--brand-primary);
+}
+
+@theme {
+  --color-primary: var(--brand-primary);
+  --color-primary-hover: var(--brand-primary-hover);
+  --color-primary-pressed: var(--brand-primary-pressed);
+  --color-primary-tint: var(--brand-primary-tint);
+  --color-primary-border: var(--brand-primary-border);
+  --color-on-primary: var(--brand-on-primary);
+  --color-header-gradient-start: var(--brand-header-gradient-start);
+  --color-header-gradient-end: var(--brand-header-gradient-end);
+
+  --color-surface: #111112;
+  --color-on-surface: #F5F5F7;
+  --color-on-surface-secondary: #A1A1AA;
+  --color-on-surface-muted: #71717A;
+  --color-on-surface-placeholder: #63636B;
+  --color-on-surface-inverse: #111112;
+
+  --color-surface-card: #19191B;
+  --color-surface-card-elevated: #222225;
+  --color-surface-card-header: #2C2F32;
+  --color-surface-card-body: #242528;
+  --color-surface-input: #262629;
+  --color-surface-pill-glass: #303032;
+  --color-surface-pill-active: #18181A;
+  --color-surface-modal-glass: #26262A;
+  --color-surface-media-stage: #FFFFFF;
+
+  --color-outline-subtle: #242427;
+  --color-outline: #2E2E32;
+  --color-outline-strong: #3F3F45;
+
+  --color-success: #67CE67;
+  --color-success-tint: #1F2E21;
+  --color-destructive: #EE7573;
+  --color-destructive-tint: #342223;
+  --color-warning: #E9A23A;
+  --color-info: #5992ED;
+
+  --color-macro-carbs: #62C5D6;
+  --color-macro-fat: #946FF0;
+  --color-macro-protein: #E9A23A;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: middle;
+  user-select: none;
+}
+
+/* Native <dialog> modal best practices: scroll containment & frosted backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

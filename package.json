@@ -1,0 +1,21 @@
+{
+  "name": "trainengine.app",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@trainengine/api run dev",
+    "dev:web": "npm --workspace=@trainengine/web run dev",
+    "build": "npm --workspace=@trainengine/shared run build && npm --workspace=@trainengine/api run build && npm --workspace=@trainengine/web run build",
+    "typecheck": "npm --workspace=@trainengine/shared run typecheck && npm --workspace=@trainengine/api run typecheck && npm --workspace=@trainengine/web run typecheck",
+    "db:migrate": "npm --workspace=@trainengine/api run db:migrate",
+    "db:seed": "npm --workspace=@trainengine/api run db:seed",
+    "test:api": "npm --workspace=@trainengine/api run test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,232 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import React from "react";
+import { Link } from "react-router-dom";
+import { Icon } from "../components/Icon";
+import { useApp } from "../context/AppContext";
+import { apiFetch } from "../lib/api";
+
+interface HomeResponse {
+  tasksSummary: { completed: number; total: number };
+  checkins: Array<{
+    assignment_id: string;
+    template_id: string;
+    title: string;
+    question_count: number;
+    completed_today: boolean;
+  }>;
+  habits: Array<{
+    id: string;
+    title: string;
+    icon_key: string;
+    target_value: string;
+    unit: string;
+    logged_value: string;
+    completed: boolean;
+  }>;
+  resources: { vault: number; collection: number };
+  notes: Array<{
+    id: string;
+    title: string | null;
+    body: string;
+    coach_name: string;
+    created_at: string;
+  }>;
+}
+
+export function ClientHomePage() {
+  const { tenant, user } = useApp();
+  const qc = useQueryClient();
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["client-home"],
+    queryFn: () => apiFetch<HomeResponse>("/api/client/home"),
+  });
+
+  const toggleHabit = useMutation({
+    mutationFn: (h: HomeResponse["habits"][number]) =>
+      apiFetch(`/api/client/habits/${h.id}/log`, {
+        method: "POST",
+        body: JSON.stringify({ value: h.completed ? 0 : Number(h.target_value) }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["client-home"] }),
+  });
+
+  const firstName = user?.fullName?.split(" ")[0] || "Athlete";
+  const todayLabel = new Date()
+    .toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })
+    .toUpperCase();
+
+  return (
+    <div className="w-full max-w-[480px] md:max-w-3xl mx-auto">
+      {/* Branded Curved Hero Header */}
+      <header className="bg-gradient-to-b from-header-gradient-start to-header-gradient-end px-5 pt-5 pb-12 text-on-primary md:rounded-b-3xl">
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <div className="w-10 h-10 rounded-full bg-surface-pill-active/90 flex items-center justify-center text-primary shrink-0">
+            <Icon name="bolt" size={20} filled />
+          </div>
+          <span className="text-lg font-semibold tracking-tight">
+            {tenant?.brandName ?? "TrainEngine"}
+          </span>
+          <div className="flex items-center gap-1 bg-surface-pill-active/90 rounded-full p-1 shrink-0">
+            <Link
+              to="/app/check-in"
+              aria-label="Notifications"
+              className="relative w-8 h-8 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-card-elevated"
+            >
+              <Icon name="notifications" size={18} />
+              {(data?.checkins.some((c) => !c.completed_today) ?? false) && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary" />
+              )}
+            </Link>
+            <Link
+              to="/app/profile"
+              aria-label="Messages"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-card-elevated"
+            >
+              <Icon name="chat_bubble" size={18} />
+            </Link>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1 pb-2">
+          <span className="text-[11px] font-semibold uppercase tracking-widest opacity-80">
+            {todayLabel}
+          </span>
+          <h1 className="text-2xl font-bold tracking-tight">Hi {firstName}</h1>
+        </div>
+      </header>
+
+      {/* Overlapping Obsidian Content Sheet */}
+      <main className="-mt-6 bg-surface rounded-t-3xl px-4 pt-5 flex flex-col gap-4 md:grid md:grid-cols-2 md:items-start">
+        {/* Tasks Card */}
+        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3 md:col-span-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
+                <Icon name="task_alt" size={20} />
+              </div>
+              <h2 className="text-lg font-semibold">Tasks</h2>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-medium text-on-surface-secondary tabular-nums">
+              {data ? `${data.tasksSummary.completed}/${data.tasksSummary.total} Completed` : "…"}
+            </span>
+          </div>
+
+          {isLoading ? (
+            <div className="py-6 text-center text-sm text-on-surface-muted">Loading today&apos;s plan…</div>
+          ) : (
+            <ul className="divide-y divide-outline-subtle -mx-4">
+              {data?.checkins.map((c) => (
+                <li key={c.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
+                  <Link to={`/app/check-in?template=${c.template_id}`} className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-primary shrink-0">
+                      <Icon name="assignment" size={20} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-semibold truncate">{c.title}</div>
+                      <div className="text-xs text-on-surface-secondary">
+                        {c.completed_today ? "Completed" : `Not Started · ${c.question_count} questions`}
+                      </div>
+                    </div>
+                  </Link>
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                      c.completed_today
+                        ? "bg-primary text-on-primary"
+                        : "border-2 border-outline-strong"
+                    }`}
+                  >
+                    {c.completed_today && <Icon name="check" size={16} />}
+                  </span>
+                </li>
+              ))}
+
+              {data?.habits.map((h) => (
+                <li key={h.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-primary shrink-0">
+                      <Icon name={h.icon_key || "target"} size={20} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-semibold truncate">{h.title}</div>
+                      <div className="text-xs text-on-surface-secondary tabular-nums">
+                        {Number(h.logged_value)}/{Number(h.target_value)} {h.unit}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleHabit.mutate(h)}
+                    aria-pressed={h.completed}
+                    aria-label={`Toggle ${h.title}`}
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      h.completed
+                        ? "bg-primary text-on-primary"
+                        : "border-2 border-outline-strong hover:border-primary"
+                    }`}
+                  >
+                    {h.completed && <Icon name="check" size={16} />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Resources Card */}
+        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
+              <Icon name="library_books" size={20} />
+            </div>
+            <h2 className="text-lg font-semibold">Resources</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2">
+              <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
+                <Icon name="folder_open" size={20} />
+              </div>
+              <div className="text-sm font-semibold">
+                Vault <span className="text-on-surface-secondary font-normal tabular-nums">({data?.resources.vault ?? 0})</span>
+              </div>
+            </div>
+            <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2">
+              <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
+                <Icon name="collections_bookmark" size={20} />
+              </div>
+              <div className="text-sm font-semibold">
+                Collections <span className="text-on-surface-secondary font-normal tabular-nums">({data?.resources.collection ?? 0})</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Coach Notes Card */}
+        <article className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
+              <Icon name="sticky_note_2" size={20} />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold">Notes</h2>
+              {data?.notes[0] && (
+                <p className="text-xs text-on-surface-secondary">
+                  {data.notes[0].coach_name} · {new Date(data.notes[0].created_at).toLocaleDateString()}
+                </p>
+              )}
+            </div>
+          </div>
+          {data?.notes.length ? (
+            <p className="text-sm text-on-surface-secondary leading-relaxed">
+              {data.notes[0].body}
+            </p>
+          ) : (
+            <p className="text-sm text-on-surface-muted text-center py-3">
+              Your coach hasn&apos;t added any notes yet. You&apos;ll see them here once they do!
+            </p>
+          )}
+        </article>
+      </main>
+    </div>
+  );
+}

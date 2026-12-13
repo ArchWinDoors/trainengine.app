@@ -1,0 +1,274 @@
+import { deriveBrandTokens, parseYouTubeInput } from "@trainengine/shared";
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "../src/app.js";
+import { pool, withRlsTx } from "../src/db/pool.js";
+
+describe("Shared white-label & YouTube utilities", () => {
+  it("computes WCAG AA onPrimary contrast automatically", () => {
+    const emerald = deriveBrandTokens("#34D399");
+    assert.equal(emerald.onPrimary, "#111112");
+
+    const royalBlue = deriveBrandTokens("#1D4ED8");
+    assert.equal(royalBlue.onPrimary, "#FFFFFF");
+  });
+
+  it("parses watch, youtu.be, shorts, embed URLs and rejects unsafe URLs", () => {
+    assert.deepEqual(parseYouTubeInput("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s"), {
+      videoId: "dQw4w9WgXcQ",
+      startSec: 90,
+      isShort: false,
+    });
+    assert.deepEqual(parseYouTubeInput("https://youtu.be/dQw4w9WgXcQ?t=45"), {
+      videoId: "dQw4w9WgXcQ",
+      startSec: 45,
+      isShort: false,
+    });
+    assert.deepEqual(parseYouTubeInput("https://youtube.com/shorts/dQw4w9WgXcQ"), {
+      videoId: "dQw4w9WgXcQ",
+      startSec: null,
+      isShort: true,
+    });
+    assert.equal(parseYouTubeInput("https://evil.example.com/watch?v=dQw4w9WgXcQ"), null);
+    assert.equal(parseYouTubeInput("javascript:alert(1)"), null);
+  });
+});
+
+describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
+  let app: FastifyInstance;
+
+  before(async () => {
+    app = await buildApp({ logger: false });
+    await app.ready();
+  });
+
+  after(async () => {
+    // Clean up test trainer if created
+    await withRlsTx({ role: "platform_admin" }, async (db) => {
+      await db.query(`DELETE FROM trainers WHERE slug = 'ironpeak-test'`);
+    });
+    await app.close();
+    await pool.end();
+  });
+
+  it("resolves platform domain, trainer subdomain, and rejects unknown domains", async () => {
+    const health = await app.inject({ method: "GET", url: "/api/health" });
+    assert.equal(health.statusCode, 200);
+    assert.equal(health.json().db, "connected");
+
+    const platformRes = await app.inject({
+      method: "GET",
+      url: "/api/public/brand",
+      headers: { "x-dev-host": "trainengine.app" },
+    });
+    assert.equal(platformRes.statusCode, 200);
+    assert.equal(platformRes.json().tenant.mode, "platform");
+
+    const apexRes = await app.inject({
+      method: "GET",
+      url: "/api/public/brand",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(apexRes.statusCode, 200);
+    assert.equal(apexRes.json().tenant.mode, "trainer");
+    assert.equal(apexRes.json().tenant.brandName, "Apex Coaching");
+    assert.equal(apexRes.json().tenant.tokens.primary, "#34D399");
+
+    // Zero-flash HTML injection check
+    const htmlRes = await app.inject({
+      method: "GET",
+      url: "/",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(htmlRes.statusCode, 200);
+    assert.match(htmlRes.body, /--brand-primary:\s*#34D399/);
+    assert.match(htmlRes.body, /window\.__TENANT__/);
+
+    const unknownRes = await app.inject({
+      method: "GET",
+      url: "/api/public/brand",
+      headers: { "x-dev-host": "unknown-studio.example.com" },
+    });
+    assert.equal(unknownRes.statusCode, 404);
+  });
+
+  it("enforces strict RLS tenant isolation between Trainer A (Apex) and Trainer B (IronPeak)", async () => {
+    // 1. Platform Admin logs in on trainengine.app and registers Trainer B
+    const adminLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "trainengine.app" },
+      payload: { email: "admin@trainengine.app", password: "ChangeMe123!" },
+    });
+    assert.equal(adminLogin.statusCode, 200);
+    const adminCookie = adminLogin.headers["set-cookie"] as string;
+
+    const createTrainer = await app.inject({
+      method: "POST",
+      url: "/api/platform/trainers",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: {
+        slug: "ironpeak-test",
+        businessName: "Iron Peak Athletics",
+        ownerEmail: "coach@ironpeak.test",
+        ownerName: "Coach Sam",
+        ownerPassword: "IronPeak123!",
+        primaryColorHex: "#F97316",
+      },
+    });
+    assert.equal(createTrainer.statusCode, 201);
+
+    // 2. Trainer A (Apex) logs in and sees Ivy Chen + attaches a YouTube technique video override
+    const apexLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    assert.equal(apexLogin.statusCode, 200);
+    const apexCookie = apexLogin.headers["set-cookie"] as string;
+
+    const apexClients = await app.inject({
+      method: "GET",
+      url: "/api/trainer/clients",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: apexCookie },
+    });
+    assert.equal(apexClients.statusCode, 200);
+    assert.equal(apexClients.json().clients.length, 1);
+    assert.equal(apexClients.json().clients[0].email, "ivy.chen@gmail.com");
+
+    // Attach a YouTube Short technique override to global "Crunch Floor"
+    const apexExercises = await app.inject({
+      method: "GET",
+      url: "/api/trainer/exercises",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: apexCookie },
+    });
+    const crunch = apexExercises.json().exercises.find((e: { slug: string }) => e.slug === "crunch-floor");
+    assert.ok(crunch);
+    assert.match(crunch.demoVideoUrl, /https:\/\/cdn\.trainengine\.app\/exercises\/crunch-floor\/v1\/demo\.mp4/);
+
+    const overrideRes = await app.inject({
+      method: "PUT",
+      url: `/api/trainer/exercises/${crunch.id}/override`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: apexCookie },
+      payload: {
+        youtubeUrl: "https://youtube.com/shorts/dQw4w9WgXcQ?t=12",
+        defaultCoachCue: "Exhale hard at the top of every crunch.",
+      },
+    });
+    assert.equal(overrideRes.statusCode, 200);
+
+    // 3. Trainer B (IronPeak) logs in — RLS MUST hide Apex's clients, schemas, and YouTube override
+    const ironLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "ironpeak-test.trainengine.app" },
+      payload: { email: "coach@ironpeak.test", password: "IronPeak123!" },
+    });
+    assert.equal(ironLogin.statusCode, 200);
+    const ironCookie = ironLogin.headers["set-cookie"] as string;
+
+    const ironClients = await app.inject({
+      method: "GET",
+      url: "/api/trainer/clients",
+      headers: { "x-dev-host": "ironpeak-test.trainengine.app", cookie: ironCookie },
+    });
+    assert.equal(ironClients.statusCode, 200);
+    assert.equal(ironClients.json().clients.length, 0);
+
+    const ironSchemas = await app.inject({
+      method: "GET",
+      url: "/api/trainer/schemas",
+      headers: { "x-dev-host": "ironpeak-test.trainengine.app", cookie: ironCookie },
+    });
+    assert.equal(ironSchemas.json().schemas.length, 0);
+
+    // Trainer B still sees global exercises, but NOT Trainer A's YouTube override!
+    const ironExercises = await app.inject({
+      method: "GET",
+      url: "/api/trainer/exercises",
+      headers: { "x-dev-host": "ironpeak-test.trainengine.app", cookie: ironCookie },
+    });
+    const ironCrunch = ironExercises.json().exercises.find((e: { slug: string }) => e.slug === "crunch-floor");
+    assert.ok(ironCrunch);
+    assert.equal(ironCrunch.techniqueVideo, null);
+
+    // 4. Cross-domain session cookie rejection
+    const crossDomain = await app.inject({
+      method: "GET",
+      url: "/api/trainer/clients",
+      headers: { "x-dev-host": "ironpeak-test.trainengine.app", cookie: apexCookie },
+    });
+    assert.equal(crossDomain.statusCode, 401);
+  });
+
+  it("logs client workout sets (computing 1RM & volume) and resolves CloudFront + YouTube media", async () => {
+    const clientLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    assert.equal(clientLogin.statusCode, 200);
+    const clientCookie = clientLogin.headers["set-cookie"] as string;
+
+    // Fetch assigned workouts
+    const workoutsRes = await app.inject({
+      method: "GET",
+      url: "/api/client/workouts",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(workoutsRes.statusCode, 200);
+    const schemaId = workoutsRes.json().workouts[0].schema_id;
+
+    // Fetch full routine detail & verify Crunch Floor has both CloudFront video + Trainer YouTube override
+    const detailRes = await app.inject({
+      method: "GET",
+      url: `/api/client/workouts/${schemaId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(detailRes.statusCode, 200);
+    const crunchEx = detailRes.json().routine.sections[0].exercises[0];
+    assert.equal(crunchEx.name, "Crunch Floor");
+    assert.match(crunchEx.demoVideoUrl, /cdn\.trainengine\.app/);
+    assert.equal(crunchEx.techniqueVideo.youtubeVideoId, "dQw4w9WgXcQ");
+    assert.equal(crunchEx.techniqueVideo.startSec, 12);
+
+    // Start session & log weighted set
+    const startRes = await app.inject({
+      method: "POST",
+      url: "/api/client/workouts/sessions",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { schemaId, routineTitle: "Foundation Stability Routine" },
+    });
+    assert.equal(startRes.statusCode, 201);
+    const sessionId = startRes.json().session.id;
+
+    const setRes = await app.inject({
+      method: "PUT",
+      url: `/api/client/workouts/sessions/${sessionId}/sets`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: {
+        exerciseId: crunchEx.exerciseId,
+        setNumber: 1,
+        reps: 10,
+        weightKg: 15,
+        rir: 2,
+        isCompleted: true,
+      },
+    });
+    assert.equal(setRes.statusCode, 200);
+    assert.equal(Number(setRes.json().setLog.volume_kg), 150);
+    assert.equal(Number(setRes.json().setLog.est_one_rm_kg), 20);
+
+    const finishRes = await app.inject({
+      method: "POST",
+      url: `/api/client/workouts/sessions/${sessionId}/finish`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { durationSeconds: 1200 },
+    });
+    assert.equal(finishRes.statusCode, 200);
+    assert.equal(finishRes.json().session.status, "completed");
+  });
+});

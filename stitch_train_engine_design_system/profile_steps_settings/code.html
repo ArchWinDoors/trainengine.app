@@ -1,0 +1,336 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Profile, Steps &amp; Settings — TrainEngine</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#34D399',
+        'primary-hover': '#45DFA4',
+        'primary-pressed': '#11C28A',
+        'primary-tint': '#003825',
+        'primary-border': '#005137',
+        'on-primary': '#111112',
+        'header-gradient-start': '#34D399',
+        'header-gradient-end': '#11C28A',
+        'surface': '#111112',
+        'on-surface': '#F5F5F7',
+        'on-surface-secondary': '#A1A1AA',
+        'on-surface-muted': '#71717A',
+        'on-surface-placeholder': '#63636B',
+        'on-surface-inverse': '#111112',
+        'surface-card': '#19191B',
+        'surface-card-elevated': '#222225',
+        'surface-card-header': '#2C2F32',
+        'surface-card-body': '#242528',
+        'surface-input': '#262629',
+        'surface-pill-glass': '#303032',
+        'surface-pill-active': '#18181A',
+        'surface-modal-glass': '#26262A',
+        'surface-media-stage': '#FFFFFF',
+        'outline-subtle': '#242427',
+        'outline': '#2E2E32',
+        'outline-strong': '#3F3F45',
+        'success': '#67CE67',
+        'success-tint': '#1F2E21',
+        'on-success': '#111112',
+        'destructive': '#EE7573',
+        'destructive-tint': '#342223',
+        'on-destructive': '#111112',
+        'warning': '#E9A23A',
+        'info': '#5992ED',
+        'macro-carbs': '#62C5D6',
+        'macro-fat': '#946FF0',
+        'macro-protein': '#E9A23A',
+      },
+      borderRadius: {
+        'xs': '6px',
+        'sm': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        'pill': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+        '4xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'metric': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display': ['32px', { lineHeight: '37px', letterSpacing: '-0.8px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '23px', letterSpacing: '-0.27px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '13px', letterSpacing: '0.88px', fontWeight: '600' }],
+        'metric-lg': ['28px', { lineHeight: '31px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'metric-input': ['22px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased min-h-[884px]" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <div class="min-h-[884px] w-full max-w-[430px] mx-auto bg-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Header -->
+    <header class="px-lg pt-lg pb-md flex items-center justify-between gap-md">
+      <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Profile</h1>
+      <span class="inline-flex items-center px-md py-xs rounded-pill bg-surface-card border border-outline-subtle font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">Apex Coaching</span>
+    </header>
+
+    <!-- Scrollable Content -->
+    <main class="px-lg pb-[108px] flex-1 flex flex-col gap-lg">
+
+      <!-- Identity Block -->
+      <section aria-label="Client profile" class="bg-surface-card border border-outline-subtle rounded-xl p-lg flex items-center gap-md">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrCNnhiHwZdqrKGWx3o0zANgXNRf4eAMeWZZm1kVZGlPhg3uD_ZIj-CZuf-tdGefqa_ZUa98M9KUPqK8nQQ5BIEAPkGy5vmVbbDmTi9EisfK8v41sS8qhIlREurcABGRGvY-Isdo_ym4e9UbDc6mdzjd3oFNoyax6apv83K3l1x8v7mTWsnKEnCMgjYsjay4o-w9Vo7cSiBlgCzx34qdCHAZDO1CLGG5MHtVorRPqRI41obXUQ" alt="Ivy Chen" class="w-16 h-16 rounded-pill object-cover border-2 border-primary shrink-0">
+        <div class="flex flex-col gap-xs min-w-0">
+          <h2 class="font-headline text-headline-md text-on-surface truncate" data-design-text-token="headline-md">Ivy Chen</h2>
+          <p class="font-body text-body-md text-on-surface-secondary truncate" data-design-text-token="body-md">ivy.chen@gmail.com</p>
+          <span class="inline-flex items-center self-start px-sm py-xs rounded-pill bg-primary-tint text-primary font-label text-label-md" data-design-text-token="label-md">Foundation Stability · Coach Marcus</span>
+        </div>
+      </section>
+
+      <!-- Daily Steps & Activity Card -->
+      <section aria-labelledby="steps-heading" class="bg-surface-card border border-outline-subtle rounded-xl p-lg flex flex-col gap-md">
+        <div class="flex items-center justify-between gap-md">
+          <div class="flex items-center gap-md">
+            <div class="w-9 h-9 rounded-md bg-primary-tint flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">directions_walk</span>
+            </div>
+            <div>
+              <h2 id="steps-heading" class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Daily Steps</h2>
+              <p class="font-body text-body-md text-on-surface-secondary tabular-nums" data-design-text-token="body-md">Goal: 8,000 steps</p>
+            </div>
+          </div>
+          <span class="font-label text-label-md text-primary tabular-nums" data-design-text-token="label-md">66%</span>
+        </div>
+
+        <div class="flex items-baseline justify-between gap-md">
+          <span class="font-metric text-metric-lg text-on-surface tabular-nums" data-design-text-token="metric-lg">5,323</span>
+          <span class="font-body text-body-md text-on-surface-secondary tabular-nums" data-design-text-token="body-md">3.8 km · 214 kcal</span>
+        </div>
+
+        <div class="w-full h-2 rounded-pill bg-surface-card-elevated overflow-hidden">
+          <div class="h-full bg-primary w-[66%]"></div>
+        </div>
+
+        <!-- 7-Day Step Bars -->
+        <div class="grid grid-cols-7 gap-xs pt-sm items-end h-24">
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-surface-card-header h-[62%]"></div>
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">M</span>
+          </div>
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-surface-card-header h-[84%]"></div>
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">T</span>
+          </div>
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-surface-card-header h-[70%]"></div>
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">W</span>
+          </div>
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-surface-card-header h-[92%]"></div>
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">T</span>
+          </div>
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-surface-card-header h-[78%]"></div>
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">F</span>
+          </div>
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-surface-card-header h-[88%]"></div>
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">S</span>
+          </div>
+          <div class="flex flex-col items-center gap-xs h-full justify-end">
+            <div class="w-full rounded-xs bg-primary h-[66%]"></div>
+            <span class="font-label text-label-md text-primary" data-design-text-token="label-md">S</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Training & App Preferences -->
+      <section aria-labelledby="preferences-heading" class="bg-surface-card border border-outline-subtle rounded-xl p-lg flex flex-col gap-md">
+        <h2 id="preferences-heading" class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Training Preferences</h2>
+
+        <ul class="divide-y divide-outline-subtle -mx-lg">
+          <li class="px-lg py-md flex items-center justify-between gap-md">
+            <div class="flex flex-col">
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Weight Units</span>
+              <span class="font-body text-body-md text-on-surface-secondary" data-design-text-token="body-md">Used across workouts &amp; PRs</span>
+            </div>
+            <div class="inline-flex items-center bg-surface-card-elevated border border-outline-subtle rounded-pill p-xs gap-xs" role="group" aria-label="Weight units">
+              <button type="button" data-unit-btn="kg" aria-pressed="true" class="px-md py-xs rounded-pill bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change">kg</button>
+              <button type="button" data-unit-btn="lbs" aria-pressed="false" class="px-md py-xs rounded-pill text-on-surface-secondary font-label text-label-md transition-colors duration-state-change">lbs</button>
+            </div>
+          </li>
+
+          <li class="px-lg py-md flex items-center justify-between gap-md">
+            <div class="flex flex-col">
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Auto-Start Rest Timer</span>
+              <span class="font-body text-body-md text-on-surface-secondary" data-design-text-token="body-md">Start countdown after each logged set</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Toggle Auto-Start Rest Timer" data-switch class="w-12 h-7 rounded-pill bg-primary p-xs flex items-center justify-end transition-colors duration-state-change shrink-0">
+              <span class="w-5 h-5 rounded-pill bg-on-primary block"></span>
+            </button>
+          </li>
+
+          <li class="px-lg py-md flex items-center justify-between gap-md">
+            <div class="flex flex-col">
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Workout Reminders</span>
+              <span class="font-body text-body-md text-on-surface-secondary tabular-nums" data-design-text-token="body-md">Daily at 8:00 AM</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Toggle Workout Reminders" data-switch class="w-12 h-7 rounded-pill bg-primary p-xs flex items-center justify-end transition-colors duration-state-change shrink-0">
+              <span class="w-5 h-5 rounded-pill bg-on-primary block"></span>
+            </button>
+          </li>
+
+          <li class="px-lg pt-md pb-xs flex items-center justify-between gap-md">
+            <div class="flex flex-col">
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Apple Health Sync</span>
+              <span class="font-body text-body-md text-success" data-design-text-token="body-md">Connected · Steps &amp; Workouts</span>
+            </div>
+            <span class="material-symbols-outlined text-on-surface-secondary text-[20px]" aria-hidden="true">chevron_right</span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Account & Sign Out -->
+      <section aria-labelledby="account-heading" class="bg-surface-card border border-outline-subtle rounded-xl p-lg flex flex-col gap-md">
+        <h2 id="account-heading" class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Account</h2>
+
+        <ul class="divide-y divide-outline-subtle -mx-lg">
+          <li class="px-lg py-md flex items-center justify-between gap-md">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Connected Sign-In (Google)</span>
+            <span class="material-symbols-outlined text-on-surface-secondary text-[20px]" aria-hidden="true">chevron_right</span>
+          </li>
+          <li class="px-lg pt-md pb-xs flex items-center justify-between gap-md">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Privacy &amp; Data</span>
+            <span class="material-symbols-outlined text-on-surface-secondary text-[20px]" aria-hidden="true">chevron_right</span>
+          </li>
+        </ul>
+
+        <button type="button" class="w-full inline-flex items-center justify-center h-[48px] px-xl rounded-pill bg-destructive-tint hover:bg-destructive text-destructive hover:text-on-destructive font-label border border-outline-subtle transition-colors duration-state-change">
+          <span class="text-label-lg" data-design-text-token="label-lg">Sign Out</span>
+        </button>
+      </section>
+
+    </main>
+
+    <!-- Floating 5-Tab Glass Bottom Navigation Bar (Profile Active) -->
+    <nav aria-label="Primary" class="fixed bottom-md left-0 right-0 z-30 px-lg pointer-events-none">
+      <div class="max-w-[398px] mx-auto h-[64px] rounded-pill bg-surface-pill-glass/80 backdrop-blur-[20px] border border-outline px-sm flex items-center justify-between pointer-events-auto shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
+        <a href="#home" aria-label="Home" class="flex-1 h-[52px] rounded-pill flex items-center justify-center text-on-surface-secondary hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">home</span>
+        </a>
+        <a href="#workouts" aria-label="Workouts" class="flex-1 h-[52px] rounded-pill flex items-center justify-center text-on-surface-secondary hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">fitness_center</span>
+        </a>
+        <a href="#habits" aria-label="Habits" class="flex-1 h-[52px] rounded-pill flex items-center justify-center text-on-surface-secondary hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">spa</span>
+        </a>
+        <a href="#nutrition" aria-label="Nutrition" class="flex-1 h-[52px] rounded-pill flex items-center justify-center text-on-surface-secondary hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">nutrition</span>
+        </a>
+        <a href="#profile" aria-current="page" aria-label="Profile" class="flex-1 h-[52px] rounded-pill bg-surface-pill-active flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrCNnhiHwZdqrKGWx3o0zANgXNRf4eAMeWZZm1kVZGlPhg3uD_ZIj-CZuf-tdGefqa_ZUa98M9KUPqK8nQQ5BIEAPkGy5vmVbbDmTi9EisfK8v41sS8qhIlREurcABGRGvY-Isdo_ym4e9UbDc6mdzjd3oFNoyax6apv83K3l1x8v7mTWsnKEnCMgjYsjay4o-w9Vo7cSiBlgCzx34qdCHAZDO1CLGG5MHtVorRPqRI41obXUQ" alt="Ivy" class="w-7 h-7 rounded-pill object-cover border-2 border-primary">
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const unitButtons = document.querySelectorAll('[data-unit-btn]');
+      unitButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          unitButtons.forEach((b) => {
+            const active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.className = active
+              ? 'px-md py-xs rounded-pill bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change'
+              : 'px-md py-xs rounded-pill text-on-surface-secondary font-label text-label-md transition-colors duration-state-change';
+          });
+        });
+      });
+
+      const switches = document.querySelectorAll('[data-switch]');
+      switches.forEach((sw) => {
+        sw.addEventListener('click', () => {
+          const checked = sw.getAttribute('aria-checked') === 'true';
+          const next = !checked;
+          sw.setAttribute('aria-checked', String(next));
+          const knob = sw.querySelector('span');
+          if (next) {
+            sw.classList.remove('bg-surface-card-header', 'justify-start');
+            sw.classList.add('bg-primary', 'justify-end');
+            if (knob) {
+              knob.classList.remove('bg-on-surface-secondary');
+              knob.classList.add('bg-on-primary');
+            }
+          } else {
+            sw.classList.remove('bg-primary', 'justify-end');
+            sw.classList.add('bg-surface-card-header', 'justify-start');
+            if (knob) {
+              knob.classList.remove('bg-on-primary');
+              knob.classList.add('bg-on-surface-secondary');
+            }
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

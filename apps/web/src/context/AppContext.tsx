@@ -1,0 +1,107 @@
+import type { DerivedBrandTokens, TenantBootstrap, UserRole } from "@trainengine/shared";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { apiFetch } from "../lib/api";
+
+export interface SessionUser {
+  id: string;
+  trainerId: string | null;
+  role: UserRole;
+  email: string;
+  fullName: string;
+  avatarUrl: string | null;
+}
+
+export interface MaintenanceInfo {
+  enabled: boolean;
+  message: string;
+  updatedAt: string | null;
+}
+
+interface AppContextValue {
+  tenant: TenantBootstrap | null;
+  user: SessionUser | null;
+  maintenance: MaintenanceInfo | null;
+  loading: boolean;
+  refreshSession: () => Promise<void>;
+  applyBrandTokens: (tokens: DerivedBrandTokens, brandName?: string) => void;
+  logout: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+declare global {
+  interface Window {
+    __TENANT__?: TenantBootstrap;
+  }
+}
+
+function writeCssBrandVars(tokens: DerivedBrandTokens) {
+  const root = document.documentElement;
+  root.style.setProperty("--brand-primary", tokens.primary);
+  root.style.setProperty("--brand-primary-hover", tokens.primaryHover);
+  root.style.setProperty("--brand-primary-pressed", tokens.primaryPressed);
+  root.style.setProperty("--brand-primary-tint", tokens.primaryTint);
+  root.style.setProperty("--brand-primary-border", tokens.primaryBorder);
+  root.style.setProperty("--brand-on-primary", tokens.onPrimary);
+  root.style.setProperty("--brand-header-gradient-start", tokens.headerGradientStart);
+  root.style.setProperty("--brand-header-gradient-end", tokens.headerGradientEnd);
+}
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [tenant, setTenant] = useState<TenantBootstrap | null>(() => window.__TENANT__ ?? null);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [maintenance, setMaintenance] = useState<MaintenanceInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const applyBrandTokens = useCallback((tokens: DerivedBrandTokens, brandName?: string) => {
+    writeCssBrandVars(tokens);
+    setTenant((prev) =>
+      prev ? { ...prev, tokens, brandName: brandName ?? prev.brandName } : prev
+    );
+    if (brandName) document.title = brandName;
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const [brandRes, meRes] = await Promise.all([
+        apiFetch<{ tenant: TenantBootstrap; maintenance?: MaintenanceInfo }>("/api/public/brand"),
+        apiFetch<{ user: SessionUser | null }>("/api/auth/me"),
+      ]);
+      setTenant(brandRes.tenant);
+      writeCssBrandVars(brandRes.tenant.tokens);
+      document.title = brandRes.tenant.brandName;
+      if (brandRes.maintenance) setMaintenance(brandRes.maintenance);
+      setUser(meRes.user);
+    } catch {
+      // Domain may be unconfigured or offline
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (window.__TENANT__?.tokens) {
+      writeCssBrandVars(window.__TENANT__.tokens);
+    }
+    void refreshSession();
+  }, [refreshSession]);
+
+  const logout = useCallback(async () => {
+    await apiFetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+  }, []);
+
+  return (
+    <AppContext.Provider
+      value={{ tenant, user, maintenance, loading, refreshSession, applyBrandTokens, logout }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useApp must be used inside AppProvider");
+  return ctx;
+}

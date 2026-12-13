@@ -1,0 +1,214 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In — Apex Coaching</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#34D399',
+        'primary-hover': '#45DFA4',
+        'primary-pressed': '#11C28A',
+        'primary-tint': '#003825',
+        'primary-border': '#005137',
+        'on-primary': '#111112',
+        'header-gradient-start': '#34D399',
+        'header-gradient-end': '#11C28A',
+        'surface': '#111112',
+        'on-surface': '#F5F5F7',
+        'on-surface-secondary': '#A1A1AA',
+        'on-surface-muted': '#71717A',
+        'on-surface-placeholder': '#63636B',
+        'on-surface-inverse': '#111112',
+        'surface-card': '#19191B',
+        'surface-card-elevated': '#222225',
+        'surface-card-header': '#2C2F32',
+        'surface-card-body': '#242528',
+        'surface-input': '#262629',
+        'surface-pill-glass': '#303032',
+        'surface-pill-active': '#18181A',
+        'surface-modal-glass': '#26262A',
+        'surface-media-stage': '#FFFFFF',
+        'outline-subtle': '#242427',
+        'outline': '#2E2E32',
+        'outline-strong': '#3F3F45',
+        'success': '#67CE67',
+        'success-tint': '#1F2E21',
+        'on-success': '#111112',
+        'destructive': '#EE7573',
+        'destructive-tint': '#342223',
+        'on-destructive': '#111112',
+        'warning': '#E9A23A',
+        'info': '#5992ED',
+        'macro-carbs': '#62C5D6',
+        'macro-fat': '#946FF0',
+        'macro-protein': '#E9A23A',
+      },
+      borderRadius: {
+        'xs': '6px',
+        'sm': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        'pill': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+        '4xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'metric': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display': ['32px', { lineHeight: '37px', letterSpacing: '-0.8px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '23px', letterSpacing: '-0.27px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '13px', letterSpacing: '0.88px', fontWeight: '600' }],
+        'metric-lg': ['28px', { lineHeight: '31px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'metric-input': ['22px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased min-h-[884px]" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <main class="min-h-[884px] w-full max-w-[430px] mx-auto px-lg py-2xl flex flex-col justify-between" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top White-Label Studio Header -->
+    <div class="flex flex-col items-center text-center gap-md pt-lg">
+      <div class="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
+        <span class="material-symbols-outlined text-[28px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">bolt</span>
+      </div>
+      <div class="flex flex-col gap-xs">
+        <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Apex Coaching</h1>
+        <span class="font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">app.apexcoaching.io</span>
+      </div>
+    </div>
+
+    <!-- Centered Auth Card (#19191B) -->
+    <section aria-label="Client sign in" class="bg-surface-card border border-outline-subtle rounded-2xl p-xl flex flex-col gap-lg">
+      <div class="flex flex-col gap-xs">
+        <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Welcome back</h2>
+        <p class="font-body text-body-md text-on-surface-secondary" data-design-text-token="body-md">Sign in to view your training plan and daily habits.</p>
+      </div>
+
+      <!-- OAuth Buttons -->
+      <div class="flex flex-col gap-sm">
+        <button type="button" class="w-full h-12 rounded-pill bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface font-label flex items-center justify-center gap-sm transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">passkey</span>
+          <span class="text-label-lg" data-design-text-token="label-lg">Continue with Google</span>
+        </button>
+        <button type="button" class="w-full h-12 rounded-pill bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface font-label flex items-center justify-center gap-sm transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">phone_iphone</span>
+          <span class="text-label-lg" data-design-text-token="label-lg">Continue with Apple</span>
+        </button>
+      </div>
+
+      <!-- Divider -->
+      <div class="flex items-center gap-md">
+        <div class="flex-1 h-px bg-outline-subtle"></div>
+        <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">or email</span>
+        <div class="flex-1 h-px bg-outline-subtle"></div>
+      </div>
+
+      <!-- Email / Password Form -->
+      <form class="flex flex-col gap-md">
+        <label class="flex flex-col gap-xs">
+          <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">Email</span>
+          <input type="email" value="ivy.chen@gmail.com" placeholder="you@example.com" class="w-full h-11 bg-surface-input border border-outline-subtle rounded-md px-md font-body text-body-md text-on-surface placeholder:text-on-surface-placeholder focus:ring-1 focus:ring-primary focus:border-primary">
+        </label>
+
+        <label class="flex flex-col gap-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">Password</span>
+            <a href="#reset" class="font-label text-label-md text-primary hover:underline">Forgot?</a>
+          </div>
+          <div class="flex items-center bg-surface-input border border-outline-subtle rounded-md px-md h-11">
+            <input type="password" id="password-input" value="••••••••••••" class="bg-transparent border-0 p-0 font-body text-body-md text-on-surface focus:ring-0 w-full">
+            <button type="button" id="toggle-pw" aria-label="Show password" class="text-on-surface-secondary hover:text-on-surface">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+            </button>
+          </div>
+        </label>
+
+        <!-- COMPONENT: button-primary -->
+        <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full h-[52px] mt-xs rounded-pill bg-primary hover:bg-primary-hover active:bg-primary-pressed text-on-primary font-label flex items-center justify-center transition-colors duration-state-change">
+          <span class="text-label-lg" data-design-text-token="label-lg">Sign In</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- Subtle Platform Attribution Footer -->
+    <footer class="flex items-center justify-center gap-xs pb-md">
+      <span class="font-label text-label-md text-on-surface-secondary" data-design-text-token="label-md">Powered by</span>
+      <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">TrainEngine</span>
+    </footer>
+
+  </main>
+
+  <script>
+    (function () {
+      const btn = document.getElementById('toggle-pw');
+      const input = document.getElementById('password-input');
+      if (btn && input) {
+        btn.addEventListener('click', () => {
+          const isPw = input.type === 'password';
+          input.type = isPw ? 'text' : 'password';
+          const icon = btn.querySelector('.material-symbols-outlined');
+          if (icon) icon.textContent = isPw ? 'visibility_off' : 'visibility';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
