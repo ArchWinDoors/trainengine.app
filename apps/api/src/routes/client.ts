@@ -398,6 +398,64 @@ export async function registerClientRoutes(app: FastifyInstance) {
   // ============================================================
   // 4. HABITS, CHECK-INS, NUTRITION & STEPS
   // ============================================================
+  app.get("/api/client/checkins", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const [assigned, submissions] = await Promise.all([
+        db.query(
+          `SELECT a.id AS assignment_id, a.cadence, a.next_due_date,
+                  ct.id AS template_id, ct.title, ct.banner_image_url, ct.questions
+           FROM client_checkin_assignments a
+           JOIN checkin_templates ct ON ct.id = a.template_id
+           WHERE a.client_id = $1 AND a.is_active = TRUE`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT cs.id, cs.template_id, ct.title, cs.submitted_date, cs.needs_attention,
+                  cs.reviewed_at, cs.trainer_feedback, cs.created_at
+           FROM checkin_submissions cs
+           JOIN checkin_templates ct ON ct.id = cs.template_id
+           WHERE cs.client_id = $1
+           ORDER BY cs.created_at DESC LIMIT 10`,
+          [clientId]
+        ),
+      ]);
+      return { assigned: assigned.rows, submissions: submissions.rows };
+    });
+    return reply.send(data);
+  });
+
+  app.get("/api/client/nutrition", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const [logs, foods, target] = await Promise.all([
+        db.query(
+          `SELECT * FROM nutrition_logs WHERE client_id = $1 AND logged_date = CURRENT_DATE ORDER BY created_at ASC`,
+          [clientId]
+        ),
+        db.query(`SELECT * FROM foods WHERE is_verified = TRUE OR client_id = $1 ORDER BY name ASC LIMIT 30`, [clientId]),
+        db.query(`SELECT * FROM client_nutrition_targets WHERE client_id = $1`, [clientId]),
+      ]);
+      return { logs: logs.rows, foods: foods.rows, target: target.rows[0] ?? null };
+    });
+    return reply.send(data);
+  });
+
+  app.get("/api/client/steps", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const rows = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `SELECT logged_date, steps FROM step_logs WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
+        [clientId]
+      );
+      return res.rows;
+    });
+    return reply.send({ steps: rows });
+  });
+
   app.post<{ Params: { habitId: string } }>(
     "/api/client/habits/:habitId/log",
     clientOnly,
