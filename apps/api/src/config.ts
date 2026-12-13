@@ -5,8 +5,15 @@ import { z } from "zod";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Load monorepo root .env first, then local apps/api/.env if present
-dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
-dotenv.config({ path: path.resolve(__dirname, "../.env") });
+for (const envPath of [
+  path.resolve(__dirname, "../../../.env"),
+  path.resolve(__dirname, "../.env"),
+]) {
+  const res = dotenv.config({ path: envPath });
+  if (res.error && (res.error as NodeJS.ErrnoException).code === "EACCES") {
+    console.error(`[config] Permission denied reading ${envPath} — run as the file owner (e.g. sudo -u trainengine ...) or check chmod/chown.`);
+  }
+}
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
