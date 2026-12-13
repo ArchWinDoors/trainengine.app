@@ -56,17 +56,27 @@ if [[ "$WITH_MAINTENANCE" == true ]]; then
   echo "[deploy] Emergency Nginx maintenance mode enabled."
 fi
 
-# Ensure repo files stay owned by the app user before building
+# Determine which user owns the SSH deploy key for git pull (the user who invoked sudo)
+GIT_USER="${GIT_USER:-${SUDO_USER:-root}}"
+
+if [[ "$DO_PULL" == true ]]; then
+  echo "[1/7] Pulling latest '${BRANCH}' from origin as '${GIT_USER}'..."
+  # Allow GIT_USER to update working tree & .git cleanly while keeping .env locked to APP_USER
+  chown -R "${GIT_USER}:${GIT_USER}" "$APP_DIR"
+  if [[ -f "${APP_DIR}/.env" ]]; then
+    chown "${APP_USER}:${APP_USER}" "${APP_DIR}/.env"
+    chmod 600 "${APP_DIR}/.env"
+  fi
+  sudo -u "$GIT_USER" -H --preserve-env=SSH_AUTH_SOCK bash -lc \
+    "cd '$APP_DIR' && git -c safe.directory='$APP_DIR' fetch origin '${BRANCH}' && git -c safe.directory='$APP_DIR' pull --ff-only origin '${BRANCH}'"
+else
+  echo "[1/7] Skipping git pull (--no-pull)."
+fi
+
+# Ensure repo files stay owned by the app user before building & running migrations
 chown -R "${APP_USER}:${APP_USER}" "$APP_DIR"
 if [[ -f "${APP_DIR}/.env" ]]; then
   chmod 600 "${APP_DIR}/.env"
-fi
-
-if [[ "$DO_PULL" == true ]]; then
-  echo "[1/7] Pulling latest '${BRANCH}' from origin..."
-  run_as_app "git fetch origin '${BRANCH}' && git pull --ff-only origin '${BRANCH}'"
-else
-  echo "[1/7] Skipping git pull (--no-pull)."
 fi
 
 echo "[2/7] Installing dependencies..."
