@@ -17,6 +17,7 @@ import { ClientProfilePage } from "./client/ClientProfilePage";
 import { ClientWorkoutsPage } from "./client/ClientWorkoutsPage";
 import { NotFoundPage } from "./components/NotFoundPage";
 import { useApp } from "./context/AppContext";
+import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PlatformDashboardPage } from "./platform/PlatformDashboardPage";
 
@@ -41,7 +42,7 @@ function RequireRole({
 }
 
 function RoleHomeRedirect() {
-  const { user, loading } = useApp();
+  const { user, tenant, loading } = useApp();
   if (loading) {
     return (
       <div className="min-h-dvh bg-surface flex items-center justify-center text-sm text-on-surface-muted">
@@ -49,7 +50,12 @@ function RoleHomeRedirect() {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    // Platform root domain (trainengine.app) shows the marketing landing page;
+    // trainer subdomains & custom domains open directly into their white-label login.
+    if (tenant?.mode === "platform") return <LandingPage />;
+    return <Navigate to="/login" replace />;
+  }
   if (user.role === "platform_admin") return <Navigate to="/platform" replace />;
   if (user.role === "trainer") return <Navigate to="/admin" replace />;
   return <Navigate to="/app" replace />;

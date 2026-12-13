@@ -158,3 +158,17 @@ sudo crontab -e
 # Add:
 # 0 3 * * * /var/www/trainengine.app/infra/scripts/backup-postgres.sh >> /var/log/trainengine-backup.log 2>&1
 ```
+
+---
+
+## 8. Deploying Future Updates (One Command)
+
+After pushing updates to `main`, run on the server:
+
+```bash
+sudo /var/www/trainengine.app/infra/scripts/deploy.sh
+```
+
+Useful flags:
+- `--no-pull`: Deploy already-pulled local changes without running `git pull`.
+- `--with-maintenance`: Temporarily turns on the Nginx `MAINTENANCE_ON` 503 page during build/migrations and automatically turns it off once `/api/health` responds healthy.
