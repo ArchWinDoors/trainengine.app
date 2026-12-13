@@ -112,7 +112,8 @@ upstream trainengine_api {
 
 # 1. Platform root, wildcard trainer subdomains, and auth broker
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name trainengine.app auth.trainengine.app *.trainengine.app;
 
     ssl_certificate     /etc/letsencrypt/live/trainengine.app/fullchain.pem;
@@ -123,7 +124,8 @@ server {
 
 # 2. Catch-all for custom trainer domains (behind Cloudflare for SaaS Origin Cert or Caddy)
 server {
-    listen 443 ssl http2 default_server;
+    listen 443 ssl default_server;
+    http2 on;
     server_name _;
 
     ssl_certificate     /etc/nginx/ssl/cloudflare-origin.pem;
