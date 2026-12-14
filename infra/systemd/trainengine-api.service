@@ -8,6 +8,7 @@ Type=simple
 User=trainengine
 Group=trainengine
 WorkingDirectory=/var/www/trainengine.app/apps/api
+Environment=NODE_ENV=production
 EnvironmentFile=/var/www/trainengine.app/.env
 ExecStart=/usr/bin/node /var/www/trainengine.app/apps/api/dist/server.js
 Restart=always

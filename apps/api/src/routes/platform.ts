@@ -17,6 +17,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { hashPassword } from "../lib/crypto.js";
+import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
 import { requireRole } from "../middleware/auth.js";
 import {
@@ -209,6 +210,8 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
            RETURNING id`,
           [trainerId, d.ownerEmail.toLowerCase(), passwordHash, d.ownerName]
         );
+
+        await ensureDefaultCheckinTemplate(db, trainerId);
 
         return {
           trainerId,

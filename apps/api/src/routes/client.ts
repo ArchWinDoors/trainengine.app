@@ -2,6 +2,7 @@ import { buildYouTubeEmbedUrl, buildYouTubeThumbnailUrl } from "@trainengine/sha
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withRlsTx } from "../db/pool.js";
+import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { resolveCdnUrl } from "../lib/s3.js";
 import { requireRole } from "../middleware/auth.js";
 
@@ -283,7 +284,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
       const trainerId = req.authUser!.trainerId!;
       const clientId = req.authUser!.id;
 
-      const session = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const result = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
         const res = await db.query(
           `UPDATE workout_sessions
            SET status = $2,
@@ -300,10 +301,40 @@ export async function registerClientRoutes(app: FastifyInstance) {
             clientId,
           ]
         );
-        return res.rows[0] ?? null;
+        const session = res.rows[0] ?? null;
+        if (!session) return null;
+
+        let postWorkoutTemplateId: string | null = null;
+        if (!parsed.data.discard) {
+          const assignedRes = await db.query<{ template_id: string }>(
+            `SELECT a.template_id
+             FROM client_checkin_assignments a
+             WHERE a.client_id = $1 AND a.is_active = TRUE
+             ORDER BY (a.cadence = 'post_workout') DESC
+             LIMIT 1`,
+            [clientId]
+          );
+          if (assignedRes.rowCount && assignedRes.rows[0]) {
+            postWorkoutTemplateId = assignedRes.rows[0].template_id;
+          } else {
+            const fallbackRes = await db.query<{ id: string }>(
+              `SELECT id FROM checkin_templates WHERE trainer_id = $1 ORDER BY created_at ASC LIMIT 1`,
+              [trainerId]
+            );
+            postWorkoutTemplateId = fallbackRes.rows[0]?.id ?? null;
+          }
+        }
+        return { session, postWorkoutTemplateId };
       });
-      if (!session) return reply.code(404).send({ error: "Session not found" });
-      return reply.send({ session });
+      if (!result) return reply.code(404).send({ error: "Session not found" });
+
+      // Ensure legacy trainers with zero check-in templates still provide a post-workout check-in
+      if (!parsed.data.discard && !result.postWorkoutTemplateId) {
+        result.postWorkoutTemplateId = await withRlsTx({ role: "platform_admin" }, (db) =>
+          ensureDefaultCheckinTemplate(db, trainerId)
+        );
+      }
+      return reply.send(result);
     }
   );
 
@@ -401,15 +432,23 @@ export async function registerClientRoutes(app: FastifyInstance) {
   app.get("/api/client/checkins", clientOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
-    const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
-      const [assigned, submissions] = await Promise.all([
+    let data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const [assignedRes, templatesRes, submissions] = await Promise.all([
         db.query(
           `SELECT a.id AS assignment_id, a.cadence, a.next_due_date,
                   ct.id AS template_id, ct.title, ct.banner_image_url, ct.questions
            FROM client_checkin_assignments a
            JOIN checkin_templates ct ON ct.id = a.template_id
-           WHERE a.client_id = $1 AND a.is_active = TRUE`,
+           WHERE a.client_id = $1 AND a.is_active = TRUE
+           ORDER BY (a.cadence = 'post_workout') DESC, ct.created_at ASC`,
           [clientId]
+        ),
+        db.query(
+          `SELECT id AS template_id, title, banner_image_url, questions
+           FROM checkin_templates
+           WHERE trainer_id = $1
+           ORDER BY created_at ASC`,
+          [trainerId]
         ),
         db.query(
           `SELECT cs.id, cs.template_id, ct.title, cs.submitted_date, cs.needs_attention,
@@ -421,8 +460,41 @@ export async function registerClientRoutes(app: FastifyInstance) {
           [clientId]
         ),
       ]);
-      return { assigned: assigned.rows, submissions: submissions.rows };
+
+      const assigned =
+        assignedRes.rows.length > 0
+          ? assignedRes.rows
+          : templatesRes.rows.map((t) => ({
+              assignment_id: `default-${t.template_id}`,
+              cadence: "post_workout",
+              next_due_date: null,
+              ...t,
+            }));
+
+      return { assigned, submissions: submissions.rows };
     });
+
+    // Provision default Post Workout Check-In automatically for trainers who have none yet
+    if (data.assigned.length === 0) {
+      await withRlsTx({ role: "platform_admin" }, (db) => ensureDefaultCheckinTemplate(db, trainerId));
+      data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+        const templatesRes = await db.query(
+          `SELECT id AS template_id, title, banner_image_url, questions
+           FROM checkin_templates WHERE trainer_id = $1 ORDER BY created_at ASC`,
+          [trainerId]
+        );
+        return {
+          assigned: templatesRes.rows.map((t) => ({
+            assignment_id: `default-${t.template_id}`,
+            cadence: "post_workout",
+            next_due_date: null,
+            ...t,
+          })),
+          submissions: data.submissions,
+        };
+      });
+    }
+
     return reply.send(data);
   });
 

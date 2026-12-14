@@ -19,6 +19,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
+import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { resolveCdnUrl } from "../lib/s3.js";
 import { requireRole } from "../middleware/auth.js";
 import { invalidateTenantCache } from "../middleware/tenant.js";
@@ -131,7 +132,11 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       return res.rows[0];
     });
 
-    const proto = config.NODE_ENV === "production" ? "https" : "http";
+    const fwdProto = req.headers["x-forwarded-proto"];
+    const isHttps =
+      config.NODE_ENV === "production" ||
+      (typeof fwdProto === "string" && fwdProto.split(",")[0].trim().toLowerCase() === "https");
+    const proto = isHttps ? "https" : "http";
     const host = req.tenant?.hostname ?? config.PLATFORM_DOMAIN;
     return reply.code(201).send({
       invite,
@@ -154,7 +159,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       );
       if (clientRes.rowCount === 0) return null;
 
-      const [assignments, sessions, habits, checkins, notes, steps] = await Promise.all([
+      const [assignments, sessions, habits, checkins, checkinAssignments, notes, steps] = await Promise.all([
         db.query(
           `SELECT a.id, a.schema_id, a.schedule_days, a.is_active, ws.title, ws.workout_notes
            FROM client_workout_assignments a
@@ -183,6 +188,13 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           [clientId]
         ),
         db.query(
+          `SELECT a.id, a.template_id, a.cadence, a.is_active, ct.title
+           FROM client_checkin_assignments a
+           JOIN checkin_templates ct ON ct.id = a.template_id
+           WHERE a.client_id = $1 AND a.is_active = TRUE`,
+          [clientId]
+        ),
+        db.query(
           `SELECT cn.*, u.full_name AS author_name
            FROM coach_notes cn JOIN users u ON u.id = cn.author_id
            WHERE cn.client_id = $1 ORDER BY cn.is_pinned DESC, cn.created_at DESC LIMIT 20`,
@@ -201,6 +213,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         recentSessions: sessions.rows,
         habits: habits.rows,
         checkins: checkins.rows,
+        checkinAssignments: checkinAssignments.rows,
         notes: notes.rows,
         steps: steps.rows,
       };
@@ -530,13 +543,19 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   });
 
   // ============================================================
-  // 5. CHECK-IN TEMPLATES & REVIEW QUEUE
+  // 5. CHECK-IN TEMPLATES, ASSIGNMENTS & REVIEW QUEUE
   // ============================================================
   app.get("/api/trainer/checkin-templates", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const templates = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      await ensureDefaultCheckinTemplate(db, trainerId);
       const res = await db.query(
-        `SELECT * FROM checkin_templates WHERE trainer_id = $1 ORDER BY created_at DESC`,
+        `SELECT ct.*,
+                (SELECT COUNT(*)::int FROM client_checkin_assignments a WHERE a.template_id = ct.id AND a.is_active = TRUE) AS assigned_clients,
+                (SELECT COUNT(*)::int FROM checkin_submissions cs WHERE cs.template_id = ct.id) AS submission_count
+         FROM checkin_templates ct
+         WHERE ct.trainer_id = $1
+         ORDER BY ct.created_at ASC`,
         [trainerId]
       );
       return res.rows;
@@ -566,6 +585,110 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
     return reply.code(201).send({ template });
   });
+
+  app.put<{ Params: { id: string } }>("/api/trainer/checkin-templates/:id", trainerOnly, async (req, reply) => {
+    const parsed = CreateCheckInTemplateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid check-in template", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const template = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `UPDATE checkin_templates
+         SET title = $2,
+             banner_image_url = $3,
+             questions = $4::jsonb
+         WHERE id = $1 AND trainer_id = $5
+         RETURNING *`,
+        [
+          req.params.id,
+          parsed.data.title,
+          parsed.data.bannerImageUrl ?? null,
+          JSON.stringify(parsed.data.questions),
+          trainerId,
+        ]
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!template) return reply.code(404).send({ error: "Check-in template not found" });
+    return reply.send({ template });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/trainer/checkin-templates/:id", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    try {
+      const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query(
+          `DELETE FROM checkin_templates WHERE id = $1 AND trainer_id = $2 RETURNING id`,
+          [req.params.id, trainerId]
+        );
+        return res.rowCount ?? 0;
+      });
+      if (!deleted) return reply.code(404).send({ error: "Check-in template not found" });
+      return reply.send({ ok: true });
+    } catch (err: unknown) {
+      if ((err as { code?: string }).code === "23503") {
+        return reply.code(409).send({
+          error: "This check-in template has client submissions and cannot be deleted.",
+        });
+      }
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/checkins",
+    trainerOnly,
+    async (req, reply) => {
+      const parsed = z
+        .object({
+          templateId: z.string().uuid(),
+          cadence: z.enum(["post_workout", "weekly", "daily"]).default("post_workout"),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid assignment payload" });
+      const trainerId = req.authUser!.trainerId!;
+      const assignment = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const existing = await db.query(
+          `SELECT id FROM client_checkin_assignments
+           WHERE trainer_id = $1 AND client_id = $2 AND template_id = $3 AND is_active = TRUE
+           LIMIT 1`,
+          [trainerId, req.params.clientId, parsed.data.templateId]
+        );
+        if (existing.rowCount && existing.rows[0]) {
+          const upd = await db.query(
+            `UPDATE client_checkin_assignments SET cadence = $2 WHERE id = $1 RETURNING *`,
+            [existing.rows[0].id, parsed.data.cadence]
+          );
+          return upd.rows[0];
+        }
+        const res = await db.query(
+          `INSERT INTO client_checkin_assignments (trainer_id, client_id, template_id, cadence, is_active)
+           VALUES ($1, $2, $3, $4, TRUE)
+           RETURNING *`,
+          [trainerId, req.params.clientId, parsed.data.templateId, parsed.data.cadence]
+        );
+        return res.rows[0];
+      });
+      return reply.code(201).send({ assignment });
+    }
+  );
+
+  app.delete<{ Params: { clientId: string; assignmentId: string } }>(
+    "/api/trainer/clients/:clientId/checkins/:assignmentId",
+    trainerOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        await db.query(
+          `UPDATE client_checkin_assignments SET is_active = FALSE
+           WHERE id = $1 AND client_id = $2 AND trainer_id = $3`,
+          [req.params.assignmentId, req.params.clientId, trainerId]
+        );
+      });
+      return reply.send({ ok: true });
+    }
+  );
 
   app.post<{ Params: { submissionId: string } }>(
     "/api/trainer/checkins/:submissionId/review",

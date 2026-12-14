@@ -3,6 +3,7 @@ import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AdminLayout } from "./admin/AdminLayout";
 import { TrainerBrandingPage } from "./admin/TrainerBrandingPage";
+import { TrainerCheckInsPage } from "./admin/TrainerCheckInsPage";
 import { TrainerClient360Page } from "./admin/TrainerClient360Page";
 import { TrainerClientsPage } from "./admin/TrainerClientsPage";
 import { TrainerExerciseLibraryPage } from "./admin/TrainerExerciseLibraryPage";
@@ -123,6 +124,7 @@ export function App() {
           <Route path="clients" element={<TrainerClientsPage />} />
           <Route path="clients/:clientId" element={<TrainerClient360Page />} />
           <Route path="schemas" element={<TrainerSchemasPage />} />
+          <Route path="checkins" element={<TrainerCheckInsPage />} />
           <Route path="exercises" element={<TrainerExerciseLibraryPage />} />
           <Route path="branding" element={<TrainerBrandingPage />} />
         </Route>

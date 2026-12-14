@@ -270,6 +270,28 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(finishRes.statusCode, 200);
     assert.equal(finishRes.json().session.status, "completed");
+    const postTplId = finishRes.json().postWorkoutTemplateId;
+    assert.ok(postTplId, "Finishing a workout should return postWorkoutTemplateId");
+
+    // Submit Post-Workout Check-In linked to the completed session & verify attention flag triggers
+    const checkinSubmit = await app.inject({
+      method: "POST",
+      url: `/api/client/checkins/${postTplId}/submit`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: {
+        sessionId,
+        answers: {
+          difficulty: 7,
+          completed_all: true,
+          pain: "Mild tightness in left shoulder",
+          energy: 3,
+          pump: "Good",
+        },
+      },
+    });
+    assert.equal(checkinSubmit.statusCode, 201);
+    assert.equal(checkinSubmit.json().submission.session_id, sessionId);
+    assert.equal(checkinSubmit.json().submission.needs_attention, true);
   });
 
   it("toggles Maintenance Mode Light Switch (503 for public/clients, bypass for Platform Admin) and renders branded 404", async () => {

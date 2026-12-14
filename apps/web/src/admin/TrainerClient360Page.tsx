@@ -12,6 +12,7 @@ interface Client360Response {
     goal_summary: string | null;
   };
   assignments: Array<{ id: string; schema_id: string; title: string; is_active: boolean }>;
+  checkinAssignments?: Array<{ id: string; template_id: string; cadence: string; title: string }>;
   recentSessions: Array<{ id: string; routine_title: string; status: string; started_at: string; duration_seconds: number | null }>;
   habits: Array<{ id: string; title: string; target_value: string; unit: string; completed_last_7d: number }>;
   notes: Array<{ id: string; title: string | null; body: string; created_at: string; author_name: string }>;
@@ -25,6 +26,8 @@ export function TrainerClient360Page() {
   const [habitTarget, setHabitTarget] = useState("10");
   const [habitUnit, setHabitUnit] = useState("min");
   const [selectedSchemaId, setSelectedSchemaId] = useState("");
+  const [selectedCheckinId, setSelectedCheckinId] = useState("");
+  const [checkinCadence, setCheckinCadence] = useState<"post_workout" | "weekly" | "daily">("post_workout");
 
   const { data } = useQuery({
     queryKey: ["trainer-client-360", clientId],
@@ -35,6 +38,12 @@ export function TrainerClient360Page() {
   const { data: schemasData } = useQuery({
     queryKey: ["trainer-schemas"],
     queryFn: () => apiFetch<{ schemas: Array<{ id: string; title: string }> }>("/api/trainer/schemas"),
+  });
+
+  const { data: checkinTemplatesData } = useQuery({
+    queryKey: ["trainer-checkin-templates"],
+    queryFn: () =>
+      apiFetch<{ templates: Array<{ id: string; title: string }> }>("/api/trainer/checkin-templates"),
   });
 
   const postNote = useMutation({
@@ -82,6 +91,26 @@ export function TrainerClient360Page() {
       setSelectedSchemaId("");
       qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
     },
+  });
+
+  const assignCheckin = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/trainer/clients/${clientId}/checkins`, {
+        method: "POST",
+        body: JSON.stringify({ templateId: selectedCheckinId, cadence: checkinCadence }),
+      }),
+    onSuccess: () => {
+      setSelectedCheckinId("");
+      qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
+    },
+  });
+
+  const removeCheckinAssignment = useMutation({
+    mutationFn: (assignmentId: string) =>
+      apiFetch(`/api/trainer/clients/${clientId}/checkins/${assignmentId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] }),
   });
 
   if (!data) {
@@ -139,6 +168,70 @@ export function TrainerClient360Page() {
                 type="button"
                 disabled={!selectedSchemaId}
                 onClick={() => assignSchema.mutate()}
+                className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
+              >
+                Assign
+              </button>
+            </div>
+          </section>
+
+          <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Post-Workout &amp; Check-In Forms</h2>
+              <Link to="/admin/checkins" className="text-xs text-primary font-semibold hover:underline">
+                Edit Questions
+              </Link>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(data.checkinAssignments ?? []).map((a) => (
+                <span
+                  key={a.id}
+                  className="px-3 py-1.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold inline-flex items-center gap-2"
+                >
+                  <span>{a.title}</span>
+                  <span className="text-[10px] uppercase text-primary font-mono">{a.cadence.replace("_", " ")}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeCheckinAssignment.mutate(a.id)}
+                    aria-label={`Unassign ${a.title}`}
+                    className="text-on-surface-muted hover:text-destructive cursor-pointer"
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                </span>
+              ))}
+              {(data.checkinAssignments?.length ?? 0) === 0 && (
+                <span className="text-xs text-on-surface-muted">
+                  Uses your default Post Workout Check In automatically after finished workouts.
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={selectedCheckinId}
+                onChange={(e) => setSelectedCheckinId(e.target.value)}
+                className="flex-1 min-w-[180px] h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              >
+                <option value="">Assign a check-in form…</option>
+                {(checkinTemplatesData?.templates ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={checkinCadence}
+                onChange={(e) => setCheckinCadence(e.target.value as "post_workout" | "weekly" | "daily")}
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs"
+              >
+                <option value="post_workout">Post Workout</option>
+                <option value="weekly">Weekly</option>
+                <option value="daily">Daily</option>
+              </select>
+              <button
+                type="button"
+                disabled={!selectedCheckinId || assignCheckin.isPending}
+                onClick={() => assignCheckin.mutate()}
                 className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
               >
                 Assign

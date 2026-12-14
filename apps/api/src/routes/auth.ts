@@ -56,6 +56,14 @@ interface OAuthStatePayload {
   [key: string]: unknown;
 }
 
+function getPublicProtocol(req: { headers: Record<string, string | string[] | undefined> }): "https" | "http" {
+  if (config.NODE_ENV === "production") return "https";
+  const fwd = req.headers["x-forwarded-proto"];
+  const proto = Array.isArray(fwd) ? fwd[0] : fwd;
+  if (proto && proto.split(",")[0].trim().toLowerCase() === "https") return "https";
+  return "http";
+}
+
 export async function registerAuthRoutes(app: FastifyInstance) {
   // Current session user
   app.get("/api/auth/me", async (req, reply) => {
@@ -304,7 +312,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         config.OAUTH_STATE_SECRET
       );
 
-      const proto = config.NODE_ENV === "production" ? "https" : "http";
+      const proto = getPublicProtocol(req);
       const callbackUrl = `${proto}://${config.AUTH_DOMAIN}/api/auth/oauth/${provider}/callback`;
 
       if (provider === "google") {
@@ -358,7 +366,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     let avatarUrl: string | null = null;
 
     if (provider === "google") {
-      const proto = config.NODE_ENV === "production" ? "https" : "http";
+      const proto = getPublicProtocol(req);
       const callbackUrl = `${proto}://${config.AUTH_DOMAIN}/api/auth/oauth/google/callback`;
       const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
         method: "POST",
@@ -468,7 +476,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "Invalid trainer return domain" });
     }
 
-    const proto = config.NODE_ENV === "production" ? "https" : "http";
+    const proto = getPublicProtocol(req);
     return reply.redirect(`${proto}://${payload.returnHost}/api/auth/exchange?code=${exchangeCode}`);
   });
 
