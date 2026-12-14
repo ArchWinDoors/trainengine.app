@@ -1,4 +1,8 @@
-import { deriveBrandTokens } from "@trainengine/shared";
+import {
+  deriveBrandTokens,
+  type TrainerLandingConfig,
+  type TrainerLandingService,
+} from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -11,8 +15,12 @@ interface BrandingResponse {
     brand_name: string;
     primary_color_hex: string;
     logo_url: string | null;
+    icon_url: string | null;
+    hero_banner_url: string | null;
     show_powered_by: boolean;
     support_email: string | null;
+    landing_enabled: boolean;
+    landing_config: TrainerLandingConfig | null;
   };
   domains: Array<{
     id: string;
@@ -26,19 +34,59 @@ interface BrandingResponse {
 
 const PRESET_SWATCHES = ["#34D399", "#5992ED", "#F97316", "#EC4899", "#A855F7", "#EAB308"];
 
+const DEFAULT_SERVICES: TrainerLandingService[] = [
+  {
+    badge: "Training",
+    title: "Custom Workout Plans",
+    description:
+      "Structured strength, conditioning, and mobility programming built around your goals and schedule.",
+  },
+  {
+    badge: "Accountability",
+    title: "Habits & Check-Ins",
+    description:
+      "Simple daily habit tracking, nutrition targets, and post-workout check-ins so you stay consistent.",
+  },
+  {
+    badge: "Coaching",
+    title: "Technique & Progress Tracking",
+    description:
+      "HD exercise demos, direct coaching cues, and automatic 1RM and volume tracking in your mobile portal.",
+  },
+];
+
 export function TrainerBrandingPage() {
   const qc = useQueryClient();
   const { applyBrandTokens } = useApp();
 
   const [brandName, setBrandName] = useState("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [iconUrl, setIconUrl] = useState<string | null>(null);
+  const [heroBannerUrl, setHeroBannerUrl] = useState<string | null>(null);
   const [primaryHex, setPrimaryHex] = useState("#34D399");
   const [allowSelfSignup, setAllowSelfSignup] = useState(false);
   const [showPoweredBy, setShowPoweredBy] = useState(true);
+
+  // Personalised Landing Page state
+  const [landingEnabled, setLandingEnabled] = useState(false);
+  const [tagline, setTagline] = useState("");
+  const [headline, setHeadline] = useState("");
+  const [subheadline, setSubheadline] = useState("");
+  const [ctaLabel, setCtaLabel] = useState("");
+  const [secondaryCtaLabel, setSecondaryCtaLabel] = useState("");
+  const [secondaryCtaHref, setSecondaryCtaHref] = useState("");
+  const [location, setLocation] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [instagramUrl, setInstagramUrl] = useState("");
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [aboutTitle, setAboutTitle] = useState("");
+  const [aboutBody, setAboutBody] = useState("");
+  const [services, setServices] = useState<TrainerLandingService[]>(DEFAULT_SERVICES);
+
   const [newDomain, setNewDomain] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [logoErr, setLogoErr] = useState<string | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<"logo" | "icon" | "hero" | null>(null);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
 
   const { data } = useQuery({
     queryKey: ["trainer-branding"],
@@ -47,78 +95,148 @@ export function TrainerBrandingPage() {
 
   useEffect(() => {
     if (!data) return;
-    setBrandName(data.branding.brand_name);
-    setLogoUrl(data.branding.logo_url ?? null);
-    setPrimaryHex(data.branding.primary_color_hex);
+    const b = data.branding;
+    setBrandName(b.brand_name);
+    setLogoUrl(b.logo_url ?? null);
+    setIconUrl(b.icon_url ?? null);
+    setHeroBannerUrl(b.hero_banner_url ?? null);
+    setPrimaryHex(b.primary_color_hex);
     setAllowSelfSignup(data.trainer.allow_self_signup);
-    setShowPoweredBy(data.branding.show_powered_by);
+    setShowPoweredBy(b.show_powered_by);
+    setLandingEnabled(Boolean(b.landing_enabled));
+    const lc = b.landing_config ?? {};
+    setTagline(lc.tagline ?? "");
+    setHeadline(lc.headline ?? "");
+    setSubheadline(lc.subheadline ?? "");
+    setCtaLabel(lc.ctaLabel ?? "");
+    setSecondaryCtaLabel(lc.secondaryCtaLabel ?? "");
+    setSecondaryCtaHref(lc.secondaryCtaHref ?? "");
+    setLocation(lc.location ?? "");
+    setContactEmail(lc.contactEmail ?? b.support_email ?? "");
+    setInstagramUrl(lc.instagramUrl ?? "");
+    setYoutubeUrl(lc.youtubeUrl ?? "");
+    setAboutTitle(lc.aboutTitle ?? "");
+    setAboutBody(lc.aboutBody ?? "");
+    setServices(lc.services && lc.services.length > 0 ? lc.services : DEFAULT_SERVICES);
   }, [data]);
 
   const previewTokens = deriveBrandTokens(primaryHex);
 
+  function buildLandingConfig(): TrainerLandingConfig {
+    return {
+      tagline: tagline.trim() || undefined,
+      headline: headline.trim() || undefined,
+      subheadline: subheadline.trim() || undefined,
+      ctaLabel: ctaLabel.trim() || undefined,
+      secondaryCtaLabel: secondaryCtaLabel.trim() || undefined,
+      secondaryCtaHref: secondaryCtaHref.trim() || undefined,
+      location: location.trim() || undefined,
+      contactEmail: contactEmail.trim() || undefined,
+      instagramUrl: instagramUrl.trim() || undefined,
+      youtubeUrl: youtubeUrl.trim() || undefined,
+      aboutTitle: aboutTitle.trim() || undefined,
+      aboutBody: aboutBody.trim() || undefined,
+      services: services
+        .map((s) => ({
+          badge: s.badge?.trim() || undefined,
+          title: s.title.trim(),
+          description: s.description.trim(),
+        }))
+        .filter((s) => s.title && s.description),
+    };
+  }
+
   const saveBrand = useMutation({
-    mutationFn: () =>
-      apiFetch<{ derivedTokens: ReturnType<typeof deriveBrandTokens> }>("/api/trainer/branding", {
+    mutationFn: () => {
+      const landingConfig = buildLandingConfig();
+      return apiFetch<{ derivedTokens: ReturnType<typeof deriveBrandTokens> }>("/api/trainer/branding", {
         method: "PUT",
         body: JSON.stringify({
           brandName,
           logoUrl: logoUrl?.trim() || null,
+          iconUrl: iconUrl?.trim() || null,
+          heroBannerUrl: heroBannerUrl?.trim() || null,
           primaryColorHex: primaryHex,
           allowSelfSignup,
           showPoweredBy,
+          landingEnabled,
+          landingConfig,
         }),
-      }),
+      });
+    },
     onSuccess: (res) => {
-      applyBrandTokens(res.derivedTokens, brandName, logoUrl?.trim() || null);
+      applyBrandTokens(res.derivedTokens, brandName, logoUrl?.trim() || null, {
+        iconUrl: iconUrl?.trim() || null,
+        heroBannerUrl: heroBannerUrl?.trim() || null,
+        landingEnabled,
+        landing: buildLandingConfig(),
+      });
       qc.invalidateQueries({ queryKey: ["trainer-branding"] });
-      setStatusMsg("White-label branding saved and applied live!");
+      setStatusMsg("White-label branding & landing page settings saved and applied live!");
     },
   });
 
-  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAssetUpload(slot: "logo" | "icon" | "hero", e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setLogoErr(null);
-    setUploadingLogo(true);
+    setUploadErr(null);
+    setUploadingSlot(slot);
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch("/api/trainer/branding/logo", {
+      const res = await fetch(`/api/trainer/branding/logo?slot=${slot}`, {
         method: "POST",
         credentials: "include",
         body: form,
       });
       const json = (await res.json()) as {
-        logoUrl?: string;
+        logoUrl?: string | null;
+        iconUrl?: string | null;
+        heroBannerUrl?: string | null;
         derivedTokens?: ReturnType<typeof deriveBrandTokens>;
         error?: string;
       };
-      if (!res.ok) throw new Error(json.error || "Logo upload failed");
-      const nextUrl = json.logoUrl ?? null;
-      setLogoUrl(nextUrl);
+      if (!res.ok) throw new Error(json.error || "Upload failed");
+      setLogoUrl(json.logoUrl ?? null);
+      setIconUrl(json.iconUrl ?? null);
+      setHeroBannerUrl(json.heroBannerUrl ?? null);
       if (json.derivedTokens) {
-        applyBrandTokens(json.derivedTokens, brandName, nextUrl);
+        applyBrandTokens(json.derivedTokens, brandName, json.logoUrl ?? null, {
+          iconUrl: json.iconUrl ?? null,
+          heroBannerUrl: json.heroBannerUrl ?? null,
+        });
       }
       qc.invalidateQueries({ queryKey: ["trainer-branding"] });
-      setStatusMsg("Studio logo uploaded and applied across your portal!");
+      setStatusMsg(
+        slot === "icon"
+          ? "Square app icon uploaded and applied!"
+          : slot === "hero"
+            ? "Landing page hero banner uploaded!"
+            : "Studio logo uploaded and applied across your portal!"
+      );
     } catch (err) {
-      setLogoErr((err as Error).message);
+      setUploadErr((err as Error).message);
     } finally {
-      setUploadingLogo(false);
+      setUploadingSlot(null);
       e.target.value = "";
     }
   }
 
-  async function handleRemoveLogo() {
-    setLogoErr(null);
-    const res = await apiFetch<{ derivedTokens: ReturnType<typeof deriveBrandTokens> }>(
-      "/api/trainer/branding/logo",
-      { method: "DELETE" }
-    );
-    setLogoUrl(null);
-    applyBrandTokens(res.derivedTokens, brandName, null);
+  async function handleRemoveAsset(slot: "logo" | "icon" | "hero") {
+    setUploadErr(null);
+    const res = await apiFetch<{
+      branding: { logo_url: string | null; icon_url: string | null; hero_banner_url: string | null };
+      derivedTokens: ReturnType<typeof deriveBrandTokens>;
+    }>(`/api/trainer/branding/logo?slot=${slot}`, { method: "DELETE" });
+    setLogoUrl(res.branding.logo_url);
+    setIconUrl(res.branding.icon_url);
+    setHeroBannerUrl(res.branding.hero_banner_url);
+    applyBrandTokens(res.derivedTokens, brandName, res.branding.logo_url, {
+      iconUrl: res.branding.icon_url,
+      heroBannerUrl: res.branding.hero_banner_url,
+    });
     qc.invalidateQueries({ queryKey: ["trainer-branding"] });
-    setStatusMsg("Custom logo removed (reverted to default icon).");
+    setStatusMsg(`Removed ${slot === "icon" ? "square icon" : slot === "hero" ? "hero banner" : "studio logo"}.`);
   }
 
   const addDomain = useMutation({
@@ -147,158 +265,491 @@ export function TrainerBrandingPage() {
     },
   });
 
+  function updateService(idx: number, patch: Partial<TrainerLandingService>) {
+    setServices((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">White-Label Brand &amp; Domain</h1>
-        <p className="text-sm text-on-surface-secondary">
-          Personalise your studio name, brand accent color, and custom domain served behind Nginx.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">White-Label Brand, Landing Page &amp; Domain</h1>
+          <p className="text-sm text-on-surface-secondary">
+            Upload wide or square studio logos, customize your accent palette, and optionally publish a personalised landing page.
+          </p>
+        </div>
+        <a
+          href="/welcome"
+          target="_blank"
+          rel="noreferrer"
+          className="h-10 px-4 rounded-full bg-surface-card border border-outline-subtle hover:border-primary text-xs font-semibold inline-flex items-center gap-1.5"
+        >
+          <Icon name="open_in_new" size={16} />
+          <span>Preview Landing Page</span>
+        </a>
       </div>
 
       {statusMsg && (
-        <div className="p-3.5 rounded-2xl bg-primary-tint border border-primary-border text-primary text-sm">
-          {statusMsg}
+        <div className="p-3.5 rounded-2xl bg-primary-tint border border-primary-border text-primary text-sm flex items-center justify-between gap-3">
+          <span>{statusMsg}</span>
+          <button type="button" onClick={() => setStatusMsg(null)} className="cursor-pointer">
+            <Icon name="close" size={18} />
+          </button>
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7 cols: Brand & Domain Controls */}
+        {/* Left 7 cols: Brand, Landing Page & Domain Controls */}
         <div className="lg:col-span-7 flex flex-col gap-5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               saveBrand.mutate();
             }}
-            className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4"
+            className="flex flex-col gap-5"
           >
-            <h2 className="text-lg font-semibold">Studio Identity</h2>
+            {/* Card 1: Studio Identity & Dual Logos */}
+            <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
+              <h2 className="text-lg font-semibold">Studio Identity &amp; Logos</h2>
 
-            {/* Studio Logo Upload & Preview */}
-            <div className="flex flex-col gap-2">
-              <label className="text-xs text-on-surface-secondary">Studio Logo</label>
-              <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-wrap items-center gap-4">
-                <div
-                  className="w-16 h-16 rounded-2xl border flex items-center justify-center overflow-hidden shrink-0"
-                  style={{
-                    backgroundColor: previewTokens.primaryTint,
-                    borderColor: previewTokens.primaryBorder,
-                    color: previewTokens.primary,
-                  }}
-                >
-                  {logoUrl ? (
-                    <img
-                      src={logoUrl}
-                      alt={brandName || "Studio logo"}
-                      className="w-full h-full object-contain p-1.5"
-                    />
-                  ) : (
-                    <Icon name="bolt" size={28} filled />
-                  )}
+              {uploadErr && (
+                <div className="p-3 rounded-xl bg-destructive-tint border border-destructive/40 text-destructive text-xs">
+                  {uploadErr}
                 </div>
+              )}
 
-                <div className="flex-1 min-w-[200px] flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                      <Icon name="upload" size={16} />
-                      <span>{uploadingLogo ? "Uploading…" : "Upload Logo"}</span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                        onChange={handleLogoUpload}
-                        disabled={uploadingLogo}
-                        className="sr-only"
+              {/* Full / Wide Logo Uploader */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-on-surface-secondary">
+                    Full / Wide Studio Logo (Wordmark, Crest, or Banner)
+                  </label>
+                  <span className="text-[11px] text-on-surface-muted">Any aspect ratio · SVG / PNG / WebP</span>
+                </div>
+                <div className="p-4 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-wrap items-center gap-4">
+                  <div className="h-24 w-48 rounded-xl bg-surface border border-outline-subtle flex items-center justify-center overflow-hidden p-2 shrink-0">
+                    {logoUrl ? (
+                      <img
+                        src={logoUrl}
+                        alt={brandName || "Studio logo"}
+                        className="max-h-full max-w-full w-auto h-auto object-contain"
                       />
-                    </label>
-                    {logoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRemoveLogo()}
-                        className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
-                      >
-                        Remove
-                      </button>
+                    ) : (
+                      <div className="flex flex-col items-center gap-1 text-on-surface-muted">
+                        <Icon name="image" size={24} />
+                        <span className="text-[10px]">No wide logo yet</span>
+                      </div>
                     )}
                   </div>
-                  <p className="text-[11px] text-on-surface-muted">
-                    PNG, JPG, WebP, or SVG (max 5 MB). Replaces the default icon on login, sidebar, and client app.
+
+                  <div className="flex-1 min-w-[180px] flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Icon name="upload" size={16} />
+                        <span>{uploadingSlot === "logo" ? "Uploading…" : "Upload Full Logo"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={(e) => void handleAssetUpload("logo", e)}
+                          disabled={uploadingSlot !== null}
+                          className="sr-only"
+                        />
+                      </label>
+                      {logoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveAsset("logo")}
+                          className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-on-surface-muted leading-relaxed">
+                      Displayed at its natural proportions on your Sign-In screen, Landing Page header/hero, and expanded sidebar.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Square App Icon Uploader */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-on-surface-secondary">
+                    Square App Icon (Optional)
+                  </label>
+                  <span className="text-[11px] text-on-surface-muted">1:1 mark · Mobile badge &amp; Favicon</span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-wrap items-center gap-4">
+                  <div
+                    className="w-16 h-16 rounded-2xl border flex items-center justify-center overflow-hidden shrink-0"
+                    style={{
+                      backgroundColor: previewTokens.primaryTint,
+                      borderColor: previewTokens.primaryBorder,
+                      color: previewTokens.primary,
+                    }}
+                  >
+                    {iconUrl || logoUrl ? (
+                      <img
+                        src={(iconUrl || logoUrl)!}
+                        alt={brandName || "App icon"}
+                        className="w-full h-full object-contain p-1.5"
+                      />
+                    ) : (
+                      <Icon name="bolt" size={28} filled />
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-[180px] flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="h-9 px-4 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Icon name="upload" size={16} />
+                        <span>{uploadingSlot === "icon" ? "Uploading…" : "Upload Square Icon"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={(e) => void handleAssetUpload("icon", e)}
+                          disabled={uploadingSlot !== null}
+                          className="sr-only"
+                        />
+                      </label>
+                      {iconUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveAsset("icon")}
+                          className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-on-surface-muted">
+                      Used in circular mobile badges, browser tabs, and home-screen icons. Falls back to your full logo if left empty.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs text-on-surface-secondary">Brand Name</label>
+                <input
+                  required
+                  value={brandName}
+                  onChange={(e) => setBrandName(e.target.value)}
+                  className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm font-medium"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-on-surface-secondary">Brand Primary Accent</label>
+                  <span className="font-mono text-xs text-on-surface-muted">
+                    Auto-Contrast Text: {previewTokens.onPrimary}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <input
+                    type="color"
+                    value={previewTokens.primary}
+                    onChange={(e) => setPrimaryHex(e.target.value)}
+                    className="w-11 h-11 rounded-xl bg-transparent border border-outline cursor-pointer"
+                  />
+                  <input
+                    value={primaryHex}
+                    onChange={(e) => setPrimaryHex(e.target.value)}
+                    className="w-32 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-sm"
+                  />
+                  <div className="flex gap-1.5">
+                    {PRESET_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setPrimaryHex(hex)}
+                        aria-label={`Select ${hex}`}
+                        className="w-7 h-7 rounded-full border border-white/20 cursor-pointer"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-2">
+                <label className="flex items-center gap-3 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowSelfSignup}
+                    onChange={(e) => setAllowSelfSignup(e.target.checked)}
+                    className="w-4 h-4"
+                  />
+                  <span>Allow public client self-signup (off = invite-only)</span>
+                </label>
+                <label className="flex items-center gap-3 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showPoweredBy}
+                    onChange={(e) => setShowPoweredBy(e.target.checked)}
+                    className="w-4 h-4"
+                  />
+                  <span>Show subtle &ldquo;Powered by TrainEngine&rdquo; footer</span>
+                </label>
+              </div>
+            </section>
+
+            {/* Card 2: Personalised Landing Page Builder */}
+            <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold">Personalised Studio Landing Page</h2>
+                  <p className="text-xs text-on-surface-secondary mt-0.5">
+                    Don&apos;t have your own website? Turn this on to greet visitors at your root URL with a branded landing page instead of going straight to login.
                   </p>
                 </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={landingEnabled}
+                  onClick={() => setLandingEnabled((v) => !v)}
+                  className={`h-8 px-4 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                    landingEnabled
+                      ? "bg-primary text-on-primary"
+                      : "bg-surface-card-elevated border border-outline text-on-surface-secondary"
+                  }`}
+                >
+                  {landingEnabled ? "Enabled" : "Disabled"}
+                </button>
               </div>
-              {logoErr && <p className="text-xs text-destructive">{logoErr}</p>}
-            </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs text-on-surface-secondary">Brand Name</label>
-              <input
-                required
-                value={brandName}
-                onChange={(e) => setBrandName(e.target.value)}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm font-medium"
-              />
-            </div>
+              {landingEnabled && (
+                <div className="flex flex-col gap-3.5 pt-2 border-t border-outline-subtle">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Tagline Pill</span>
+                      <input
+                        value={tagline}
+                        onChange={(e) => setTagline(e.target.value)}
+                        placeholder="1-on-1 Strength & Conditioning"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Location (optional)</span>
+                      <input
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="Brisbane, AU · Online Worldwide"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
+                  </div>
 
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs text-on-surface-secondary">Brand Primary Accent</label>
-                <span className="font-mono text-xs text-on-surface-muted">
-                  Auto-Contrast Text: {previewTokens.onPrimary}
-                </span>
-              </div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <input
-                  type="color"
-                  value={previewTokens.primary}
-                  onChange={(e) => setPrimaryHex(e.target.value)}
-                  className="w-11 h-11 rounded-xl bg-transparent border border-outline cursor-pointer"
-                />
-                <input
-                  value={primaryHex}
-                  onChange={(e) => setPrimaryHex(e.target.value)}
-                  className="w-32 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-sm"
-                />
-                <div className="flex gap-1.5">
-                  {PRESET_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => setPrimaryHex(hex)}
-                      aria-label={`Select ${hex}`}
-                      className="w-7 h-7 rounded-full border border-white/20 cursor-pointer"
-                      style={{ backgroundColor: hex }}
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-on-surface-secondary">Hero Headline</span>
+                    <input
+                      value={headline}
+                      onChange={(e) => setHeadline(e.target.value)}
+                      placeholder={`Train Smarter With ${brandName || "Your Studio"}`}
+                      className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm font-medium"
                     />
-                  ))}
-                </div>
-              </div>
-            </div>
+                  </label>
 
-            <div className="flex flex-col gap-2.5 pt-2">
-              <label className="flex items-center gap-3 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={allowSelfSignup}
-                  onChange={(e) => setAllowSelfSignup(e.target.checked)}
-                  className="w-4 h-4"
-                />
-                <span>Allow public client self-signup (off = invite-only)</span>
-              </label>
-              <label className="flex items-center gap-3 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showPoweredBy}
-                  onChange={(e) => setShowPoweredBy(e.target.checked)}
-                  className="w-4 h-4"
-                />
-                <span>Show subtle &ldquo;Powered by TrainEngine&rdquo; footer</span>
-              </label>
-            </div>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-on-surface-secondary">Hero Subheadline</span>
+                    <textarea
+                      rows={2}
+                      value={subheadline}
+                      onChange={(e) => setSubheadline(e.target.value)}
+                      placeholder="Structured workout plans, habit coaching, and direct progress feedback..."
+                      className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
+                    />
+                  </label>
+
+                  {/* Optional Hero Banner Photo */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle">
+                    <div className="text-xs">
+                      <div className="font-semibold text-on-surface">Hero Background Photo (Optional)</div>
+                      <div className="text-on-surface-muted">
+                        {heroBannerUrl ? "Custom hero photo uploaded" : "Uses a subtle brand glow if empty"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="h-8 px-3.5 rounded-full bg-surface-card border border-outline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                        <Icon name="upload" size={14} />
+                        <span>{uploadingSlot === "hero" ? "Uploading…" : "Upload Photo"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => void handleAssetUpload("hero", e)}
+                          disabled={uploadingSlot !== null}
+                          className="sr-only"
+                        />
+                      </label>
+                      {heroBannerUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveAsset("hero")}
+                          className="h-8 px-3 rounded-full bg-destructive-tint text-destructive text-xs font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Primary Button Text</span>
+                      <input
+                        value={ctaLabel}
+                        onChange={(e) => setCtaLabel(e.target.value)}
+                        placeholder="Client Sign In"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Secondary Button (optional)</span>
+                      <input
+                        value={secondaryCtaLabel}
+                        onChange={(e) => setSecondaryCtaLabel(e.target.value)}
+                        placeholder="Book a Consult"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Secondary Button URL</span>
+                      <input
+                        value={secondaryCtaHref}
+                        onChange={(e) => setSecondaryCtaHref(e.target.value)}
+                        placeholder="https://calendly.com/... or mailto:..."
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">About Section Heading</span>
+                      <input
+                        value={aboutTitle}
+                        onChange={(e) => setAboutTitle(e.target.value)}
+                        placeholder="Meet Your Coach"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Public Contact Email</span>
+                      <input
+                        type="email"
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="coach@yourdomain.com"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-on-surface-secondary">About / Coaching Bio</span>
+                    <textarea
+                      rows={3}
+                      value={aboutBody}
+                      onChange={(e) => setAboutBody(e.target.value)}
+                      placeholder="Share your coaching background, specialties, and who you help…"
+                      className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">Instagram URL (optional)</span>
+                      <input
+                        value={instagramUrl}
+                        onChange={(e) => setInstagramUrl(e.target.value)}
+                        placeholder="https://instagram.com/..."
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">YouTube Channel URL (optional)</span>
+                      <input
+                        value={youtubeUrl}
+                        onChange={(e) => setYoutubeUrl(e.target.value)}
+                        placeholder="https://youtube.com/@..."
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Coaching Service Cards */}
+                  <div className="flex flex-col gap-2 pt-2 border-t border-outline-subtle">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-on-surface-secondary">
+                        Coaching Highlights / Programs ({services.length})
+                      </span>
+                      {services.length < 6 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setServices((prev) => [
+                              ...prev,
+                              { badge: "Program", title: "", description: "" },
+                            ])
+                          }
+                          className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                        >
+                          + Add Card
+                        </button>
+                      )}
+                    </div>
+
+                    {services.map((svc, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex flex-col gap-2"
+                      >
+                        <div className="flex gap-2">
+                          <input
+                            value={svc.badge ?? ""}
+                            onChange={(e) => updateService(idx, { badge: e.target.value })}
+                            placeholder="Tag"
+                            className="w-28 h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs"
+                          />
+                          <input
+                            value={svc.title}
+                            onChange={(e) => updateService(idx, { title: e.target.value })}
+                            placeholder="Program or feature title"
+                            className="flex-1 h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs font-semibold"
+                          />
+                          {services.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setServices((prev) => prev.filter((_, i) => i !== idx))}
+                              className="w-9 h-9 rounded-lg bg-destructive-tint text-destructive flex items-center justify-center cursor-pointer shrink-0"
+                              aria-label="Remove card"
+                            >
+                              <Icon name="delete" size={16} />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          value={svc.description}
+                          onChange={(e) => updateService(idx, { description: e.target.value })}
+                          placeholder="Short description of what clients receive…"
+                          className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
 
             <button
               type="submit"
               disabled={saveBrand.isPending}
-              className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
+              className="h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
             >
-              {saveBrand.isPending ? "Saving…" : "Save Branding"}
+              {saveBrand.isPending ? "Saving…" : "Save Branding & Landing Page"}
             </button>
           </form>
 
@@ -361,7 +812,7 @@ export function TrainerBrandingPage() {
         </div>
 
         {/* Right 5 cols: Live Interactive Mobile Client Preview */}
-        <aside className="lg:col-span-5 flex flex-col items-center gap-3">
+        <aside className="lg:col-span-5 flex flex-col items-center gap-4 lg:sticky lg:top-6">
           <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
             Live Client App Preview
           </div>
@@ -378,19 +829,19 @@ export function TrainerBrandingPage() {
                   className="w-8 h-8 rounded-full bg-black/80 flex items-center justify-center overflow-hidden"
                   style={{ color: previewTokens.primary }}
                 >
-                  {logoUrl ? (
-                    <img src={logoUrl} alt="" className="w-full h-full object-contain p-1" />
+                  {iconUrl || logoUrl ? (
+                    <img src={(iconUrl || logoUrl)!} alt="" className="w-full h-full object-contain p-1" />
                   ) : (
                     <Icon name="bolt" size={16} filled />
                   )}
                 </div>
-                <span className="font-bold text-sm">{brandName || "Your Brand"}</span>
+                <span className="font-bold text-sm truncate px-2">{brandName || "Your Brand"}</span>
                 <div className="w-14 h-7 rounded-full bg-black/80" />
               </div>
               <div className="text-[10px] font-semibold uppercase tracking-widest opacity-80">
-                SUNDAY, DEC 13
+                MONDAY, DEC 14
               </div>
-              <div className="text-xl font-bold">Hi Ivy</div>
+              <div className="text-xl font-bold">Hi Athlete</div>
             </div>
 
             <div className="-mt-5 bg-surface rounded-t-3xl p-4 flex flex-col gap-3">
@@ -415,6 +866,15 @@ export function TrainerBrandingPage() {
               </div>
             </div>
           </div>
+
+          {logoUrl && (
+            <div className="w-full max-w-[340px] rounded-2xl bg-surface-card border border-outline-subtle p-4 flex flex-col items-center gap-2 text-center">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                Login &amp; Landing Header Logo Preview
+              </span>
+              <img src={logoUrl} alt={brandName} className="max-h-24 max-w-[240px] w-auto object-contain" />
+            </div>
+          )}
         </aside>
       </div>
     </div>

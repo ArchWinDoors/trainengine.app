@@ -21,7 +21,7 @@ function buildTenantHeadInjection(tenant: TenantBootstrap): string {
   return `
   <title>${escapeHtml(tenant.brandName)}</title>
   <link rel="manifest" href="/api/public/manifest.webmanifest" />
-  ${tenant.faviconUrl ? `<link rel="icon" href="${escapeHtml(tenant.faviconUrl)}" />` : ""}
+  ${(tenant.faviconUrl || tenant.iconUrl || tenant.logoUrl) ? `<link rel="icon" href="${escapeHtml((tenant.faviconUrl || tenant.iconUrl || tenant.logoUrl)!)}" />` : ""}
   <meta name="theme-color" content="${escapeHtml(tokens.primary)}" />
   <style id="te-brand-vars">
     :root {

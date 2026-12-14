@@ -1,0 +1,328 @@
+import type { TrainerLandingService } from "@trainengine/shared";
+import React, { useEffect } from "react";
+import { Link } from "react-router-dom";
+import { Icon } from "../components/Icon";
+import { useApp } from "../context/AppContext";
+
+const DEFAULT_SERVICES: TrainerLandingService[] = [
+  {
+    badge: "Training",
+    title: "Custom Workout Plans",
+    description:
+      "Structured strength, conditioning, and mobility programming built around your goals, schedule, and equipment.",
+  },
+  {
+    badge: "Accountability",
+    title: "Habits & Check-Ins",
+    description:
+      "Simple daily habit tracking, nutrition targets, and post-workout check-ins so you never guess what to adjust.",
+  },
+  {
+    badge: "Coaching",
+    title: "Technique & Progress Tracking",
+    description:
+      "HD exercise demos, direct coaching cues, and automatic 1RM and volume tracking in your own mobile portal.",
+  },
+];
+
+function safeHref(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (/^(https?:\/\/|mailto:|tel:)/i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+export function TrainerLandingPage() {
+  const { tenant, user } = useApp();
+
+  const brandName = tenant?.brandName ?? "Coaching Studio";
+  const landing = tenant?.landing ?? {};
+  const tagline = landing.tagline || "Personal Training & Online Coaching";
+  const headline = landing.headline || `Train Smarter With ${brandName}`;
+  const subheadline =
+    landing.subheadline ||
+    "Structured workout plans, habit coaching, and direct progress feedback — all inside your private client training portal.";
+  const ctaLabel = landing.ctaLabel || (user ? "Open My Portal" : "Client Sign In");
+  const primaryHref = user
+    ? user.role === "trainer"
+      ? "/admin"
+      : user.role === "platform_admin"
+        ? "/platform"
+        : "/app"
+    : "/login";
+  const secondaryHref = safeHref(landing.secondaryCtaHref);
+  const secondaryLabel = landing.secondaryCtaLabel || "Book a Consult";
+  const services =
+    landing.services && landing.services.length > 0 ? landing.services : DEFAULT_SERVICES;
+  const instagramHref = safeHref(landing.instagramUrl);
+  const youtubeHref = safeHref(landing.youtubeUrl);
+
+  useEffect(() => {
+    document.title = brandName;
+  }, [brandName]);
+
+  return (
+    <div className="min-h-dvh flex flex-col bg-surface text-on-surface">
+      {/* Top Studio Navbar */}
+      <header className="border-b border-outline-subtle bg-surface/90 backdrop-blur-md sticky top-0 z-20">
+        <div className="max-w-[1180px] mx-auto min-h-[72px] py-2 px-5 flex items-center justify-between gap-4">
+          <Link to="/" className="flex items-center gap-3 shrink-0 min-w-0">
+            {tenant?.logoUrl ? (
+              <img
+                src={tenant.logoUrl}
+                alt={brandName}
+                className="h-11 sm:h-12 w-auto max-w-[210px] object-contain"
+              />
+            ) : tenant?.iconUrl ? (
+              <>
+                <img
+                  src={tenant.iconUrl}
+                  alt={brandName}
+                  className="w-10 h-10 rounded-xl object-contain"
+                />
+                <span className="text-lg font-bold tracking-tight truncate">{brandName}</span>
+              </>
+            ) : (
+              <>
+                <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center shrink-0">
+                  <Icon name="bolt" size={20} filled />
+                </div>
+                <span className="text-lg font-bold tracking-tight truncate">{brandName}</span>
+              </>
+            )}
+          </Link>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {landing.aboutBody && (
+              <a
+                href="#about"
+                className="hidden sm:inline text-sm font-medium text-on-surface-secondary hover:text-on-surface"
+              >
+                About
+              </a>
+            )}
+            <a
+              href="#coaching"
+              className="hidden sm:inline text-sm font-medium text-on-surface-secondary hover:text-on-surface"
+            >
+              Coaching
+            </a>
+            <Link
+              to={primaryHref}
+              className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <span>{ctaLabel}</span>
+              <Icon name="arrow_forward" size={16} />
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* Hero Section */}
+      <main className="flex-1">
+        <section className="relative overflow-hidden border-b border-outline-subtle">
+          {tenant?.heroBannerUrl ? (
+            <div
+              className="absolute inset-0 bg-cover bg-center opacity-25"
+              style={{ backgroundImage: `url(${tenant.heroBannerUrl})` }}
+              aria-hidden="true"
+            />
+          ) : (
+            <div
+              className="absolute inset-0 opacity-20 pointer-events-none"
+              style={{
+                background:
+                  "radial-gradient(ellipse 70% 55% at 50% 0%, var(--brand-primary), transparent 72%)",
+              }}
+              aria-hidden="true"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-surface/40 via-surface/75 to-surface pointer-events-none" />
+
+          <div className="relative max-w-[1180px] mx-auto px-5 py-16 lg:py-24 flex flex-col items-center text-center gap-6">
+            {tenant?.logoUrl && (
+              <img
+                src={tenant.logoUrl}
+                alt={brandName}
+                className="max-h-32 sm:max-h-40 w-auto max-w-[320px] object-contain"
+              />
+            )}
+
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold tracking-wide">
+              <Icon name="verified" size={14} />
+              <span>{tagline}</span>
+            </span>
+
+            <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-bold tracking-tight leading-[1.08] max-w-3xl">
+              {headline}
+            </h1>
+
+            <p className="text-base sm:text-lg text-on-surface-secondary max-w-2xl leading-relaxed">
+              {subheadline}
+            </p>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <Link
+                to={primaryHref}
+                className="h-12 px-7 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[15px] font-semibold inline-flex items-center gap-2 transition-colors"
+              >
+                <span>{ctaLabel}</span>
+                <Icon name="arrow_forward" size={18} />
+              </Link>
+
+              {secondaryHref && (
+                <a
+                  href={secondaryHref}
+                  target={secondaryHref.startsWith("http") ? "_blank" : undefined}
+                  rel={secondaryHref.startsWith("http") ? "noreferrer" : undefined}
+                  className="h-12 px-7 rounded-full bg-surface-card hover:bg-surface-card-elevated border border-outline text-on-surface text-[15px] font-semibold inline-flex items-center gap-2 transition-colors"
+                >
+                  <span>{secondaryLabel}</span>
+                </a>
+              )}
+            </div>
+
+            {landing.location && (
+              <div className="inline-flex items-center gap-1.5 text-xs text-on-surface-muted pt-1">
+                <Icon name="location_on" size={15} className="text-primary" />
+                <span>{landing.location}</span>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Coaching Pillars / Programs */}
+        <section id="coaching" className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 flex flex-col gap-8">
+          <div className="flex flex-col gap-2 max-w-2xl">
+            <span className="text-xs font-semibold uppercase tracking-widest text-primary">
+              Coaching Experience
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+              Everything you need in one place
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {services.map((svc, idx) => (
+              <div
+                key={`${svc.title}-${idx}`}
+                className="bg-surface-card border border-outline-subtle rounded-[24px] p-6 flex flex-col gap-3"
+              >
+                {svc.badge && (
+                  <span className="self-start px-2.5 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold uppercase tracking-wider">
+                    {svc.badge}
+                  </span>
+                )}
+                <h3 className="text-lg font-bold tracking-tight">{svc.title}</h3>
+                <p className="text-sm text-on-surface-secondary leading-relaxed">{svc.description}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* About & Contact Section */}
+        {(landing.aboutBody || landing.contactEmail || instagramHref || youtubeHref) && (
+          <section id="about" className="border-t border-outline-subtle bg-[#151517]">
+            <div className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              <div className="lg:col-span-7 flex flex-col gap-3">
+                <span className="text-xs font-semibold uppercase tracking-widest text-primary">
+                  About
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  {landing.aboutTitle || `Coach with ${brandName}`}
+                </h2>
+                {landing.aboutBody && (
+                  <p className="text-[15px] text-on-surface-secondary leading-relaxed whitespace-pre-line">
+                    {landing.aboutBody}
+                  </p>
+                )}
+              </div>
+
+              <div className="lg:col-span-5 bg-surface-card border border-outline-subtle rounded-[24px] p-6 flex flex-col gap-4">
+                <h3 className="text-base font-bold">Get in Touch</h3>
+                <p className="text-sm text-on-surface-secondary">
+                  Already a client? Sign in to access your workouts, habits, and check-ins. Looking to
+                  start coaching? Reach out below.
+                </p>
+
+                <div className="flex flex-col gap-2.5">
+                  {landing.contactEmail && (
+                    <a
+                      href={`mailto:${landing.contactEmail}`}
+                      className="h-11 px-4 rounded-xl bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm flex items-center gap-2.5 transition-colors"
+                    >
+                      <Icon name="mail" size={18} className="text-primary" />
+                      <span className="truncate">{landing.contactEmail}</span>
+                    </a>
+                  )}
+                  {instagramHref && (
+                    <a
+                      href={instagramHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="h-11 px-4 rounded-xl bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm flex items-center gap-2.5 transition-colors"
+                    >
+                      <Icon name="photo_camera" size={18} className="text-primary" />
+                      <span>Instagram</span>
+                    </a>
+                  )}
+                  {youtubeHref && (
+                    <a
+                      href={youtubeHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="h-11 px-4 rounded-xl bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm flex items-center gap-2.5 transition-colors"
+                    >
+                      <Icon name="smart_display" size={18} className="text-primary" />
+                      <span>YouTube</span>
+                    </a>
+                  )}
+                </div>
+
+                <Link
+                  to={primaryHref}
+                  className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold flex items-center justify-center gap-1.5 mt-1"
+                >
+                  <span>{ctaLabel}</span>
+                  <Icon name="arrow_forward" size={16} />
+                </Link>
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Studio Footer */}
+      <footer className="border-t border-outline-subtle bg-surface-card">
+        <div className="max-w-[1180px] mx-auto px-5 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-on-surface-secondary">
+          <div className="flex items-center gap-3">
+            <span className="font-semibold text-on-surface">{brandName}</span>
+            {tenant?.showPoweredBy !== false && (
+              <span className="inline-flex items-center gap-1.5 text-on-surface-muted">
+                <span>· Powered by</span>
+                <img
+                  src="/brand/trainengine-sq-dark.svg"
+                  alt="TrainEngine"
+                  className="w-4 h-4 object-contain"
+                />
+                <span className="text-on-surface-secondary font-medium">TrainEngine</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-5">
+            <Link to="/privacy" className="hover:text-on-surface">
+              Privacy Policy
+            </Link>
+            <Link to="/terms" className="hover:text-on-surface">
+              Terms of Service
+            </Link>
+            <Link to="/login" className="text-primary font-semibold hover:underline">
+              Client Login
+            </Link>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

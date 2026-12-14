@@ -1,4 +1,9 @@
-import type { DerivedBrandTokens, TenantBootstrap, UserRole } from "@trainengine/shared";
+import type {
+  DerivedBrandTokens,
+  TenantBootstrap,
+  TrainerLandingConfig,
+  UserRole,
+} from "@trainengine/shared";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
 
@@ -23,7 +28,17 @@ interface AppContextValue {
   maintenance: MaintenanceInfo | null;
   loading: boolean;
   refreshSession: () => Promise<void>;
-  applyBrandTokens: (tokens: DerivedBrandTokens, brandName?: string, logoUrl?: string | null) => void;
+  applyBrandTokens: (
+    tokens: DerivedBrandTokens,
+    brandName?: string,
+    logoUrl?: string | null,
+    extra?: {
+      iconUrl?: string | null;
+      heroBannerUrl?: string | null;
+      landingEnabled?: boolean;
+      landing?: TrainerLandingConfig;
+    }
+  ) => void;
   logout: () => Promise<void>;
 }
 
@@ -54,7 +69,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const applyBrandTokens = useCallback(
-    (tokens: DerivedBrandTokens, brandName?: string, logoUrl?: string | null) => {
+    (
+      tokens: DerivedBrandTokens,
+      brandName?: string,
+      logoUrl?: string | null,
+      extra?: {
+        iconUrl?: string | null;
+        heroBannerUrl?: string | null;
+        landingEnabled?: boolean;
+        landing?: TrainerLandingConfig;
+      }
+    ) => {
       writeCssBrandVars(tokens);
       setTenant((prev) =>
         prev
@@ -63,6 +88,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               tokens,
               brandName: brandName ?? prev.brandName,
               logoUrl: logoUrl !== undefined ? logoUrl : prev.logoUrl,
+              iconUrl: extra?.iconUrl !== undefined ? extra.iconUrl : prev.iconUrl,
+              heroBannerUrl:
+                extra?.heroBannerUrl !== undefined ? extra.heroBannerUrl : prev.heroBannerUrl,
+              landingEnabled:
+                extra?.landingEnabled !== undefined ? extra.landingEnabled : prev.landingEnabled,
+              landing: extra?.landing !== undefined ? extra.landing : prev.landing,
             }
           : prev
       );

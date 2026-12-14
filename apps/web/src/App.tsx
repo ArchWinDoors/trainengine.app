@@ -22,6 +22,7 @@ import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PrivacyPolicyPage } from "./pages/PrivacyPolicyPage";
 import { TermsOfServicePage } from "./pages/TermsOfServicePage";
+import { TrainerLandingPage } from "./pages/TrainerLandingPage";
 import { PlatformDashboardPage } from "./platform/PlatformDashboardPage";
 
 function RequireRole({
@@ -54,9 +55,11 @@ function RoleHomeRedirect() {
     );
   }
   if (!user) {
-    // Platform root domain (trainengine.app) shows the marketing landing page;
-    // trainer subdomains & custom domains open directly into their white-label login.
+    // Platform root domain (trainengine.app) shows the platform landing page;
+    // trainer portals with landingEnabled show their personalised studio landing page,
+    // otherwise open directly into their white-label login.
     if (tenant?.mode === "platform") return <LandingPage />;
+    if (tenant?.mode === "trainer" && tenant.landingEnabled) return <TrainerLandingPage />;
     return <Navigate to="/login" replace />;
   }
   if (user.role === "platform_admin") return <Navigate to="/platform" replace />;
@@ -77,6 +80,7 @@ export function App() {
 
       <Routes>
         <Route path="/" element={<RoleHomeRedirect />} />
+        <Route path="/welcome" element={<TrainerLandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/invite/:token" element={<LoginPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />

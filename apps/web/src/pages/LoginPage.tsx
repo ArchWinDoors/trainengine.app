@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
 import { ApiError, apiFetch, getDevHost, setDevHost } from "../lib/api";
@@ -8,12 +8,13 @@ export function LoginPage() {
   const { tenant, refreshSession } = useApp();
   const navigate = useNavigate();
   const { token: inviteToken } = useParams();
+  const [searchParams] = useSearchParams();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => searchParams.get("error"));
   const [submitting, setSubmitting] = useState(false);
 
   const isPlatform = tenant?.mode === "platform";
@@ -63,9 +64,9 @@ export function LoginPage() {
       <div className="flex flex-col items-center text-center gap-3">
         {isPlatform ? (
           <img
-            src="/brand/trainengine-dark.jpeg"
+            src="/brand/trainengine-dark.svg"
             alt="TrainEngine"
-            className="h-24 w-auto rounded-2xl object-contain"
+            className="h-12 sm:h-14 w-auto max-w-[280px] object-contain"
           />
         ) : (
           <>
@@ -73,7 +74,13 @@ export function LoginPage() {
               <img
                 src={tenant.logoUrl}
                 alt={brandName}
-                className="h-16 max-w-[220px] object-contain rounded-xl"
+                className="max-h-28 w-auto max-w-[280px] object-contain"
+              />
+            ) : tenant?.iconUrl ? (
+              <img
+                src={tenant.iconUrl}
+                alt={brandName}
+                className="w-16 h-16 object-contain rounded-2xl"
               />
             ) : (
               <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">

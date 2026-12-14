@@ -93,9 +93,9 @@ export function PlatformDashboardPage() {
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
-              src="/brand/trainengine-dark.jpeg"
+              src="/brand/trainengine-sq-dark.svg"
               alt="TrainEngine"
-              className="h-9 w-auto rounded-lg object-contain"
+              className="h-9 w-9 rounded-lg object-contain"
             />
             <div>
               <div className="flex items-center gap-2">

@@ -1,4 +1,8 @@
-import { deriveBrandTokens, type TenantBootstrap } from "@trainengine/shared";
+import {
+  deriveBrandTokens,
+  type TenantBootstrap,
+  type TrainerLandingConfig,
+} from "@trainengine/shared";
 import type { FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
@@ -42,11 +46,14 @@ export function buildPlatformTenant(hostname: string): TenantBootstrap {
     trainerId: null,
     slug: null,
     brandName: "TrainEngine",
-    logoUrl: null,
-    faviconUrl: null,
+    logoUrl: "/brand/trainengine-dark.svg",
+    iconUrl: "/brand/trainengine-sq-dark.svg",
+    faviconUrl: "/brand/trainengine-sq-dark.svg",
     heroBannerUrl: null,
     showPoweredBy: false,
     allowSelfSignup: false,
+    landingEnabled: false,
+    landing: {},
     tokens: DEFAULT_PLATFORM_TOKENS,
   };
 }
@@ -77,11 +84,14 @@ export async function resolveTenantByHost(rawHost: string | undefined): Promise<
       allow_self_signup: boolean;
       brand_name: string;
       logo_url: string | null;
+      icon_url: string | null;
       favicon_url: string | null;
       hero_banner_url: string | null;
       primary_color_hex: string;
       header_gradient_end_hex: string | null;
       show_powered_by: boolean;
+      landing_enabled: boolean;
+      landing_config: TrainerLandingConfig | null;
     }>(
       `SELECT
          t.id AS trainer_id,
@@ -89,11 +99,14 @@ export async function resolveTenantByHost(rawHost: string | undefined): Promise<
          t.allow_self_signup,
          b.brand_name,
          b.logo_url,
+         b.icon_url,
          b.favicon_url,
          b.hero_banner_url,
          b.primary_color_hex,
          b.header_gradient_end_hex,
-         b.show_powered_by
+         b.show_powered_by,
+         b.landing_enabled,
+         b.landing_config
        FROM trainer_domains d
        JOIN trainers t ON t.id = d.trainer_id
        JOIN trainer_branding b ON b.trainer_id = t.id
@@ -114,10 +127,13 @@ export async function resolveTenantByHost(rawHost: string | undefined): Promise<
     slug: resolved.slug,
     brandName: resolved.brand_name,
     logoUrl: resolved.logo_url,
+    iconUrl: resolved.icon_url,
     faviconUrl: resolved.favicon_url,
     heroBannerUrl: resolved.hero_banner_url,
     showPoweredBy: resolved.show_powered_by,
     allowSelfSignup: resolved.allow_self_signup,
+    landingEnabled: Boolean(resolved.landing_enabled),
+    landing: resolved.landing_config ?? {},
     tokens: deriveBrandTokens(resolved.primary_color_hex, resolved.header_gradient_end_hex),
   };
 

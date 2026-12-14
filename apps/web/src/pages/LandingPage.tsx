@@ -22,14 +22,10 @@ export function LandingPage() {
         <div className="max-w-[1280px] mx-auto h-[72px] px-4 lg:px-6 flex items-center justify-between gap-4">
           <a href="#top" className="flex items-center gap-3 shrink-0">
             <img
-              src="/brand/trainengine-dark.jpeg"
-              alt="TrainEngine logo"
-              className="w-10 h-10 rounded-xl object-cover border border-outline-subtle shrink-0"
+              src="/brand/trainengine-dark.svg"
+              alt="TrainEngine"
+              className="h-9 sm:h-10 w-auto object-contain shrink-0"
             />
-            <div className="flex flex-col">
-              <span className="text-lg font-semibold tracking-tight leading-tight">TrainEngine</span>
-              <span className="font-mono text-xs text-on-surface-secondary">trainengine.app</span>
-            </div>
           </a>
 
           <nav aria-label="Site navigation" className="hidden md:flex items-center gap-6">
@@ -267,9 +263,9 @@ export function LandingPage() {
         <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <img
-              src="/brand/trainengine-dark.jpeg"
+              src="/brand/trainengine-sq-dark.svg"
               alt="TrainEngine"
-              className="w-7 h-7 rounded-md object-cover border border-outline-subtle"
+              className="w-7 h-7 rounded-md object-contain"
             />
             <span className="text-xs font-medium text-on-surface-secondary">
               TrainEngine · trainengine.app

@@ -18,16 +18,22 @@ export function PrivacyPolicyPage() {
       <header className="border-b border-outline-subtle bg-surface">
         <div className="max-w-[920px] mx-auto h-[72px] px-5 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-3 shrink-0">
-            {isPlatform || !tenant?.logoUrl ? (
+            {isPlatform ? (
               <img
-                src="/brand/trainengine-dark.jpeg"
-                alt={brandName}
-                className="w-9 h-9 rounded-lg object-cover border border-outline-subtle"
+                src="/brand/trainengine-dark.svg"
+                alt="TrainEngine"
+                className="h-8 w-auto object-contain"
               />
+            ) : tenant?.logoUrl ? (
+              <img src={tenant.logoUrl} alt={brandName} className="h-10 max-w-[180px] object-contain" />
+            ) : tenant?.iconUrl ? (
+              <>
+                <img src={tenant.iconUrl} alt={brandName} className="w-9 h-9 rounded-lg object-contain" />
+                <span className="text-base font-bold tracking-tight">{brandName}</span>
+              </>
             ) : (
-              <img src={tenant.logoUrl} alt={brandName} className="h-9 max-w-[160px] object-contain" />
+              <span className="text-base font-bold tracking-tight">{brandName}</span>
             )}
-            <span className="text-base font-bold tracking-tight">{brandName}</span>
           </Link>
 
           <div className="flex items-center gap-4 text-xs font-medium">

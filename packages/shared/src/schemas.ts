@@ -4,6 +4,28 @@ import type { DerivedBrandTokens } from "./color.js";
 export type UserRole = "platform_admin" | "trainer" | "client";
 export type HostMode = "platform" | "auth" | "trainer";
 
+export interface TrainerLandingService {
+  title: string;
+  description: string;
+  badge?: string;
+}
+
+export interface TrainerLandingConfig {
+  tagline?: string;
+  headline?: string;
+  subheadline?: string;
+  aboutTitle?: string;
+  aboutBody?: string;
+  ctaLabel?: string;
+  secondaryCtaLabel?: string;
+  secondaryCtaHref?: string;
+  location?: string;
+  contactEmail?: string;
+  instagramUrl?: string;
+  youtubeUrl?: string;
+  services?: TrainerLandingService[];
+}
+
 export interface TenantBootstrap {
   mode: HostMode;
   hostname: string;
@@ -11,10 +33,13 @@ export interface TenantBootstrap {
   slug: string | null;
   brandName: string;
   logoUrl: string | null;
+  iconUrl: string | null;
   faviconUrl: string | null;
   heroBannerUrl: string | null;
   showPoweredBy: boolean;
   allowSelfSignup: boolean;
+  landingEnabled: boolean;
+  landing: TrainerLandingConfig;
   tokens: DerivedBrandTokens;
 }
 
@@ -104,9 +129,32 @@ export const HabitTemplateInputSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
+export const TrainerLandingServiceSchema = z.object({
+  title: z.string().trim().min(1).max(100),
+  description: z.string().trim().min(1).max(400),
+  badge: z.string().trim().max(40).optional(),
+});
+
+export const TrainerLandingConfigSchema = z.object({
+  tagline: z.string().trim().max(120).optional(),
+  headline: z.string().trim().max(160).optional(),
+  subheadline: z.string().trim().max(500).optional(),
+  aboutTitle: z.string().trim().max(120).optional(),
+  aboutBody: z.string().trim().max(2000).optional(),
+  ctaLabel: z.string().trim().max(60).optional(),
+  secondaryCtaLabel: z.string().trim().max(60).optional(),
+  secondaryCtaHref: z.string().trim().max(300).optional(),
+  location: z.string().trim().max(120).optional(),
+  contactEmail: z.string().trim().max(160).optional(),
+  instagramUrl: z.string().trim().max(300).optional(),
+  youtubeUrl: z.string().trim().max(300).optional(),
+  services: z.array(TrainerLandingServiceSchema).max(6).optional(),
+});
+
 export const UpdateBrandingSchema = z.object({
   brandName: z.string().trim().min(2).max(120).optional(),
   logoUrl: z.string().trim().max(500).nullable().optional(),
+  iconUrl: z.string().trim().max(500).nullable().optional(),
   faviconUrl: z.string().trim().max(500).nullable().optional(),
   heroBannerUrl: z.string().trim().max(500).nullable().optional(),
   primaryColorHex: HexColorSchema.optional(),
@@ -114,6 +162,8 @@ export const UpdateBrandingSchema = z.object({
   showPoweredBy: z.boolean().optional(),
   supportEmail: z.string().trim().email().nullable().optional(),
   allowSelfSignup: z.boolean().optional(),
+  landingEnabled: z.boolean().optional(),
+  landingConfig: TrainerLandingConfigSchema.optional(),
 });
 
 export const CreateClientInviteSchema = z.object({

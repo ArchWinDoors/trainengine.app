@@ -773,13 +773,16 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         `UPDATE trainer_branding
          SET brand_name = COALESCE($2, brand_name),
              logo_url = CASE WHEN $3::boolean THEN $4 ELSE logo_url END,
-             favicon_url = CASE WHEN $5::boolean THEN $6 ELSE favicon_url END,
-             hero_banner_url = CASE WHEN $7::boolean THEN $8 ELSE hero_banner_url END,
-             primary_color_hex = COALESCE($9, primary_color_hex),
-             on_primary_hex = COALESCE($10, on_primary_hex),
-             header_gradient_end_hex = COALESCE($11, header_gradient_end_hex),
-             show_powered_by = COALESCE($12, show_powered_by),
-             support_email = CASE WHEN $13::boolean THEN $14 ELSE support_email END,
+             icon_url = CASE WHEN $5::boolean THEN $6 ELSE icon_url END,
+             favicon_url = CASE WHEN $7::boolean THEN $8 ELSE favicon_url END,
+             hero_banner_url = CASE WHEN $9::boolean THEN $10 ELSE hero_banner_url END,
+             primary_color_hex = COALESCE($11, primary_color_hex),
+             on_primary_hex = COALESCE($12, on_primary_hex),
+             header_gradient_end_hex = COALESCE($13, header_gradient_end_hex),
+             show_powered_by = COALESCE($14, show_powered_by),
+             support_email = CASE WHEN $15::boolean THEN $16 ELSE support_email END,
+             landing_enabled = COALESCE($17, landing_enabled),
+             landing_config = COALESCE($18::jsonb, landing_config),
              updated_at = now()
          WHERE trainer_id = $1
          RETURNING *`,
@@ -788,6 +791,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           d.brandName ?? null,
           d.logoUrl !== undefined,
           d.logoUrl ?? null,
+          d.iconUrl !== undefined,
+          d.iconUrl ?? null,
           d.faviconUrl !== undefined,
           d.faviconUrl ?? null,
           d.heroBannerUrl !== undefined,
@@ -798,6 +803,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           d.showPoweredBy ?? null,
           d.supportEmail !== undefined,
           d.supportEmail ?? null,
+          d.landingEnabled ?? null,
+          d.landingConfig !== undefined ? JSON.stringify(d.landingConfig) : null,
         ]
       );
       if (d.allowSelfSignup !== undefined) {
@@ -816,12 +823,15 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  // Upload a custom studio logo (PNG / JPG / WebP / SVG, up to 5MB) -> served via /media/public/...
-  app.post("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
+  // Upload custom studio artwork: slot = 'logo' (full/wide logo), 'icon' (square app icon), or 'hero' (landing banner)
+  app.post<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
+    const rawSlot = (req.query.slot || "logo").toLowerCase();
+    const slot = rawSlot === "icon" ? "icon" : rawSlot === "hero" ? "hero" : "logo";
+
     const file = await req.file();
     if (!file) {
-      return reply.code(400).send({ error: "No logo file uploaded" });
+      return reply.code(400).send({ error: "No image file uploaded" });
     }
     const MIME_EXT: Record<string, string> = {
       "image/png": "png",
@@ -837,47 +847,50 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
 
     const buf = await file.toBuffer();
     if (buf.length > 5 * 1024 * 1024) {
-      return reply.code(413).send({ error: "Logo must be smaller than 5 MB" });
+      return reply.code(413).send({ error: "Image must be smaller than 5 MB" });
     }
 
     const dir = path.join(config.UPLOAD_ROOT_DIR, "public", trainerId);
     await fs.mkdir(dir, { recursive: true });
-    const filename = `logo-${Date.now()}.${ext}`;
+    const filename = `${slot}-${Date.now()}.${ext}`;
     await fs.writeFile(path.join(dir, filename), buf);
 
-    const logoUrl = `/media/public/${trainerId}/${filename}`;
+    const mediaUrl = `/media/public/${trainerId}/${filename}`;
     const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
-      const res = await db.query(
-        `UPDATE trainer_branding
-         SET logo_url = $2,
-             favicon_url = COALESCE(favicon_url, $2),
-             updated_at = now()
-         WHERE trainer_id = $1
-         RETURNING *`,
-        [trainerId, logoUrl]
-      );
+      const sql =
+        slot === "icon"
+          ? `UPDATE trainer_branding SET icon_url = $2, favicon_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+          : slot === "hero"
+            ? `UPDATE trainer_branding SET hero_banner_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+            : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+      const res = await db.query(sql, [trainerId, mediaUrl]);
       return res.rows[0];
     });
 
     invalidateTenantCache(trainerId);
     return reply.code(201).send({
-      logoUrl,
+      slot,
+      url: mediaUrl,
+      logoUrl: updated.logo_url,
+      iconUrl: updated.icon_url,
+      heroBannerUrl: updated.hero_banner_url,
       branding: updated,
       derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
     });
   });
 
-  app.delete("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
+  app.delete<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
+    const rawSlot = (req.query.slot || "logo").toLowerCase();
+    const slot = rawSlot === "icon" ? "icon" : rawSlot === "hero" ? "hero" : "logo";
     const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
-      const res = await db.query(
-        `UPDATE trainer_branding
-         SET logo_url = NULL,
-             updated_at = now()
-         WHERE trainer_id = $1
-         RETURNING *`,
-        [trainerId]
-      );
+      const sql =
+        slot === "icon"
+          ? `UPDATE trainer_branding SET icon_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+          : slot === "hero"
+            ? `UPDATE trainer_branding SET hero_banner_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+            : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+      const res = await db.query(sql, [trainerId]);
       return res.rows[0];
     });
     invalidateTenantCache(trainerId);

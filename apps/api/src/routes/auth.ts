@@ -542,17 +542,23 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return { userId };
     });
 
+    const proto = getPublicProtocol(req);
     if (resolvedUser === "INVITE_REQUIRED") {
-      return reply.code(403).send({ error: "This studio requires an invitation before signing in" });
+      const msg = encodeURIComponent(
+        "This studio is invite-only. Ask your coach for an invite link, or sign in with the email address already registered on your account."
+      );
+      return reply.redirect(`${proto}://${payload.returnHost}/login?error=${msg}`);
     }
     if (resolvedUser === "EMAIL_REQUIRED") {
-      return reply.code(400).send({ error: "Your Apple account did not share an email address for initial sign-up" });
+      const msg = encodeURIComponent(
+        "Your Apple account did not share an email address for initial sign-up."
+      );
+      return reply.redirect(`${proto}://${payload.returnHost}/login?error=${msg}`);
     }
     if (!resolvedUser) {
       return reply.code(400).send({ error: "Invalid trainer return domain" });
     }
 
-    const proto = getPublicProtocol(req);
     return reply.redirect(`${proto}://${payload.returnHost}/api/auth/exchange?code=${exchangeCode}`);
   }
 

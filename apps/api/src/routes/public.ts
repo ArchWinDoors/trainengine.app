@@ -72,10 +72,10 @@ export async function registerPublicRoutes(app: FastifyInstance) {
       display: "standalone",
       background_color: "#111112",
       theme_color: tenant.tokens.primary,
-      icons: tenant.logoUrl
+      icons: (tenant.iconUrl || tenant.logoUrl)
         ? [
-            { src: tenant.logoUrl, sizes: "192x192", type: "image/png" },
-            { src: tenant.logoUrl, sizes: "512x512", type: "image/png" },
+            { src: (tenant.iconUrl || tenant.logoUrl)!, sizes: "192x192" },
+            { src: (tenant.iconUrl || tenant.logoUrl)!, sizes: "512x512" },
           ]
         : [],
     };

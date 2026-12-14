@@ -26,20 +26,37 @@ export function ClientLayout() {
       <aside className="hidden md:flex flex-col w-20 lg:w-56 shrink-0 border-r border-outline-subtle bg-[#151517] px-3 py-5 sticky top-0 h-dvh justify-between">
         <div className="flex flex-col gap-6">
           <div className="flex items-center gap-3 px-2">
-            <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
-              {tenant?.logoUrl ? (
-                <img
-                  src={tenant.logoUrl}
-                  alt={tenant.brandName}
-                  className="w-full h-full object-contain p-1"
-                />
+            {(tenant?.iconUrl || tenant?.logoUrl) ? (
+              tenant?.iconUrl ? (
+                <>
+                  <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+                    <img
+                      src={tenant.iconUrl}
+                      alt={tenant.brandName}
+                      className="w-full h-full object-contain p-1"
+                    />
+                  </div>
+                  <span className="hidden lg:block font-bold text-base truncate">
+                    {tenant.brandName}
+                  </span>
+                </>
               ) : (
-                <Icon name="bolt" size={22} filled />
-              )}
-            </div>
-            <span className="hidden lg:block font-bold text-base truncate">
-              {tenant?.brandName ?? "TrainEngine"}
-            </span>
+                <img
+                  src={tenant.logoUrl!}
+                  alt={tenant.brandName}
+                  className="max-h-10 w-auto max-w-[160px] object-contain object-left"
+                />
+              )
+            ) : (
+              <>
+                <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+                  <Icon name="bolt" size={22} filled />
+                </div>
+                <span className="hidden lg:block font-bold text-base truncate">
+                  {tenant?.brandName ?? "TrainEngine"}
+                </span>
+              </>
+            )}
           </div>
 
           <nav aria-label="Client navigation" className="flex flex-col gap-1.5">
