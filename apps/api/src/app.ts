@@ -24,6 +24,18 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
 
   await app.register(cookie, { secret: config.SESSION_SECRET });
   await app.register(multipart, { limits: { fileSize: 25 * 1024 * 1024 } });
+  // Parse application/x-www-form-urlencoded (required for Apple Sign-In response_mode=form_post)
+  app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
+    try {
+      const parsed: Record<string, string> = {};
+      for (const [k, v] of new URLSearchParams(body as string).entries()) {
+        parsed[k] = v;
+      }
+      done(null, parsed);
+    } catch (err) {
+      done(err as Error);
+    }
+  });
   await app.register(cors, {
     origin: true,
     credentials: true,

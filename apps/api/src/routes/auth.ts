@@ -7,6 +7,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import {
+  createAppleClientSecret,
+  parseAppleUserField,
+  verifyAppleIdToken,
+} from "../lib/appleAuth.js";
+import {
   generateOpaqueToken,
   hashPassword,
   sha256Hex,
@@ -330,14 +335,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return reply.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
       }
 
-      if (!config.APPLE_CLIENT_ID) {
-        return reply.code(501).send({ error: "Apple OAuth is not configured on this server yet" });
+      if (!config.APPLE_CLIENT_ID || !config.APPLE_TEAM_ID || !config.APPLE_KEY_ID || !config.APPLE_PRIVATE_KEY) {
+        return reply.code(501).send({ error: "Apple OAuth is not fully configured on this server yet" });
       }
       const params = new URLSearchParams({
         client_id: config.APPLE_CLIENT_ID,
         redirect_uri: callbackUrl,
         response_type: "code",
-        response_mode: "query",
+        response_mode: "form_post",
         scope: "name email",
         state,
       });
@@ -346,12 +351,13 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   );
 
   // Step 2: Central auth.trainengine.app callback validates provider code and issues 60s exchange code
-  app.get<{
-    Params: { provider: string };
-    Querystring: { code?: string; state?: string; error?: string };
-  }>("/api/auth/oauth/:provider/callback", async (req, reply) => {
-    const { provider } = req.params;
-    const { code, state, error } = req.query;
+  // Supports GET (Google) and POST form_post (Apple Sign-In)
+  async function handleOAuthCallback(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    input: { provider: string; code?: string; state?: string; error?: string; rawAppleUser?: string }
+  ) {
+    const { provider, code, state, error, rawAppleUser } = input;
     if (error || !code || !state) {
       return reply.code(400).send({ error: error || "Missing OAuth callback parameters" });
     }
@@ -361,8 +367,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
 
     let providerUserId: string;
-    let email: string;
-    let fullName: string;
+    let email: string | null = null;
+    let fullName: string | null = null;
     let avatarUrl: string | null = null;
 
     if (provider === "google") {
@@ -399,8 +405,59 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       email = profile.email.toLowerCase();
       fullName = profile.name || email.split("@")[0];
       avatarUrl = profile.picture ?? null;
+    } else if (provider === "apple") {
+      if (!config.APPLE_CLIENT_ID || !config.APPLE_TEAM_ID || !config.APPLE_KEY_ID || !config.APPLE_PRIVATE_KEY) {
+        return reply.code(501).send({ error: "Apple OAuth is not configured on this server" });
+      }
+      const proto = getPublicProtocol(req);
+      const callbackUrl = `${proto}://${config.AUTH_DOMAIN}/api/auth/oauth/apple/callback`;
+
+      let clientSecret: string;
+      try {
+        clientSecret = createAppleClientSecret({
+          teamId: config.APPLE_TEAM_ID,
+          clientId: config.APPLE_CLIENT_ID,
+          keyId: config.APPLE_KEY_ID,
+          privateKeyPem: config.APPLE_PRIVATE_KEY,
+        });
+      } catch (err) {
+        req.log.error({ err }, "Failed to sign Apple client_secret JWT");
+        return reply.code(500).send({ error: "Server Apple OAuth key configuration error" });
+      }
+
+      const tokenRes = await fetch("https://appleid.apple.com/auth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: config.APPLE_CLIENT_ID,
+          client_secret: clientSecret,
+          code,
+          grant_type: "authorization_code",
+          redirect_uri: callbackUrl,
+        }),
+      });
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.text().catch(() => "");
+        req.log.error({ status: tokenRes.status, errBody }, "Apple OAuth token exchange failed");
+        return reply.code(502).send({ error: "Failed to exchange Apple OAuth code" });
+      }
+      const tokens = (await tokenRes.json()) as { id_token?: string };
+      if (!tokens.id_token) {
+        return reply.code(502).send({ error: "Apple OAuth did not return an id_token" });
+      }
+
+      try {
+        const verified = await verifyAppleIdToken(tokens.id_token, config.APPLE_CLIENT_ID);
+        const firstLoginUser = parseAppleUserField(rawAppleUser);
+        providerUserId = verified.sub;
+        email = verified.email ?? firstLoginUser.email;
+        fullName = firstLoginUser.fullName ?? (email ? email.split("@")[0] : "Apple User");
+      } catch (err) {
+        req.log.error({ err }, "Apple id_token verification failed");
+        return reply.code(502).send({ error: "Failed to verify Apple identity token" });
+      }
     } else {
-      return reply.code(501).send({ error: "Apple JWT client_secret exchange requires APPLE_PRIVATE_KEY configuration" });
+      return reply.code(400).send({ error: "Unsupported OAuth provider" });
     }
 
     const exchangeCode = generateOpaqueToken(24);
@@ -417,14 +474,30 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       if (domCheck.rowCount === 0) return null;
       const allowSelfSignup = Boolean(domCheck.rows[0].allow_self_signup);
 
-      // Existing user for this trainer?
-      const existing = await db.query<{ id: string }>(
-        `SELECT id FROM users WHERE trainer_id = $1 AND LOWER(email) = $2 AND is_active = TRUE LIMIT 1`,
-        [payload.trainerId, email]
+      // 1. Existing linked OAuth account for this trainer?
+      const linked = await db.query<{ user_id: string }>(
+        `SELECT oa.user_id
+         FROM oauth_accounts oa
+         JOIN users u ON u.id = oa.user_id
+         WHERE oa.trainer_id = $1 AND oa.provider = $2 AND oa.provider_user_id = $3 AND u.is_active = TRUE
+         LIMIT 1`,
+        [payload.trainerId, provider, providerUserId]
       );
-      let userId = existing.rows[0]?.id;
+      let userId = linked.rows[0]?.user_id;
+
+      // 2. Otherwise match existing user by email
+      if (!userId && email) {
+        const existing = await db.query<{ id: string }>(
+          `SELECT id FROM users WHERE trainer_id = $1 AND LOWER(email) = $2 AND is_active = TRUE LIMIT 1`,
+          [payload.trainerId, email]
+        );
+        userId = existing.rows[0]?.id;
+      }
 
       if (!userId) {
+        if (!email) {
+          return "EMAIL_REQUIRED" as const;
+        }
         let inviteId: string | null = null;
         if (payload.inviteToken) {
           const inv = await db.query<{ id: string }>(
@@ -442,7 +515,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           `INSERT INTO users (trainer_id, role, email, full_name, avatar_url)
            VALUES ($1, 'client', $2, $3, $4)
            RETURNING id`,
-          [payload.trainerId, email, fullName, avatarUrl]
+          [payload.trainerId, email, fullName || email.split("@")[0], avatarUrl]
         );
         userId = inserted.rows[0].id;
         await db.query(
@@ -458,7 +531,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         `INSERT INTO oauth_accounts (user_id, trainer_id, provider, provider_user_id, email)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (trainer_id, provider, provider_user_id) DO NOTHING`,
-        [userId, payload.trainerId, provider, providerUserId, email]
+        [userId, payload.trainerId, provider, providerUserId, email ?? ""]
       );
 
       await db.query(
@@ -472,12 +545,41 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     if (resolvedUser === "INVITE_REQUIRED") {
       return reply.code(403).send({ error: "This studio requires an invitation before signing in" });
     }
+    if (resolvedUser === "EMAIL_REQUIRED") {
+      return reply.code(400).send({ error: "Your Apple account did not share an email address for initial sign-up" });
+    }
     if (!resolvedUser) {
       return reply.code(400).send({ error: "Invalid trainer return domain" });
     }
 
     const proto = getPublicProtocol(req);
     return reply.redirect(`${proto}://${payload.returnHost}/api/auth/exchange?code=${exchangeCode}`);
+  }
+
+  app.get<{
+    Params: { provider: string };
+    Querystring: { code?: string; state?: string; error?: string };
+  }>("/api/auth/oauth/:provider/callback", async (req, reply) => {
+    return handleOAuthCallback(req, reply, {
+      provider: req.params.provider,
+      code: req.query.code,
+      state: req.query.state,
+      error: req.query.error,
+    });
+  });
+
+  app.post<{
+    Params: { provider: string };
+    Body: { code?: string; state?: string; error?: string; user?: string };
+  }>("/api/auth/oauth/:provider/callback", async (req, reply) => {
+    const body = (req.body ?? {}) as { code?: string; state?: string; error?: string; user?: string };
+    return handleOAuthCallback(req, reply, {
+      provider: req.params.provider,
+      code: body.code,
+      state: body.state,
+      error: body.error,
+      rawAppleUser: body.user,
+    });
   });
 
   // Step 3: Trainer custom domain exchanges one-time code for HttpOnly session cookie on its own domain

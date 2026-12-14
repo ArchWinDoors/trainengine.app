@@ -1,9 +1,15 @@
 import { deriveBrandTokens, parseYouTubeInput } from "@trainengine/shared";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
 import { pool, withRlsTx } from "../src/db/pool.js";
+import {
+  createAppleClientSecret,
+  normalizeApplePrivateKey,
+  parseAppleUserField,
+} from "../src/lib/appleAuth.js";
 
 describe("Shared white-label & YouTube utilities", () => {
   it("computes WCAG AA onPrimary contrast automatically", () => {
@@ -32,6 +38,50 @@ describe("Shared white-label & YouTube utilities", () => {
     });
     assert.equal(parseYouTubeInput("https://evil.example.com/watch?v=dQw4w9WgXcQ"), null);
     assert.equal(parseYouTubeInput("javascript:alert(1)"), null);
+  });
+
+  it("normalizes single-line Apple .p8 keys and signs verifiable ES256 client_secret JWTs", () => {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", {
+      namedCurve: "prime256v1",
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+
+    // Simulate single-line .env value without quotes or newlines
+    const singleLine = privateKey.replace(/\n/g, "");
+    const normalized = normalizeApplePrivateKey(singleLine);
+    assert.match(normalized, /^-----BEGIN PRIVATE KEY-----\n/);
+    assert.match(normalized, /\n-----END PRIVATE KEY-----\n$/);
+
+    const jwt = createAppleClientSecret({
+      teamId: "TEAM123456",
+      clientId: "app.trainengine.auth",
+      keyId: "KEY1234567",
+      privateKeyPem: singleLine,
+    });
+    const parts = jwt.split(".");
+    assert.equal(parts.length, 3);
+
+    const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    assert.equal(header.alg, "ES256");
+    assert.equal(header.kid, "KEY1234567");
+    assert.equal(payload.iss, "TEAM123456");
+    assert.equal(payload.sub, "app.trainengine.auth");
+    assert.equal(payload.aud, "https://appleid.apple.com");
+
+    const ok = crypto.verify(
+      "sha256",
+      Buffer.from(`${parts[0]}.${parts[1]}`, "utf8"),
+      { key: publicKey, dsaEncoding: "ieee-p1363" },
+      Buffer.from(parts[2], "base64url")
+    );
+    assert.equal(ok, true);
+
+    assert.deepEqual(
+      parseAppleUserField(JSON.stringify({ name: { firstName: "Alex", lastName: "Reed" }, email: "alex@example.com" })),
+      { fullName: "Alex Reed", email: "alex@example.com" }
+    );
   });
 });
 
