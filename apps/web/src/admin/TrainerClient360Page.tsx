@@ -111,7 +111,7 @@ export function TrainerClient360Page() {
         {/* Left 8 cols: Assigned Programs, Habits & Sessions */}
         <div className="lg:col-span-8 flex flex-col gap-5">
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
-            <h2 className="text-lg font-semibold">Assigned Workout Schemas</h2>
+            <h2 className="text-lg font-semibold">Assigned Workout Plans</h2>
             <div className="flex flex-wrap gap-2">
               {data.assignments.filter((a) => a.is_active).map((a) => (
                 <span
@@ -128,7 +128,7 @@ export function TrainerClient360Page() {
                 onChange={(e) => setSelectedSchemaId(e.target.value)}
                 className="flex-1 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
               >
-                <option value="">Select a workout schema to assign…</option>
+                <option value="">Select a workout plan to assign…</option>
                 {(schemasData?.schemas ?? []).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.title}

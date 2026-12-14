@@ -69,6 +69,41 @@ export const CreateTrainerSchema = z.object({
   allowSelfSignup: z.boolean().default(false),
 });
 
+export const UpdateTrainerByPlatformSchema = z.object({
+  slug: SlugSchema.optional(),
+  businessName: z.string().trim().min(2).max(120).optional(),
+  brandName: z.string().trim().min(2).max(120).optional(),
+  ownerName: z.string().trim().min(1).max(120).optional(),
+  ownerEmail: z.string().trim().email().optional(),
+  newOwnerPassword: z.string().min(8).max(128).optional(),
+  primaryColorHex: HexColorSchema.optional(),
+  status: z.enum(["active", "suspended", "onboarding"]).optional(),
+  allowSelfSignup: z.boolean().optional(),
+  showPoweredBy: z.boolean().optional(),
+});
+
+export const GoalCategoryInputSchema = z.object({
+  slug: SlugSchema.optional(),
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(500).nullable().optional(),
+  iconKey: z.string().trim().min(1).max(50).default("flag"),
+  defaultUnit: z.string().trim().max(32).nullable().optional(),
+  defaultTarget: z.number().nonnegative().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(9999).default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const HabitTemplateInputSchema = z.object({
+  categoryId: z.string().uuid().nullable().optional(),
+  title: z.string().trim().min(2).max(120),
+  iconKey: z.string().trim().min(1).max(50).default("check_circle"),
+  targetValue: z.number().positive(),
+  unit: z.string().trim().min(1).max(32),
+  frequency: z.string().trim().min(1).max(40).default("daily"),
+  defaultCoachCue: z.string().trim().max(2000).nullable().optional(),
+  isActive: z.boolean().default(true),
+});
+
 export const UpdateBrandingSchema = z.object({
   brandName: z.string().trim().min(2).max(120).optional(),
   logoUrl: z.string().trim().max(500).nullable().optional(),
@@ -102,7 +137,10 @@ export const CreateExerciseSchema = z.object({
   youtubeUrl: z.string().trim().max(500).nullable().optional(),
   instructions: z.string().trim().max(4000).nullable().optional(),
   defaultMetrics: z.array(TrackingMetricSchema).min(1).default(["reps", "weight"]),
+  isPublished: z.boolean().default(true),
 });
+
+export const UpdateExerciseSchema = CreateExerciseSchema.partial();
 
 export const UpsertTrainerExerciseOverrideSchema = z.object({
   youtubeUrl: z.string().trim().max(500).nullable().optional(),

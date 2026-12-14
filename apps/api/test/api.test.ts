@@ -344,4 +344,163 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(notFoundHtml.statusCode, 404);
     assert.match(notFoundHtml.body, /ERR 404/);
   });
+
+  it("allows Platform Admin to edit trainer email/name/slug/domains, global exercises, and goal categories", async () => {
+    const adminLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "trainengine.app" },
+      payload: { email: "admin@trainengine.app", password: "ChangeMe123!" },
+    });
+    assert.equal(adminLogin.statusCode, 200);
+    const adminCookie = adminLogin.headers["set-cookie"] as string;
+
+    // 1. Register a fresh test trainer, then edit their email, name, slug, brand color, and custom domains
+    const suffix = Date.now().toString(36);
+    const initialSlug = `edit-test-${suffix}`;
+    const renamedSlug = `edit-renamed-${suffix}`;
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/platform/trainers",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: {
+        slug: initialSlug,
+        businessName: "Initial Studio",
+        ownerName: "Initial Owner",
+        ownerEmail: `initial-${suffix}@example.com`,
+        ownerPassword: "InitialPassword123!",
+        primaryColorHex: "#34D399",
+      },
+    });
+    assert.equal(createRes.statusCode, 201);
+    const { trainerId } = createRes.json();
+
+    const updatedEmail = `updated-${suffix}@example.com`;
+    const patchRes = await app.inject({
+      method: "PATCH",
+      url: `/api/platform/trainers/${trainerId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: {
+        slug: renamedSlug,
+        businessName: "Renamed Studio",
+        brandName: "Renamed Brand",
+        ownerName: "Updated Owner",
+        ownerEmail: updatedEmail,
+        newOwnerPassword: "NewPassword123!",
+        primaryColorHex: "#38BDF8",
+      },
+    });
+    assert.equal(patchRes.statusCode, 200);
+    assert.equal(patchRes.json().trainer.slug, renamedSlug);
+    assert.equal(patchRes.json().trainer.owner_email, updatedEmail);
+
+    // Verify trainer can log in with the NEW email & password on the RENAMED subdomain
+    const trainerLoginRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": `${renamedSlug}.trainengine.app` },
+      payload: { email: updatedEmail, password: "NewPassword123!" },
+    });
+    assert.equal(trainerLoginRes.statusCode, 200);
+    assert.equal(trainerLoginRes.json().user.fullName, "Updated Owner");
+
+    // Add, promote, and remove a custom domain
+    const customHost = `app.${renamedSlug}.example.org`;
+    const addDomRes = await app.inject({
+      method: "POST",
+      url: `/api/platform/trainers/${trainerId}/domains`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { hostname: customHost },
+    });
+    assert.equal(addDomRes.statusCode, 201);
+    const domainId = addDomRes.json().domain.id;
+
+    const patchDomRes = await app.inject({
+      method: "PATCH",
+      url: `/api/platform/trainers/${trainerId}/domains/${domainId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { isPrimary: true, verificationStatus: "ssl_active" },
+    });
+    assert.equal(patchDomRes.statusCode, 200);
+    assert.equal(patchDomRes.json().domain.verificationStatus, "ssl_active");
+
+    const delDomRes = await app.inject({
+      method: "DELETE",
+      url: `/api/platform/trainers/${trainerId}/domains/${domainId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(delDomRes.statusCode, 200);
+
+    // 2. Global Exercise Library CRUD
+    const exCreate = await app.inject({
+      method: "POST",
+      url: "/api/platform/library/exercises",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: {
+        name: `Kettlebell Swing ${suffix}`,
+        category: "strength",
+        primaryMuscles: ["Glutes", "Hamstrings"],
+        equipment: "Kettlebell",
+        youtubeUrl: "https://youtu.be/dQw4w9WgXcQ?t=15",
+      },
+    });
+    assert.equal(exCreate.statusCode, 201);
+    const exId = exCreate.json().exercise.id;
+
+    const exUpdate = await app.inject({
+      method: "PUT",
+      url: `/api/platform/library/exercises/${exId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { equipment: "Competition Kettlebell", isPublished: false },
+    });
+    assert.equal(exUpdate.statusCode, 200);
+    assert.equal(exUpdate.json().exercise.equipment, "Competition Kettlebell");
+    assert.equal(exUpdate.json().exercise.is_published, false);
+
+    const exDelete = await app.inject({
+      method: "DELETE",
+      url: `/api/platform/library/exercises/${exId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(exDelete.statusCode, 200);
+
+    // 3. Goal Categories & Starter Habit Templates CRUD
+    const listGoals = await app.inject({
+      method: "GET",
+      url: "/api/platform/goal-categories",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(listGoals.statusCode, 200);
+    assert.ok(listGoals.json().categories.length >= 6);
+
+    const catCreate = await app.inject({
+      method: "POST",
+      url: "/api/platform/goal-categories",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: {
+        name: `Mindfulness ${suffix}`,
+        iconKey: "self_improvement",
+        defaultUnit: "mins",
+        defaultTarget: 10,
+      },
+    });
+    assert.equal(catCreate.statusCode, 201);
+    const catId = catCreate.json().category.id;
+
+    const catUpdate = await app.inject({
+      method: "PUT",
+      url: `/api/platform/goal-categories/${catId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { defaultTarget: 15 },
+    });
+    assert.equal(catUpdate.statusCode, 200);
+    assert.equal(Number(catUpdate.json().category.default_target), 15);
+
+    const catDelete = await app.inject({
+      method: "DELETE",
+      url: `/api/platform/goal-categories/${catId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(catDelete.statusCode, 200);
+  });
 });

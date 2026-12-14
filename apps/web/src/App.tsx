@@ -19,6 +19,8 @@ import { NotFoundPage } from "./components/NotFoundPage";
 import { useApp } from "./context/AppContext";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
+import { PrivacyPolicyPage } from "./pages/PrivacyPolicyPage";
+import { TermsOfServicePage } from "./pages/TermsOfServicePage";
 import { PlatformDashboardPage } from "./platform/PlatformDashboardPage";
 
 function RequireRole({
@@ -76,6 +78,10 @@ export function App() {
         <Route path="/" element={<RoleHomeRedirect />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/invite/:token" element={<LoginPage />} />
+        <Route path="/privacy" element={<PrivacyPolicyPage />} />
+        <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
+        <Route path="/terms" element={<TermsOfServicePage />} />
+        <Route path="/terms-of-service" element={<Navigate to="/terms" replace />} />
 
         {/* Platform Super-Admin Console (trainengine.app) */}
         <Route

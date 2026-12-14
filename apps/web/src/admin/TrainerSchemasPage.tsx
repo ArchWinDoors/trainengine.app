@@ -76,7 +76,7 @@ export function TrainerSchemasPage() {
       setTitle("");
       setNotes("");
       setDraftExercises([]);
-      setSavedMsg("Workout schema saved! You can now assign it from any Client 360° workspace.");
+      setSavedMsg("Workout plan saved! You can now assign it from any Client 360° workspace.");
     },
   });
 
@@ -99,7 +99,7 @@ export function TrainerSchemasPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Workout Schema Builder</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Workout Plan Builder</h1>
         <p className="text-sm text-on-surface-secondary">
           Compose reusable workout templates from the CloudFront Exercise Library and attach YouTube technique links.
         </p>
@@ -144,7 +144,7 @@ export function TrainerSchemasPage() {
           </section>
 
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-2.5">
-            <h2 className="text-base font-semibold">Saved Schemas</h2>
+            <h2 className="text-base font-semibold">Saved Plans</h2>
             {(schemasData?.schemas ?? []).map((s) => (
               <div
                 key={s.id}
@@ -164,7 +164,7 @@ export function TrainerSchemasPage() {
           <div className="grid sm:grid-cols-2 gap-3">
             <input
               required
-              placeholder="Schema Title (e.g. At Home, PUSH)"
+              placeholder="Plan Title (e.g. At Home, PUSH)"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm font-semibold"
@@ -270,7 +270,7 @@ export function TrainerSchemasPage() {
             })}
             {draftExercises.length === 0 && (
               <div className="py-10 text-center text-sm text-on-surface-muted border border-dashed border-outline rounded-2xl">
-                Click exercises from the library on the left to add them to this workout schema.
+                Click exercises from the library on the left to add them to this workout plan.
               </div>
             )}
           </div>
@@ -281,7 +281,7 @@ export function TrainerSchemasPage() {
             onClick={() => saveSchema.mutate()}
             className="h-12 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold cursor-pointer"
           >
-            {saveSchema.isPending ? "Saving Schema…" : "Save Workout Schema"}
+            {saveSchema.isPending ? "Saving Plan…" : "Save Workout Plan"}
           </button>
         </section>
       </div>

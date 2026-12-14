@@ -76,7 +76,7 @@ export function TrainerOverviewPage() {
             className="h-10 px-4 rounded-full bg-surface-card border border-outline-subtle hover:border-outline text-sm font-semibold inline-flex items-center gap-1.5"
           >
             <Icon name="assignment" size={18} />
-            <span>New Schema</span>
+            <span>New Plan</span>
           </Link>
           <Link
             to="/admin/clients"

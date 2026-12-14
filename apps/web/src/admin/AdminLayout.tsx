@@ -6,7 +6,7 @@ import { useApp } from "../context/AppContext";
 const ADMIN_NAV = [
   { to: "/admin", end: true, icon: "dashboard", label: "Overview" },
   { to: "/admin/clients", icon: "group", label: "Clients" },
-  { to: "/admin/schemas", icon: "assignment", label: "Workout Schemas" },
+  { to: "/admin/schemas", icon: "assignment", label: "Workout Plans" },
   { to: "/admin/exercises", icon: "fitness_center", label: "Exercise Library" },
   { to: "/admin/branding", icon: "palette", label: "Brand & Domain" },
 ];

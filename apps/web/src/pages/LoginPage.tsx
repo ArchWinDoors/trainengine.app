@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
 import { ApiError, apiFetch, getDevHost, setDevHost } from "../lib/api";
@@ -281,12 +281,23 @@ export function LoginPage() {
         )}
       </section>
 
-      {tenant?.showPoweredBy !== false && (
-        <footer className="flex items-center justify-center gap-1.5 pt-2 text-xs">
-          <span className="text-on-surface-secondary">Powered by</span>
-          <span className="font-semibold text-on-surface">TrainEngine</span>
-        </footer>
-      )}
+      <footer className="flex flex-col items-center justify-center gap-2 pt-2 text-xs text-on-surface-secondary">
+        <div className="flex items-center gap-4">
+          <Link to="/privacy" className="hover:text-on-surface underline-offset-2 hover:underline">
+            Privacy Policy
+          </Link>
+          <span className="text-outline-strong">·</span>
+          <Link to="/terms" className="hover:text-on-surface underline-offset-2 hover:underline">
+            Terms of Service
+          </Link>
+        </div>
+        {tenant?.showPoweredBy !== false && (
+          <div className="flex items-center gap-1.5">
+            <span>Powered by</span>
+            <span className="font-semibold text-on-surface">TrainEngine</span>
+          </div>
+        )}
+      </footer>
     </main>
   );
 }

@@ -82,7 +82,7 @@ export function LandingPage() {
 
             <p className="text-[15px] lg:text-base text-on-surface-secondary max-w-prose leading-relaxed text-pretty">
               Give every client a custom-branded workout, habit, and nutrition app on your own
-              domain—while you build schemas, attach YouTube technique cues, and review check-ins
+              domain—while you build workout plans, attach YouTube technique cues, and review check-ins
               from one calm console.
             </p>
 
@@ -211,7 +211,7 @@ export function LandingPage() {
                   <div className="w-10 h-10 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
                     <Icon name="dashboard_customize" size={20} />
                   </div>
-                  <h3 className="text-lg font-semibold">Trainer Console &amp; Schema Builder</h3>
+                  <h3 className="text-lg font-semibold">Trainer Console &amp; Plan Builder</h3>
                   <p className="text-sm text-on-surface-secondary leading-relaxed">
                     Program multi-section workouts, pair anatomical animations with your own YouTube
                     technique videos, and triage post-workout check-ins in seconds.
@@ -275,12 +275,24 @@ export function LandingPage() {
               TrainEngine · trainengine.app
             </span>
           </div>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-5">
+            <Link
+              to="/privacy"
+              className="text-xs font-medium text-on-surface-secondary hover:text-on-surface"
+            >
+              Privacy Policy
+            </Link>
+            <Link
+              to="/terms"
+              className="text-xs font-medium text-on-surface-secondary hover:text-on-surface"
+            >
+              Terms of Service
+            </Link>
             <Link
               to="/login"
               className="text-xs font-medium text-on-surface-secondary hover:text-on-surface"
             >
-              Admin Login (/login)
+              Admin Login
             </Link>
             <a
               href="#platform"

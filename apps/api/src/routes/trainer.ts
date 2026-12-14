@@ -765,4 +765,31 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     if (verified) invalidateTenantCache(domainRow.hostname);
     return reply.send({ domain: updated, verified, expectedTarget, foundRecords });
   });
+
+  // ============================================================
+  // 7. GOAL CATEGORIES & STARTER HABIT TEMPLATES (GLOBAL + CUSTOM)
+  // ============================================================
+  app.get("/api/trainer/goal-categories", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const data = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const [cats, templates] = await Promise.all([
+        db.query(
+          `SELECT * FROM goal_categories
+           WHERE (trainer_id IS NULL AND is_active = TRUE) OR trainer_id = $1
+           ORDER BY sort_order ASC, name ASC`,
+          [trainerId]
+        ),
+        db.query(
+          `SELECT ht.*, gc.name AS category_name
+           FROM habit_templates ht
+           LEFT JOIN goal_categories gc ON gc.id = ht.category_id
+           WHERE (ht.trainer_id IS NULL AND ht.is_active = TRUE) OR ht.trainer_id = $1
+           ORDER BY gc.sort_order ASC NULLS LAST, ht.title ASC`,
+          [trainerId]
+        ),
+      ]);
+      return { categories: cats.rows, habitTemplates: templates.rows };
+    });
+    return reply.send(data);
+  });
 }
