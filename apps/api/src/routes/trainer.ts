@@ -14,6 +14,8 @@ import {
   UpsertWorkoutSchemaSchema,
 } from "@trainengine/shared";
 import dns from "node:dns/promises";
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config.js";
@@ -807,6 +809,77 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       return res.rows[0];
     });
 
+    invalidateTenantCache(trainerId);
+    return reply.send({
+      branding: updated,
+      derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
+    });
+  });
+
+  // Upload a custom studio logo (PNG / JPG / WebP / SVG, up to 5MB) -> served via /media/public/...
+  app.post("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const file = await req.file();
+    if (!file) {
+      return reply.code(400).send({ error: "No logo file uploaded" });
+    }
+    const MIME_EXT: Record<string, string> = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/webp": "webp",
+      "image/svg+xml": "svg",
+    };
+    const ext = MIME_EXT[file.mimetype.toLowerCase()];
+    if (!ext) {
+      return reply.code(400).send({ error: "Unsupported format. Upload PNG, JPG, WebP, or SVG." });
+    }
+
+    const buf = await file.toBuffer();
+    if (buf.length > 5 * 1024 * 1024) {
+      return reply.code(413).send({ error: "Logo must be smaller than 5 MB" });
+    }
+
+    const dir = path.join(config.UPLOAD_ROOT_DIR, "public", trainerId);
+    await fs.mkdir(dir, { recursive: true });
+    const filename = `logo-${Date.now()}.${ext}`;
+    await fs.writeFile(path.join(dir, filename), buf);
+
+    const logoUrl = `/media/public/${trainerId}/${filename}`;
+    const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `UPDATE trainer_branding
+         SET logo_url = $2,
+             favicon_url = COALESCE(favicon_url, $2),
+             updated_at = now()
+         WHERE trainer_id = $1
+         RETURNING *`,
+        [trainerId, logoUrl]
+      );
+      return res.rows[0];
+    });
+
+    invalidateTenantCache(trainerId);
+    return reply.code(201).send({
+      logoUrl,
+      branding: updated,
+      derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
+    });
+  });
+
+  app.delete("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `UPDATE trainer_branding
+         SET logo_url = NULL,
+             updated_at = now()
+         WHERE trainer_id = $1
+         RETURNING *`,
+        [trainerId]
+      );
+      return res.rows[0];
+    });
     invalidateTenantCache(trainerId);
     return reply.send({
       branding: updated,

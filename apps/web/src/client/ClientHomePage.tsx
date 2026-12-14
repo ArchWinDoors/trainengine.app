@@ -61,8 +61,16 @@ export function ClientHomePage() {
       {/* Branded Curved Hero Header */}
       <header className="bg-gradient-to-b from-header-gradient-start to-header-gradient-end px-5 pt-5 pb-12 text-on-primary md:rounded-b-3xl">
         <div className="flex items-center justify-between gap-3 mb-6">
-          <div className="w-10 h-10 rounded-full bg-surface-pill-active/90 flex items-center justify-center text-primary shrink-0">
-            <Icon name="bolt" size={20} filled />
+          <div className="w-10 h-10 rounded-full bg-surface-pill-active/90 flex items-center justify-center text-primary overflow-hidden shrink-0">
+            {tenant?.logoUrl ? (
+              <img
+                src={tenant.logoUrl}
+                alt={tenant.brandName}
+                className="w-full h-full object-contain p-1.5"
+              />
+            ) : (
+              <Icon name="bolt" size={20} filled />
+            )}
           </div>
           <span className="text-lg font-semibold tracking-tight">
             {tenant?.brandName ?? "TrainEngine"}

@@ -22,8 +22,16 @@ export function AdminLayout() {
       <aside className="hidden lg:flex flex-col w-[260px] shrink-0 bg-[#151517] border-r border-outline-subtle sticky top-0 h-dvh justify-between p-4">
         <div className="flex flex-col gap-6">
           <div className="flex items-center gap-3 px-2 pt-1">
-            <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center shrink-0">
-              <Icon name="bolt" size={22} filled />
+            <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+              {tenant?.logoUrl ? (
+                <img
+                  src={tenant.logoUrl}
+                  alt={tenant.brandName}
+                  className="w-full h-full object-contain p-1"
+                />
+              ) : (
+                <Icon name="bolt" size={22} filled />
+              )}
             </div>
             <div className="min-w-0">
               <div className="font-bold text-base truncate">{tenant?.brandName ?? "Studio"}</div>

@@ -69,13 +69,17 @@ export function LoginPage() {
           />
         ) : (
           <>
-            <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
-              {tenant?.logoUrl ? (
-                <img src={tenant.logoUrl} alt={brandName} className="w-10 h-10 object-contain rounded-lg" />
-              ) : (
+            {tenant?.logoUrl ? (
+              <img
+                src={tenant.logoUrl}
+                alt={brandName}
+                className="h-16 max-w-[220px] object-contain rounded-xl"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
                 <Icon name="bolt" size={28} filled />
-              )}
-            </div>
+              </div>
+            )}
             <div className="flex flex-col gap-1">
               <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
               <span className="font-mono text-xs text-primary">{tenant?.hostname}</span>

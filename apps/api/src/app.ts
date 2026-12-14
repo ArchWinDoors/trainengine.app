@@ -41,7 +41,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     // Allow health, brand bootstrap, auth routes, and authenticated platform_admins during maintenance
     const urlPath = req.url.split("?")[0];
     const bypassPaths = ["/api/health", "/api/public/brand", "/api/public/manifest.webmanifest", "/api/internal/verify-domain"];
-    const isAuthRoute = urlPath.startsWith("/api/auth/");
+    const isAuthRoute = urlPath.startsWith("/api/auth/") || urlPath.startsWith("/media/public/");
     const isAdmin = req.authUser?.role === "platform_admin";
 
     if (!isAdmin && !isAuthRoute && !bypassPaths.includes(urlPath)) {

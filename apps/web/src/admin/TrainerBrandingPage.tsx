@@ -31,11 +31,14 @@ export function TrainerBrandingPage() {
   const { applyBrandTokens } = useApp();
 
   const [brandName, setBrandName] = useState("");
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [primaryHex, setPrimaryHex] = useState("#34D399");
   const [allowSelfSignup, setAllowSelfSignup] = useState(false);
   const [showPoweredBy, setShowPoweredBy] = useState(true);
   const [newDomain, setNewDomain] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoErr, setLogoErr] = useState<string | null>(null);
 
   const { data } = useQuery({
     queryKey: ["trainer-branding"],
@@ -45,6 +48,7 @@ export function TrainerBrandingPage() {
   useEffect(() => {
     if (!data) return;
     setBrandName(data.branding.brand_name);
+    setLogoUrl(data.branding.logo_url ?? null);
     setPrimaryHex(data.branding.primary_color_hex);
     setAllowSelfSignup(data.trainer.allow_self_signup);
     setShowPoweredBy(data.branding.show_powered_by);
@@ -58,17 +62,64 @@ export function TrainerBrandingPage() {
         method: "PUT",
         body: JSON.stringify({
           brandName,
+          logoUrl: logoUrl?.trim() || null,
           primaryColorHex: primaryHex,
           allowSelfSignup,
           showPoweredBy,
         }),
       }),
     onSuccess: (res) => {
-      applyBrandTokens(res.derivedTokens, brandName);
+      applyBrandTokens(res.derivedTokens, brandName, logoUrl?.trim() || null);
       qc.invalidateQueries({ queryKey: ["trainer-branding"] });
       setStatusMsg("White-label branding saved and applied live!");
     },
   });
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoErr(null);
+    setUploadingLogo(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/trainer/branding/logo", {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+      const json = (await res.json()) as {
+        logoUrl?: string;
+        derivedTokens?: ReturnType<typeof deriveBrandTokens>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || "Logo upload failed");
+      const nextUrl = json.logoUrl ?? null;
+      setLogoUrl(nextUrl);
+      if (json.derivedTokens) {
+        applyBrandTokens(json.derivedTokens, brandName, nextUrl);
+      }
+      qc.invalidateQueries({ queryKey: ["trainer-branding"] });
+      setStatusMsg("Studio logo uploaded and applied across your portal!");
+    } catch (err) {
+      setLogoErr((err as Error).message);
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleRemoveLogo() {
+    setLogoErr(null);
+    const res = await apiFetch<{ derivedTokens: ReturnType<typeof deriveBrandTokens> }>(
+      "/api/trainer/branding/logo",
+      { method: "DELETE" }
+    );
+    setLogoUrl(null);
+    applyBrandTokens(res.derivedTokens, brandName, null);
+    qc.invalidateQueries({ queryKey: ["trainer-branding"] });
+    setStatusMsg("Custom logo removed (reverted to default icon).");
+  }
 
   const addDomain = useMutation({
     mutationFn: () =>
@@ -122,6 +173,61 @@ export function TrainerBrandingPage() {
             className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4"
           >
             <h2 className="text-lg font-semibold">Studio Identity</h2>
+
+            {/* Studio Logo Upload & Preview */}
+            <div className="flex flex-col gap-2">
+              <label className="text-xs text-on-surface-secondary">Studio Logo</label>
+              <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-wrap items-center gap-4">
+                <div
+                  className="w-16 h-16 rounded-2xl border flex items-center justify-center overflow-hidden shrink-0"
+                  style={{
+                    backgroundColor: previewTokens.primaryTint,
+                    borderColor: previewTokens.primaryBorder,
+                    color: previewTokens.primary,
+                  }}
+                >
+                  {logoUrl ? (
+                    <img
+                      src={logoUrl}
+                      alt={brandName || "Studio logo"}
+                      className="w-full h-full object-contain p-1.5"
+                    />
+                  ) : (
+                    <Icon name="bolt" size={28} filled />
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-[200px] flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Icon name="upload" size={16} />
+                      <span>{uploadingLogo ? "Uploading…" : "Upload Logo"}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={handleLogoUpload}
+                        disabled={uploadingLogo}
+                        className="sr-only"
+                      />
+                    </label>
+                    {logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveLogo()}
+                        className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-on-surface-muted">
+                    PNG, JPG, WebP, or SVG (max 5 MB). Replaces the default icon on login, sidebar, and client app.
+                  </p>
+                </div>
+              </div>
+              {logoErr && <p className="text-xs text-destructive">{logoErr}</p>}
+            </div>
+
             <div className="flex flex-col gap-1.5">
               <label className="text-xs text-on-surface-secondary">Brand Name</label>
               <input
@@ -268,8 +374,15 @@ export function TrainerBrandingPage() {
               }}
             >
               <div className="flex items-center justify-between mb-5">
-                <div className="w-8 h-8 rounded-full bg-black/80 flex items-center justify-center" style={{ color: previewTokens.primary }}>
-                  <Icon name="bolt" size={16} filled />
+                <div
+                  className="w-8 h-8 rounded-full bg-black/80 flex items-center justify-center overflow-hidden"
+                  style={{ color: previewTokens.primary }}
+                >
+                  {logoUrl ? (
+                    <img src={logoUrl} alt="" className="w-full h-full object-contain p-1" />
+                  ) : (
+                    <Icon name="bolt" size={16} filled />
+                  )}
                 </div>
                 <span className="font-bold text-sm">{brandName || "Your Brand"}</span>
                 <div className="w-14 h-7 rounded-full bg-black/80" />

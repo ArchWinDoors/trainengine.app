@@ -23,7 +23,7 @@ interface AppContextValue {
   maintenance: MaintenanceInfo | null;
   loading: boolean;
   refreshSession: () => Promise<void>;
-  applyBrandTokens: (tokens: DerivedBrandTokens, brandName?: string) => void;
+  applyBrandTokens: (tokens: DerivedBrandTokens, brandName?: string, logoUrl?: string | null) => void;
   logout: () => Promise<void>;
 }
 
@@ -53,13 +53,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [maintenance, setMaintenance] = useState<MaintenanceInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const applyBrandTokens = useCallback((tokens: DerivedBrandTokens, brandName?: string) => {
-    writeCssBrandVars(tokens);
-    setTenant((prev) =>
-      prev ? { ...prev, tokens, brandName: brandName ?? prev.brandName } : prev
-    );
-    if (brandName) document.title = brandName;
-  }, []);
+  const applyBrandTokens = useCallback(
+    (tokens: DerivedBrandTokens, brandName?: string, logoUrl?: string | null) => {
+      writeCssBrandVars(tokens);
+      setTenant((prev) =>
+        prev
+          ? {
+              ...prev,
+              tokens,
+              brandName: brandName ?? prev.brandName,
+              logoUrl: logoUrl !== undefined ? logoUrl : prev.logoUrl,
+            }
+          : prev
+      );
+      if (brandName) document.title = brandName;
+    },
+    []
+  );
 
   const refreshSession = useCallback(async () => {
     try {

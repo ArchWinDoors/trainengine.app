@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { config } from "../config.js";
 import { pool, withRlsTx } from "../db/pool.js";
@@ -14,6 +16,39 @@ export async function registerPublicRoutes(app: FastifyInstance) {
       return reply.code(503).send({ status: "degraded", db: "disconnected" });
     }
   });
+
+  // Public branding media fallback (Nginx serves /media/public/ directly in production;
+  // this route ensures local dev & direct API hits resolve uploaded logos cleanly)
+  app.get<{ Params: { trainerId: string; filename: string } }>(
+    "/media/public/:trainerId/:filename",
+    async (req, reply) => {
+      const { trainerId, filename } = req.params;
+      if (!/^[0-9a-f-]{36}$/i.test(trainerId) || !/^[a-zA-Z0-9._-]+$/.test(filename)) {
+        return reply.code(400).send({ error: "Invalid media path" });
+      }
+      const fullPath = path.join(config.UPLOAD_ROOT_DIR, "public", trainerId, filename);
+      try {
+        const data = await fs.readFile(fullPath);
+        const ext = path.extname(filename).toLowerCase();
+        const mime =
+          ext === ".png"
+            ? "image/png"
+            : ext === ".jpg" || ext === ".jpeg"
+              ? "image/jpeg"
+              : ext === ".webp"
+                ? "image/webp"
+                : ext === ".svg"
+                  ? "image/svg+xml"
+                  : "application/octet-stream";
+        return reply
+          .header("Content-Type", mime)
+          .header("Cache-Control", "public, max-age=604800")
+          .send(data);
+      } catch {
+        return reply.code(404).send({ error: "Media not found" });
+      }
+    }
+  );
 
   // Public white-label tenant bootstrap for the incoming Host header
   app.get("/api/public/brand", async (req, reply) => {
