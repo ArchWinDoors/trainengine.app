@@ -1,15 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import {
-  buildYouTubeEmbedUrl,
-  buildYouTubeThumbnailUrl,
-  deriveBrandTokens,
-  HexColorSchema,
-} from "@trainengine/shared";
+import { deriveBrandTokens, HexColorSchema } from "@trainengine/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withRlsTx } from "../db/pool.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { resolveCdnUrl } from "../lib/s3.js";
+import { resolveTechniqueVideoPayload } from "../lib/techniqueVideo.js";
 import { requireRole } from "../middleware/auth.js";
 
 function sha256Hex(raw: string): string {
@@ -52,16 +48,6 @@ function mapHealthActivityType(name: string): { activityType: string; iconKey: s
   if (n.includes("yard") || n.includes("garden")) return { activityType: "yardwork", iconKey: "yard" };
   if (n.includes("house") || n.includes("clean")) return { activityType: "housework", iconKey: "cleaning_services" };
   return { activityType: "custom", iconKey: "bolt" };
-}
-
-function formatYouTubePayload(videoId: string | null | undefined, startSec: number | null | undefined) {
-  if (!videoId) return null;
-  return {
-    youtubeVideoId: videoId,
-    startSec: startSec ?? null,
-    thumbnailUrl: buildYouTubeThumbnailUrl(videoId),
-    embedUrl: buildYouTubeEmbedUrl(videoId, startSec),
-  };
 }
 
 export async function registerClientRoutes(app: FastifyInstance) {
@@ -210,7 +196,9 @@ export async function registerClientRoutes(app: FastifyInstance) {
                 e.female_demo_video_webm_key,
                 e.instructions,
                 e.youtube_video_id AS custom_yt_id, e.youtube_start_sec AS custom_yt_start,
+                e.technique_video_key AS custom_video_key,
                 o.youtube_video_id AS trainer_yt_id, o.youtube_start_sec AS trainer_yt_start,
+                o.technique_video_key AS trainer_video_key,
                 o.default_coach_cue
          FROM workout_schema_exercises wse
          JOIN workout_schema_sections wss ON wss.id = wse.section_id
@@ -270,9 +258,12 @@ export async function registerClientRoutes(app: FastifyInstance) {
         exercises: exRes.rows
           .filter((e) => e.section_id === sec.id)
           .map((e) => {
-            // 3-level YouTube resolution priority: Routine override > Trainer default > Custom exercise
-            const ytId = e.technique_yt_id ?? e.trainer_yt_id ?? e.custom_yt_id ?? null;
-            const ytStart = e.technique_yt_start ?? e.trainer_yt_start ?? e.custom_yt_start ?? null;
+            // 3-level technique video priority: Routine override > Trainer library override > Custom exercise
+            const techniqueVideo = resolveTechniqueVideoPayload([
+              { videoKey: e.technique_video_key, ytId: e.technique_yt_id, ytStart: e.technique_yt_start },
+              { videoKey: e.trainer_video_key, ytId: e.trainer_yt_id, ytStart: e.trainer_yt_start },
+              { videoKey: e.custom_video_key, ytId: e.custom_yt_id, ytStart: e.custom_yt_start },
+            ]);
             const useFemale = preferFemale && Boolean(e.female_demo_video_key || e.female_thumbnail_key);
             return {
               id: e.id,
@@ -292,7 +283,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
               posterUrl: resolveCdnUrl(useFemale ? (e.female_poster_key ?? e.poster_key) : e.poster_key),
               demoVideoUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_key ?? e.demo_video_key) : e.demo_video_key),
               demoVideoWebmUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_webm_key ?? e.demo_video_webm_key) : e.demo_video_webm_key),
-              techniqueVideo: formatYouTubePayload(ytId, ytStart),
+              techniqueVideo,
               lastSets: lastSetsByExercise.get(e.exercise_id) ?? [],
             };
           }),
@@ -474,6 +465,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
           `SELECT e.*,
                   o.youtube_video_id AS trainer_yt_id,
                   o.youtube_start_sec AS trainer_yt_start,
+                  o.technique_video_key AS trainer_video_key,
                   o.default_coach_cue
            FROM exercises e
            LEFT JOIN trainer_exercise_overrides o
@@ -484,44 +476,47 @@ export async function registerClientRoutes(app: FastifyInstance) {
         const ex = exRes.rows[0];
         if (!ex) return null;
 
-        const [profRes, prsRes, logsRes] = await Promise.all([
-          db.query<{ sex: string | null }>(`SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`, [clientId]),
-          db.query(
-            `SELECT
-               COALESCE(MAX(weight_kg), 0)::float AS max_weight_kg,
-               COALESCE(MAX(est_one_rm_kg), 0)::float AS max_one_rm_kg,
-               COALESCE(MAX(volume_kg), 0)::float AS best_set_volume_kg,
-               COUNT(DISTINCT session_id)::int AS sessions_count
-             FROM workout_set_logs
-             WHERE client_id = $1 AND exercise_id = $2 AND is_completed = TRUE`,
-            [clientId, exerciseId]
-          ),
-          db.query(
-            `SELECT ws.id AS session_id, ws.routine_title, ws.completed_at, ws.started_at,
-                    json_agg(
-                      json_build_object(
-                        'setNumber', l.set_number, 'reps', l.reps, 'weightKg', l.weight_kg,
-                        'timeSeconds', l.time_seconds, 'rir', l.rir,
-                        'estOneRmKg', l.est_one_rm_kg, 'volumeKg', l.volume_kg
-                      ) ORDER BY l.set_number ASC
-                    ) AS sets,
-                    SUM(COALESCE(l.volume_kg, 0))::float AS session_volume_kg,
-                    MAX(COALESCE(l.est_one_rm_kg, 0))::float AS session_max_one_rm_kg,
-                    AVG(l.reps)::float AS avg_reps,
-                    AVG(l.weight_kg)::float AS avg_weight_kg,
-                    AVG(l.time_seconds)::float AS avg_time_seconds
-             FROM workout_set_logs l
-             JOIN workout_sessions ws ON ws.id = l.session_id
-             WHERE l.client_id = $1 AND l.exercise_id = $2 AND l.is_completed = TRUE
-             GROUP BY ws.id
-             ORDER BY COALESCE(ws.completed_at, ws.started_at) DESC
-             LIMIT 25`,
-            [clientId, exerciseId]
-          ),
-        ]);
+        const profRes = await db.query<{ sex: string | null }>(
+          `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
+          [clientId]
+        );
+        const prsRes = await db.query(
+          `SELECT
+             COALESCE(MAX(weight_kg), 0)::float AS max_weight_kg,
+             COALESCE(MAX(est_one_rm_kg), 0)::float AS max_one_rm_kg,
+             COALESCE(MAX(volume_kg), 0)::float AS best_set_volume_kg,
+             COUNT(DISTINCT session_id)::int AS sessions_count
+           FROM workout_set_logs
+           WHERE client_id = $1 AND exercise_id = $2 AND is_completed = TRUE`,
+          [clientId, exerciseId]
+        );
+        const logsRes = await db.query(
+          `SELECT ws.id AS session_id, ws.routine_title, ws.completed_at, ws.started_at,
+                  json_agg(
+                    json_build_object(
+                      'setNumber', l.set_number, 'reps', l.reps, 'weightKg', l.weight_kg,
+                      'timeSeconds', l.time_seconds, 'rir', l.rir,
+                      'estOneRmKg', l.est_one_rm_kg, 'volumeKg', l.volume_kg
+                    ) ORDER BY l.set_number ASC
+                  ) AS sets,
+                  SUM(COALESCE(l.volume_kg, 0))::float AS session_volume_kg,
+                  MAX(COALESCE(l.est_one_rm_kg, 0))::float AS session_max_one_rm_kg,
+                  AVG(l.reps)::float AS avg_reps,
+                  AVG(l.weight_kg)::float AS avg_weight_kg,
+                  AVG(l.time_seconds)::float AS avg_time_seconds
+           FROM workout_set_logs l
+           JOIN workout_sessions ws ON ws.id = l.session_id
+           WHERE l.client_id = $1 AND l.exercise_id = $2 AND l.is_completed = TRUE
+           GROUP BY ws.id
+           ORDER BY COALESCE(ws.completed_at, ws.started_at) DESC
+           LIMIT 25`,
+          [clientId, exerciseId]
+        );
 
-        const ytId = ex.trainer_yt_id ?? ex.youtube_video_id ?? null;
-        const ytStart = ex.trainer_yt_start ?? ex.youtube_start_sec ?? null;
+        const techniqueVideo = resolveTechniqueVideoPayload([
+          { videoKey: ex.trainer_video_key, ytId: ex.trainer_yt_id, ytStart: ex.trainer_yt_start },
+          { videoKey: ex.technique_video_key, ytId: ex.youtube_video_id, ytStart: ex.youtube_start_sec },
+        ]);
         const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
         const useFemale = preferFemale && Boolean(ex.female_demo_video_key || ex.female_thumbnail_key);
 
@@ -551,7 +546,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
                     demoVideoWebmUrl: resolveCdnUrl(ex.female_demo_video_webm_key),
                   }
                 : null,
-            techniqueVideo: formatYouTubePayload(ytId, ytStart),
+            techniqueVideo,
           },
           history: {
             personalRecords: prsRes.rows[0],

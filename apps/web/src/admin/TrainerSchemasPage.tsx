@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
+import { uploadTrainerTechniqueVideo } from "../lib/uploadTechniqueVideo";
 
 interface LibraryExercise {
   id: string;
@@ -29,6 +30,64 @@ interface ClientOption {
 
 const QUICK_WEIGHTS_KG = [0, 2.5, 5, 7.5, 10, 12.5, 15, 20, 25, 30, 40, 50];
 const EXERCISE_CATEGORIES = ["all", "strength", "mobility", "core", "cardio", "rehab"] as const;
+const BLOCK_KINDS = ["warmup", "mobility", "workout", "finisher", "cooldown"] as const;
+type BlockKind = (typeof BLOCK_KINDS)[number];
+const WEEK_DAYS = [
+  { num: 1, short: "M", label: "Mon" },
+  { num: 2, short: "T", label: "Tue" },
+  { num: 3, short: "W", label: "Wed" },
+  { num: 4, short: "T", label: "Thu" },
+  { num: 5, short: "F", label: "Fri" },
+  { num: 6, short: "S", label: "Sat" },
+  { num: 7, short: "S", label: "Sun" },
+] as const;
+
+interface SavedSectionBlock {
+  id: string;
+  title: string;
+  blockKind: BlockKind;
+  sectionType: "regular" | "superset" | "circuit";
+  sectionNotes: string | null;
+  exercises: Array<{
+    exerciseId: string;
+    name: string;
+    prescribedSets: number;
+    repRangeLabel?: string | null;
+    rirTarget?: string | null;
+    targetWeightKg?: number | null;
+    restSeconds?: number | null;
+    trackingColumns?: string[];
+    coachCue?: string | null;
+    techniqueYoutubeUrl?: string | null;
+    techniqueVideoKey?: string | null;
+    techniqueVideoUrl?: string | null;
+  }>;
+}
+
+interface PlanAssignmentClientRow {
+  id: string;
+  fullName: string;
+  email: string;
+  avatarUrl: string | null;
+  assigned: boolean;
+  scheduleDays: number[];
+}
+
+interface BulkSectionDraft {
+  sets: string;
+  repRange: string;
+  rir: string;
+  rest: string;
+}
+
+function guessBlockKind(sectionTitle: string): BlockKind {
+  const t = sectionTitle.toLowerCase();
+  if (t.includes("cool") || t.includes("stretch")) return "cooldown";
+  if (t.includes("mobil")) return "mobility";
+  if (t.includes("finish") || t.includes("burn") || t.includes("cardio")) return "finisher";
+  if (t.includes("warm") || t.includes("prep") || t.includes("activ")) return "warmup";
+  return "workout";
+}
 
 interface DraftExercise {
   key: string;
@@ -41,6 +100,8 @@ interface DraftExercise {
   restSeconds: string;
   coachCue: string;
   techniqueYoutubeUrl: string;
+  techniqueVideoKey: string | null;
+  techniqueVideoUrl: string | null;
   trackingColumns: string[];
 }
 
@@ -75,6 +136,8 @@ interface SchemaDetailResponse {
         trackingColumns: string[];
         coachCue: string | null;
         techniqueYoutubeUrl: string | null;
+        techniqueVideoKey?: string | null;
+        techniqueVideoUrl?: string | null;
       }>;
     }>;
   };
@@ -118,9 +181,38 @@ export function TrainerSchemasPage() {
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [libSearch, setLibSearch] = useState("");
   const [libCategory, setLibCategory] = useState<(typeof EXERCISE_CATEGORIES)[number]>("all");
+  const [leftLibTab, setLeftLibTab] = useState<"exercises" | "blocks">("exercises");
+  const [blockSearch, setBlockSearch] = useState("");
+  const [blockKindFilter, setBlockKindFilter] = useState<"all" | BlockKind>("all");
+
+  // Duplicate Plan modal
   const [dupTarget, setDupTarget] = useState<{ id: string; title: string } | null>(null);
   const [dupTitle, setDupTitle] = useState("");
+
+  // Assign Plan to Clients modal
+  const [assignTarget, setAssignTarget] = useState<{ id: string; title: string } | null>(null);
+  const [assignClientSearch, setAssignClientSearch] = useState("");
+  const [assignMap, setAssignMap] = useState<Record<string, { assigned: boolean; scheduleDays: number[] }>>({});
+  const [assignClientsList, setAssignClientsList] = useState<PlanAssignmentClientRow[]>([]);
+  const [assignLoading, setAssignLoading] = useState(false);
+
+  // Save Section as Reusable Block modal
+  const [saveBlockSecIdx, setSaveBlockSecIdx] = useState<number | null>(null);
+  const [saveBlockTitle, setSaveBlockTitle] = useState("");
+  const [saveBlockKind, setSaveBlockKind] = useState<BlockKind>("warmup");
+
+  // Bulk Section Defaults toolbar state (keyed by section.key)
+  const [bulkOpenKeys, setBulkOpenKeys] = useState<Record<string, boolean>>({});
+  const [bulkDrafts, setBulkDrafts] = useState<Record<string, BulkSectionDraft>>({});
+
+  // Drag-and-drop reordering & cross-section move
+  const [dragSource, setDragSource] = useState<{ sIdx: number; eIdx: number } | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{ sIdx: number; eIdx: number | "end" } | null>(null);
+
   const [collapsedExKeys, setCollapsedExKeys] = useState<Record<string, boolean>>({});
+  const [exUploadPct, setExUploadPct] = useState<Record<string, number>>({});
+  const [exUploadErr, setExUploadErr] = useState<Record<string, string>>({});
+  const [lastSavedPlan, setLastSavedPlan] = useState<{ id: string; title: string } | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -137,6 +229,11 @@ export function TrainerSchemasPage() {
   const { data: libData } = useQuery({
     queryKey: ["trainer-exercises"],
     queryFn: () => apiFetch<{ exercises: LibraryExercise[] }>("/api/trainer/exercises"),
+  });
+
+  const { data: blocksData } = useQuery({
+    queryKey: ["trainer-section-blocks"],
+    queryFn: () => apiFetch<{ blocks: SavedSectionBlock[] }>("/api/trainer/section-blocks"),
   });
 
   function resetToNewPlan() {
@@ -195,6 +292,8 @@ export function TrainerSchemasPage() {
                 restSeconds: String(e.restSeconds ?? 60),
                 coachCue: e.coachCue ?? "",
                 techniqueYoutubeUrl: e.techniqueYoutubeUrl ?? "",
+                techniqueVideoKey: e.techniqueVideoKey ?? null,
+                techniqueVideoUrl: e.techniqueVideoUrl ?? null,
                 trackingColumns: e.trackingColumns?.length ? e.trackingColumns : ["reps", "weight"],
               })),
             }))
@@ -240,36 +339,253 @@ export function TrainerSchemasPage() {
               trackingColumns: e.trackingColumns,
               coachCue: e.coachCue.trim() || null,
               techniqueYoutubeUrl: e.techniqueYoutubeUrl.trim() || null,
+              techniqueVideoKey: e.techniqueVideoKey || null,
             };
           }),
         })),
       };
 
       if (editingId) {
-        return apiFetch(`/api/trainer/schemas/${editingId}`, {
+        return apiFetch<{ id: string }>(`/api/trainer/schemas/${editingId}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
       }
-      return apiFetch("/api/trainer/schemas", {
+      return apiFetch<{ id: string }>("/api/trainer/schemas", {
         method: "POST",
         body: JSON.stringify(payload),
       });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["trainer-schemas"] });
       setErrMsg(null);
+      const savedTitle = title.trim() || "Workout Plan";
+      setLastSavedPlan({ id: res.id, title: savedTitle });
       if (editingId) {
         setSavedMsg("Workout plan updated! Any assigned clients will immediately see the latest changes.");
       } else {
         resetToNewPlan();
-        setSavedMsg("Workout plan saved! You can now assign it from any Client 360° workspace.");
+        setSavedMsg(`"${savedTitle}" saved! Assign it to clients right now or continue building.`);
       }
     },
     onError: (err) => {
       setErrMsg(err instanceof Error ? err.message : "Could not save workout plan");
     },
   });
+
+  const savePlanAssignments = useMutation({
+    mutationFn: () => {
+      if (!assignTarget) throw new Error("No plan selected");
+      const assignments = Object.entries(assignMap)
+        .filter(([, state]) => state.assigned)
+        .map(([clientId, state]) => ({
+          clientId,
+          scheduleDays: state.scheduleDays.length > 0 ? state.scheduleDays : undefined,
+        }));
+      return apiFetch<{ ok: boolean; assignedCount: number }>(
+        `/api/trainer/schemas/${assignTarget.id}/assignments`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ assignments }),
+        }
+      );
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["trainer-schemas"] });
+      qc.invalidateQueries({ queryKey: ["trainer-client-360"] });
+      const planName = assignTarget?.title ?? "Workout plan";
+      setAssignTarget(null);
+      setSavedMsg(
+        `Updated client assignments for "${planName}" (${res.assignedCount} ${res.assignedCount === 1 ? "client" : "clients"} assigned).`
+      );
+    },
+    onError: (err) => {
+      setErrMsg(err instanceof Error ? err.message : "Could not save client assignments");
+    },
+  });
+
+  const saveSectionBlock = useMutation({
+    mutationFn: () => {
+      if (saveBlockSecIdx === null || !sections[saveBlockSecIdx]) {
+        throw new Error("Section not found");
+      }
+      const sec = sections[saveBlockSecIdx];
+      return apiFetch<{ block: SavedSectionBlock }>("/api/trainer/section-blocks", {
+        method: "POST",
+        body: JSON.stringify({
+          title: saveBlockTitle.trim(),
+          blockKind: saveBlockKind,
+          sectionType: sec.sectionType,
+          sectionNotes: sec.sectionNotes.trim() || null,
+          exercises: sec.exercises.map((e, idx) => {
+            const parsedSets = Math.max(1, Math.min(20, Number.parseInt(e.prescribedSets, 10) || 1));
+            const parsedRest = Math.max(0, Math.min(600, Number.parseInt(e.restSeconds, 10) || 60));
+            const parsedWeight =
+              e.targetWeightKg.trim() !== "" && Number.isFinite(Number(e.targetWeightKg))
+                ? Math.max(0, Math.min(1000, Number(e.targetWeightKg)))
+                : null;
+            return {
+              exerciseId: e.exerciseId,
+              name: e.name,
+              sortOrder: idx,
+              prescribedSets: parsedSets,
+              repRangeLabel: e.repRangeLabel.trim() || null,
+              rirTarget: e.rirTarget.trim() || null,
+              targetWeightKg: parsedWeight,
+              restSeconds: parsedRest,
+              trackingColumns: e.trackingColumns,
+              coachCue: e.coachCue.trim() || null,
+              techniqueYoutubeUrl: e.techniqueYoutubeUrl.trim() || null,
+              techniqueVideoKey: e.techniqueVideoKey || null,
+            };
+          }),
+        }),
+      });
+    },
+    onSuccess: ({ block }) => {
+      qc.invalidateQueries({ queryKey: ["trainer-section-blocks"] });
+      setSaveBlockSecIdx(null);
+      setSaveBlockTitle("");
+      setLeftLibTab("blocks");
+      setSavedMsg(`Saved reusable block "${block.title}". Insert it into any plan from the Saved Blocks tab.`);
+    },
+    onError: (err) => {
+      setErrMsg(err instanceof Error ? err.message : "Could not save reusable block");
+    },
+  });
+
+  const deleteSectionBlock = useMutation({
+    mutationFn: (blockId: string) =>
+      apiFetch(`/api/trainer/section-blocks/${blockId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["trainer-section-blocks"] });
+      setSavedMsg("Reusable block deleted.");
+    },
+  });
+
+  async function openAssignModal(target: { id: string; title: string }) {
+    setAssignTarget(target);
+    setAssignClientSearch("");
+    setAssignLoading(true);
+    setErrMsg(null);
+    try {
+      const res = await apiFetch<{ clients: PlanAssignmentClientRow[] }>(
+        `/api/trainer/schemas/${target.id}/assignments`
+      );
+      setAssignClientsList(res.clients);
+      const nextMap: Record<string, { assigned: boolean; scheduleDays: number[] }> = {};
+      for (const c of res.clients) {
+        nextMap[c.id] = { assigned: c.assigned, scheduleDays: c.scheduleDays ?? [] };
+      }
+      setAssignMap(nextMap);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : "Failed to load client assignments");
+      setAssignTarget(null);
+    } finally {
+      setAssignLoading(false);
+    }
+  }
+
+  function insertSavedBlock(block: SavedSectionBlock) {
+    const newSec: DraftSection = {
+      key: uid(),
+      title: block.title,
+      sectionType: block.sectionType || "regular",
+      sectionNotes: block.sectionNotes ?? "",
+      exercises: block.exercises.map((e) => ({
+        key: uid(),
+        exerciseId: e.exerciseId,
+        name: e.name,
+        prescribedSets: String(e.prescribedSets ?? 3),
+        repRangeLabel: e.repRangeLabel ?? "",
+        rirTarget: e.rirTarget ?? "",
+        targetWeightKg:
+          e.targetWeightKg !== null && e.targetWeightKg !== undefined ? String(e.targetWeightKg) : "",
+        restSeconds: String(e.restSeconds ?? 60),
+        coachCue: e.coachCue ?? "",
+        techniqueYoutubeUrl: e.techniqueYoutubeUrl ?? "",
+        techniqueVideoKey: e.techniqueVideoKey ?? null,
+        techniqueVideoUrl: e.techniqueVideoUrl ?? null,
+        trackingColumns: e.trackingColumns?.length ? e.trackingColumns : ["reps", "weight"],
+      })),
+    };
+    setSections((prev) => {
+      // If there is only a single empty default section, replace it cleanly; otherwise append
+      if (prev.length === 1 && prev[0].exercises.length === 0 && !prev[0].sectionNotes.trim()) {
+        setActiveSectionIdx(0);
+        return [newSec];
+      }
+      setActiveSectionIdx(prev.length);
+      return [...prev, newSec];
+    });
+    setSavedMsg(`Inserted "${block.title}" (${block.exercises.length} exercises) into this plan.`);
+  }
+
+  function applyBulkToSection(sIdx: number, secKey: string) {
+    const draft = bulkDrafts[secKey];
+    if (!draft) return;
+    const hasAny =
+      draft.sets.trim() !== "" ||
+      draft.repRange.trim() !== "" ||
+      draft.rir.trim() !== "" ||
+      draft.rest.trim() !== "";
+    if (!hasAny) return;
+    setSections((prev) =>
+      prev.map((sec, idx) => {
+        if (idx !== sIdx) return sec;
+        return {
+          ...sec,
+          exercises: sec.exercises.map((ex) => ({
+            ...ex,
+            ...(draft.sets.trim() !== "" ? { prescribedSets: draft.sets.trim() } : {}),
+            ...(draft.repRange.trim() !== "" ? { repRangeLabel: draft.repRange.trim() } : {}),
+            ...(draft.rir.trim() !== "" ? { rirTarget: draft.rir.trim() } : {}),
+            ...(draft.rest.trim() !== "" ? { restSeconds: draft.rest.trim() } : {}),
+          })),
+        };
+      })
+    );
+    setBulkOpenKeys((prev) => ({ ...prev, [secKey]: false }));
+    setSavedMsg(`Applied bulk defaults to all exercises in "${sections[sIdx]?.title || "section"}".`);
+  }
+
+  function moveExerciseBetween(
+    fromSIdx: number,
+    fromEIdx: number,
+    toSIdx: number,
+    toEIdx: number | "end"
+  ) {
+    setSections((prev) => {
+      if (!prev[fromSIdx] || !prev[toSIdx]) return prev;
+      const sourceItem = prev[fromSIdx].exercises[fromEIdx];
+      if (!sourceItem) return prev;
+
+      if (fromSIdx === toSIdx) {
+        const list = [...prev[fromSIdx].exercises];
+        const [moved] = list.splice(fromEIdx, 1);
+        let insertAt = toEIdx === "end" ? list.length : toEIdx;
+        if (typeof toEIdx === "number" && fromEIdx < toEIdx) {
+          insertAt = Math.max(0, toEIdx - 1);
+        }
+        list.splice(insertAt, 0, moved);
+        return prev.map((sec, i) => (i === fromSIdx ? { ...sec, exercises: list } : sec));
+      }
+
+      return prev.map((sec, i) => {
+        if (i === fromSIdx) {
+          return { ...sec, exercises: sec.exercises.filter((_, idx) => idx !== fromEIdx) };
+        }
+        if (i === toSIdx) {
+          const next = [...sec.exercises];
+          const insertAt = toEIdx === "end" ? next.length : Math.min(toEIdx, next.length);
+          next.splice(insertAt, 0, sourceItem);
+          return { ...sec, exercises: next };
+        }
+        return sec;
+      });
+    });
+    setActiveSectionIdx(toSIdx);
+  }
 
   const deleteSchema = useMutation({
     mutationFn: (id: string) => apiFetch(`/api/trainer/schemas/${id}`, { method: "DELETE" }),
@@ -319,6 +635,8 @@ export function TrainerSchemasPage() {
                   restSeconds: "60",
                   coachCue: "",
                   techniqueYoutubeUrl: "",
+                  techniqueVideoKey: null,
+                  techniqueVideoUrl: null,
                   trackingColumns: ex.defaultMetrics.length ? ex.defaultMetrics : ["reps", "weight"],
                 },
               ],
@@ -367,6 +685,38 @@ export function TrainerSchemasPage() {
     );
   }
 
+  async function handleRowTechniqueVideoUpload(sIdx: number, eIdx: number, ex: DraftExercise, file: File | null | undefined) {
+    if (!file) return;
+    setExUploadErr((prev) => {
+      const next = { ...prev };
+      delete next[ex.key];
+      return next;
+    });
+    setExUploadPct((prev) => ({ ...prev, [ex.key]: 1 }));
+    try {
+      const uploaded = await uploadTrainerTechniqueVideo({
+        file,
+        exerciseSlug: ex.name,
+        onProgress: (pct) => setExUploadPct((prev) => ({ ...prev, [ex.key]: pct })),
+      });
+      updateExercise(sIdx, eIdx, {
+        techniqueVideoKey: uploaded.objectKey,
+        techniqueVideoUrl: uploaded.cdnUrl,
+      });
+    } catch (err) {
+      setExUploadErr((prev) => ({
+        ...prev,
+        [ex.key]: err instanceof Error ? err.message : "Upload failed",
+      }));
+    } finally {
+      setExUploadPct((prev) => {
+        const next = { ...prev };
+        delete next[ex.key];
+        return next;
+      });
+    }
+  }
+
   const totalExercises = sections.reduce((sum, s) => sum + s.exercises.length, 0);
 
   const sortedClients = useMemo(
@@ -401,6 +751,32 @@ export function TrainerSchemasPage() {
     });
   }, [libData?.exercises, libSearch, libCategory]);
 
+  const filteredBlocks = useMemo(() => {
+    const q = blockSearch.trim().toLowerCase();
+    return (blocksData?.blocks ?? []).filter((b) => {
+      if (blockKindFilter !== "all" && b.blockKind !== blockKindFilter) return false;
+      if (!q) return true;
+      return (
+        b.title.toLowerCase().includes(q) ||
+        b.blockKind.toLowerCase().includes(q) ||
+        b.exercises.some((e) => e.name.toLowerCase().includes(q))
+      );
+    });
+  }, [blocksData?.blocks, blockSearch, blockKindFilter]);
+
+  const activeEditingSchema = useMemo(
+    () => (editingId ? (schemasData?.schemas ?? []).find((s) => s.id === editingId) ?? null : null),
+    [editingId, schemasData?.schemas]
+  );
+
+  const filteredAssignClients = useMemo(() => {
+    const q = assignClientSearch.trim().toLowerCase();
+    if (!q) return assignClientsList;
+    return assignClientsList.filter(
+      (c) => c.fullName.toLowerCase().includes(q) || c.email.toLowerCase().includes(q)
+    );
+  }, [assignClientsList, assignClientSearch]);
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -423,11 +799,30 @@ export function TrainerSchemasPage() {
       </div>
 
       {savedMsg && (
-        <div className="p-3.5 rounded-2xl bg-success-tint border border-success/30 text-success text-sm flex items-center justify-between gap-2">
+        <div className="p-3.5 rounded-2xl bg-success-tint border border-success/30 text-success text-sm flex flex-wrap items-center justify-between gap-2">
           <span>{savedMsg}</span>
-          <button type="button" onClick={() => setSavedMsg(null)} className="cursor-pointer">
-            <Icon name="close" size={16} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {lastSavedPlan && (
+              <button
+                type="button"
+                onClick={() => void openAssignModal(lastSavedPlan)}
+                className="h-8 px-3 rounded-full bg-success text-on-success text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Icon name="person_add" size={14} />
+                <span>Assign to Clients</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSavedMsg(null);
+                setLastSavedPlan(null);
+              }}
+              className="cursor-pointer"
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </div>
         </div>
       )}
       {errMsg && (
@@ -585,6 +980,18 @@ export function TrainerSchemasPage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                void openAssignModal({ id: s.id, title: s.title });
+                              }}
+                              title={`Assign "${s.title}" to clients`}
+                              aria-label={`Assign ${s.title}`}
+                              className="w-8 h-8 rounded-lg bg-surface-card hover:bg-surface-card-header border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-primary transition-colors cursor-pointer"
+                            >
+                              <Icon name="person_add" size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 openDuplicateModal({ id: s.id, title: s.title });
                               }}
                               title={`Duplicate "${s.title}"`}
@@ -617,77 +1024,208 @@ export function TrainerSchemasPage() {
           </section>
 
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold">Exercise Library</h2>
-              <span className="text-[11px] text-primary font-medium truncate">
-                Adds to: {sections[Math.min(activeSectionIdx, sections.length - 1)]?.title || "Section"}
-              </span>
+            {/* Segmented Tab: Exercise Library | Saved Blocks */}
+            <div className="flex bg-surface-card-elevated p-1 rounded-full border border-outline-subtle">
+              <button
+                type="button"
+                onClick={() => setLeftLibTab("exercises")}
+                className={`flex-1 h-8 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                  leftLibTab === "exercises"
+                    ? "bg-surface-card-header text-on-surface"
+                    : "text-on-surface-secondary hover:text-on-surface"
+                }`}
+              >
+                Exercises
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeftLibTab("blocks")}
+                className={`flex-1 h-8 rounded-full text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  leftLibTab === "blocks"
+                    ? "bg-surface-card-header text-on-surface"
+                    : "text-on-surface-secondary hover:text-on-surface"
+                }`}
+              >
+                <span>Saved Blocks</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-primary-tint text-primary text-[10px] font-bold tabular-nums">
+                  {(blocksData?.blocks ?? []).length}
+                </span>
+              </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {EXERCISE_CATEGORIES.map((cat) => {
-                const active = libCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setLibCategory(cat)}
-                    className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
-                      active
-                        ? "bg-primary text-on-primary"
-                        : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="relative">
-              <Icon
-                name="search"
-                size={16}
-                className="text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              />
-              <input
-                value={libSearch}
-                onChange={(e) => setLibSearch(e.target.value)}
-                placeholder="Search exercises…"
-                className="w-full h-9 rounded-xl bg-surface-input border border-outline-subtle pl-8 pr-3 text-xs"
-              />
-            </div>
-            <div
-              className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${
-                savedPlansMinimized ? "max-h-[calc(100vh-22rem)] min-h-[260px]" : "max-h-80"
-              }`}
-            >
-              {filteredLib.length === 0 ? (
-                <p className="text-xs text-on-surface-muted py-4 text-center">No exercises match your search.</p>
-              ) : (
-                filteredLib.map((ex) => (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    onClick={() => addExercise(ex)}
-                    className="bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle rounded-xl p-2.5 flex items-center justify-between gap-2.5 text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
-                        {ex.thumbnailUrl ? (
-                          <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
-                        ) : (
-                          <Icon name="fitness_center" size={18} className="text-surface" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{ex.name}</div>
-                        <div className="text-[11px] text-on-surface-muted capitalize">{ex.category}</div>
-                      </div>
+
+            {leftLibTab === "exercises" ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">Exercise Library</h2>
+                  <span className="text-[11px] text-primary font-medium truncate">
+                    Adds to: {sections[Math.min(activeSectionIdx, sections.length - 1)]?.title || "Section"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {EXERCISE_CATEGORIES.map((cat) => {
+                    const active = libCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setLibCategory(cat)}
+                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
+                          active
+                            ? "bg-primary text-on-primary"
+                            : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="relative">
+                  <Icon
+                    name="search"
+                    size={16}
+                    className="text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  />
+                  <input
+                    value={libSearch}
+                    onChange={(e) => setLibSearch(e.target.value)}
+                    placeholder="Search exercises…"
+                    className="w-full h-9 rounded-xl bg-surface-input border border-outline-subtle pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <div
+                  className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${
+                    savedPlansMinimized ? "max-h-[calc(100vh-23rem)] min-h-[260px]" : "max-h-80"
+                  }`}
+                >
+                  {filteredLib.length === 0 ? (
+                    <p className="text-xs text-on-surface-muted py-4 text-center">No exercises match your search.</p>
+                  ) : (
+                    filteredLib.map((ex) => (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => addExercise(ex)}
+                        className="bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle rounded-xl p-2.5 flex items-center justify-between gap-2.5 text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
+                            {ex.thumbnailUrl ? (
+                              <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
+                            ) : (
+                              <Icon name="fitness_center" size={18} className="text-surface" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium truncate">{ex.name}</div>
+                            <div className="text-[11px] text-on-surface-muted capitalize">{ex.category}</div>
+                          </div>
+                        </div>
+                        <Icon name="add_circle" size={20} className="text-primary shrink-0" />
+                      </button>
+                    ))
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">Reusable Blocks</h2>
+                  <span className="text-[11px] text-on-surface-muted">1-click insert</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(["all", ...BLOCK_KINDS] as const).map((kind) => {
+                    const active = blockKindFilter === kind;
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => setBlockKindFilter(kind)}
+                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
+                          active
+                            ? "bg-primary text-on-primary"
+                            : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                        }`}
+                      >
+                        {kind}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="relative">
+                  <Icon
+                    name="search"
+                    size={16}
+                    className="text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  />
+                  <input
+                    value={blockSearch}
+                    onChange={(e) => setBlockSearch(e.target.value)}
+                    placeholder="Search saved blocks…"
+                    className="w-full h-9 rounded-xl bg-surface-input border border-outline-subtle pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <div
+                  className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${
+                    savedPlansMinimized ? "max-h-[calc(100vh-23rem)] min-h-[260px]" : "max-h-80"
+                  }`}
+                >
+                  {filteredBlocks.length === 0 ? (
+                    <div className="py-5 px-3 text-center text-xs text-on-surface-muted border border-dashed border-outline rounded-xl">
+                      {(blocksData?.blocks ?? []).length === 0
+                        ? 'No saved blocks yet. Click "Save as Block" on any section (like a Warmup or Cooldown) to reuse it across plans.'
+                        : "No blocks match your filter."}
                     </div>
-                    <Icon name="add_circle" size={20} className="text-primary shrink-0" />
-                  </button>
-                ))
-              )}
-            </div>
+                  ) : (
+                    filteredBlocks.map((b) => (
+                      <div
+                        key={b.id}
+                        className="bg-surface-card-elevated border border-outline-subtle hover:border-primary/50 rounded-xl p-3 flex flex-col gap-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold truncate">{b.title}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="px-2 py-0.5 rounded-full bg-primary-tint text-primary text-[10px] font-bold capitalize">
+                                {b.blockKind}
+                              </span>
+                              <span className="text-[11px] text-on-surface-muted capitalize tabular-nums">
+                                {b.sectionType} · {b.exercises.length}{" "}
+                                {b.exercises.length === 1 ? "ex" : "ex"}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Delete saved block "${b.title}"?`)) {
+                                deleteSectionBlock.mutate(b.id);
+                              }
+                            }}
+                            title="Delete block"
+                            aria-label={`Delete ${b.title}`}
+                            className="w-7 h-7 rounded-lg hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Icon name="delete_outline" size={15} />
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-on-surface-muted line-clamp-2">
+                          {b.exercises.map((e) => e.name).join(" · ")}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => insertSavedBlock(b)}
+                          className="h-8 rounded-full bg-primary-tint hover:bg-primary border border-primary-border text-primary hover:text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Icon name="playlist_add" size={16} />
+                          <span>Insert Block into Plan</span>
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
           </section>
         </div>
 
@@ -698,7 +1236,20 @@ export function TrainerSchemasPage() {
               {editingId ? "Editing Saved Workout Plan" : "Create New Workout Plan"}
             </h2>
             {editingId && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void openAssignModal({ id: editingId, title: title || "Workout Plan" })}
+                  className="h-8 px-3 rounded-full bg-primary-tint hover:bg-primary border border-primary-border text-primary hover:text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Icon name="person_add" size={14} />
+                  <span>
+                    Assign
+                    {activeEditingSchema && activeEditingSchema.assigned_clients > 0
+                      ? ` (${activeEditingSchema.assigned_clients})`
+                      : ""}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => openDuplicateModal({ id: editingId, title: title || "Workout Plan" })}
@@ -749,33 +1300,66 @@ export function TrainerSchemasPage() {
 
           {/* Multi-Section Builder */}
           <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
-                Workout Sections ({sections.length})
+                Workout Sections ({sections.length}) · Drag handles to reorder or move across sections
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSections((prev) => [...prev, makeDefaultSection(`Section ${prev.length + 1}`)]);
-                  setActiveSectionIdx(sections.length);
-                }}
-                className="h-8 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Icon name="add" size={15} />
-                <span>Add Section</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {(blocksData?.blocks ?? []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setLeftLibTab("blocks")}
+                    className="h-8 px-3 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface-secondary hover:text-on-surface text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Icon name="playlist_add" size={15} />
+                    <span>Saved Blocks ({(blocksData?.blocks ?? []).length})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSections((prev) => [...prev, makeDefaultSection(`Section ${prev.length + 1}`)]);
+                    setActiveSectionIdx(sections.length);
+                  }}
+                  className="h-8 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Icon name="add" size={15} />
+                  <span>Add Section</span>
+                </button>
+              </div>
             </div>
 
             {sections.map((sec, sIdx) => {
               const isTarget = activeSectionIdx === sIdx;
+              const isSectionDropHover =
+                dragSource !== null && dragOverTarget?.sIdx === sIdx && dragOverTarget?.eIdx === "end";
+              const bulkOpen = Boolean(bulkOpenKeys[sec.key]);
+              const bulkDraft = bulkDrafts[sec.key] ?? { sets: "", repRange: "", rir: "", rest: "" };
               return (
                 <div
                   key={sec.key}
                   onClick={() => setActiveSectionIdx(sIdx)}
+                  onDragOver={(e) => {
+                    if (!dragSource) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragOverTarget?.sIdx !== sIdx || dragOverTarget?.eIdx !== "end") {
+                      setDragOverTarget({ sIdx, eIdx: "end" });
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!dragSource) return;
+                    e.preventDefault();
+                    moveExerciseBetween(dragSource.sIdx, dragSource.eIdx, sIdx, "end");
+                    setDragSource(null);
+                    setDragOverTarget(null);
+                  }}
                   className={`rounded-2xl border p-4 flex flex-col gap-3.5 transition-colors ${
-                    isTarget
-                      ? "border-primary-border bg-surface-card-elevated/40"
-                      : "border-outline-subtle bg-surface"
+                    isSectionDropHover
+                      ? "border-primary bg-primary-tint/25 ring-2 ring-primary/40"
+                      : isTarget
+                        ? "border-primary-border bg-surface-card-elevated/40"
+                        : "border-outline-subtle bg-surface"
                   }`}
                 >
                   <div className="grid sm:grid-cols-12 gap-2.5 items-end">
@@ -837,34 +1421,190 @@ export function TrainerSchemasPage() {
                     />
                   </label>
 
+                  {/* Section Quick Toolbar: Bulk Apply Defaults + Save as Block + Collapse All */}
+                  {sec.exercises.length >= 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-on-surface-muted px-0.5">
+                      <span className="tabular-nums font-medium">
+                        {sec.exercises.length} {sec.exercises.length === 1 ? "exercise" : "exercises"}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setBulkOpenKeys((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }));
+                          }}
+                          className={`h-7 px-2.5 rounded-full border font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            bulkOpen
+                              ? "bg-primary-tint border-primary-border text-primary"
+                              : "bg-surface-card border-outline-subtle text-on-surface-secondary hover:text-primary"
+                          }`}
+                        >
+                          <Icon name="tune" size={13} />
+                          <span>Bulk Apply</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSaveBlockSecIdx(sIdx);
+                            setSaveBlockTitle(sec.title.trim() || "Saved Block");
+                            setSaveBlockKind(guessBlockKind(sec.title));
+                          }}
+                          className="h-7 px-2.5 rounded-full bg-surface-card border border-outline-subtle font-semibold text-on-surface-secondary hover:text-primary inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Icon name="bookmark_add" size={13} />
+                          <span>Save as Block</span>
+                        </button>
+                        {sec.exercises.length >= 2 &&
+                          (() => {
+                            const allCollapsed = sec.exercises.every((item) => collapsedExKeys[item.key]);
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSectionExercisesCollapsed(sec, !allCollapsed);
+                                }}
+                                className="h-7 px-2.5 rounded-full bg-surface-card border border-outline-subtle font-semibold text-on-surface-secondary hover:text-primary inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Icon name={allCollapsed ? "unfold_more" : "unfold_less"} size={14} />
+                                <span>{allCollapsed ? "Expand All" : "Collapse All"}</span>
+                              </button>
+                            );
+                          })()}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Bulk Section Defaults Bar */}
+                  {bulkOpen && sec.exercises.length >= 1 && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="rounded-xl bg-surface-card border border-primary-border/70 p-3 flex flex-col gap-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-primary">
+                          Apply defaults to all {sec.exercises.length} exercises in this section (blank fields stay unchanged)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setBulkOpenKeys((prev) => ({ ...prev, [sec.key]: false }))}
+                          className="text-on-surface-muted hover:text-on-surface cursor-pointer"
+                        >
+                          <Icon name="close" size={14} />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                            Sets
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="e.g. 3"
+                            value={bulkDraft.sets}
+                            onChange={(e) =>
+                              setBulkDrafts((prev) => ({
+                                ...prev,
+                                [sec.key]: {
+                                  ...bulkDraft,
+                                  sets: e.target.value.replace(/[^0-9]/g, "").slice(0, 2),
+                                },
+                              }))
+                            }
+                            className="h-8 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                            Rep Range
+                          </span>
+                          <input
+                            placeholder="e.g. 10-12 reps"
+                            value={bulkDraft.repRange}
+                            onChange={(e) =>
+                              setBulkDrafts((prev) => ({
+                                ...prev,
+                                [sec.key]: { ...bulkDraft, repRange: e.target.value },
+                              }))
+                            }
+                            className="h-8 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                            Target RIR
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="e.g. 2"
+                            value={bulkDraft.rir}
+                            onChange={(e) =>
+                              setBulkDrafts((prev) => ({
+                                ...prev,
+                                [sec.key]: {
+                                  ...bulkDraft,
+                                  rir: e.target.value.replace(/[^0-9.\-]/g, "").slice(0, 6),
+                                },
+                              }))
+                            }
+                            className="h-8 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                            Rest (s)
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="e.g. 60"
+                            value={bulkDraft.rest}
+                            onChange={(e) =>
+                              setBulkDrafts((prev) => ({
+                                ...prev,
+                                [sec.key]: {
+                                  ...bulkDraft,
+                                  rest: e.target.value.replace(/[^0-9]/g, "").slice(0, 3),
+                                },
+                              }))
+                            }
+                            className="h-8 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => applyBulkToSection(sIdx, sec.key)}
+                          disabled={
+                            !bulkDraft.sets.trim() &&
+                            !bulkDraft.repRange.trim() &&
+                            !bulkDraft.rir.trim() &&
+                            !bulkDraft.rest.trim()
+                          }
+                          className="h-8 px-3 rounded-lg bg-primary hover:bg-primary-hover disabled:opacity-40 text-on-primary text-xs font-semibold cursor-pointer col-span-2 sm:col-span-1"
+                        >
+                          Apply
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Exercises inside section */}
                   <div className="flex flex-col gap-3">
-                    {sec.exercises.length >= 2 && (
-                      <div className="flex items-center justify-between text-[11px] text-on-surface-muted px-0.5">
-                        <span className="tabular-nums">{sec.exercises.length} exercises</span>
-                        {(() => {
-                          const allCollapsed = sec.exercises.every((item) => collapsedExKeys[item.key]);
-                          return (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSectionExercisesCollapsed(sec, !allCollapsed);
-                              }}
-                              className="font-semibold text-on-surface-secondary hover:text-primary inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Icon name={allCollapsed ? "unfold_more" : "unfold_less"} size={14} />
-                              <span>{allCollapsed ? "Expand All" : "Collapse All"}</span>
-                            </button>
-                          );
-                        })()}
-                      </div>
-                    )}
                     {sec.exercises.map((ex, i) => {
                       const ytValid = ex.techniqueYoutubeUrl ? parseYouTubeInput(ex.techniqueYoutubeUrl) : null;
                       const setsNum = Math.max(1, Math.min(10, Number.parseInt(ex.prescribedSets, 10) || 1));
                       const rirNum = Math.max(0, Math.min(10, Number.parseInt(ex.rirTarget, 10) || 0));
                       const isCollapsed = Boolean(collapsedExKeys[ex.key]);
+                      const isDraggingThis = dragSource?.sIdx === sIdx && dragSource?.eIdx === i;
+                      const isDropBeforeThis =
+                        dragSource !== null &&
+                        !(dragSource.sIdx === sIdx && dragSource.eIdx === i) &&
+                        dragOverTarget?.sIdx === sIdx &&
+                        dragOverTarget?.eIdx === i;
                       const weightLabel =
                         ex.targetWeightKg.trim() !== ""
                           ? Number(ex.targetWeightKg) === 0
@@ -874,35 +1614,77 @@ export function TrainerSchemasPage() {
                       return (
                         <div
                           key={ex.key}
-                          className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-4 flex flex-col gap-3"
+                          draggable
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            setDragSource({ sIdx, eIdx: i });
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", ex.key);
+                          }}
+                          onDragOver={(e) => {
+                            if (!dragSource) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = "move";
+                            if (dragOverTarget?.sIdx !== sIdx || dragOverTarget?.eIdx !== i) {
+                              setDragOverTarget({ sIdx, eIdx: i });
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!dragSource) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            moveExerciseBetween(dragSource.sIdx, dragSource.eIdx, sIdx, i);
+                            setDragSource(null);
+                            setDragOverTarget(null);
+                          }}
+                          onDragEnd={() => {
+                            setDragSource(null);
+                            setDragOverTarget(null);
+                          }}
+                          className={`bg-surface-card-elevated border rounded-2xl p-4 flex flex-col gap-3 transition-all ${
+                            isDraggingThis
+                              ? "opacity-45 border-primary/50 scale-[0.99]"
+                              : isDropBeforeThis
+                                ? "border-primary ring-2 ring-primary/60"
+                                : "border-outline-subtle"
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => toggleExerciseCollapse(ex.key)}
-                              aria-expanded={!isCollapsed}
-                              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
-                            >
-                              <Icon
-                                name={isCollapsed ? "chevron_right" : "expand_more"}
-                                size={18}
-                                className="text-on-surface-muted shrink-0"
-                              />
-                              <div className="min-w-0">
-                                <span className="font-semibold text-sm block truncate">
-                                  {i + 1}. {ex.name}
-                                </span>
-                                {isCollapsed && (
-                                  <span className="text-[11px] text-on-surface-muted tabular-nums block truncate mt-0.5">
-                                    {ex.prescribedSets || "3"} sets
-                                    {ex.repRangeLabel ? ` · ${ex.repRangeLabel}` : ""}
-                                    {weightLabel ? ` · ${weightLabel}` : ""}
-                                    {ex.rirTarget ? ` · RIR ${ex.rirTarget}` : ""}
-                                    {ex.restSeconds ? ` · ${ex.restSeconds}s rest` : ""}
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <span
+                                title="Drag to reorder or move to another section"
+                                className="text-on-surface-muted hover:text-primary cursor-grab active:cursor-grabbing flex items-center shrink-0 select-none"
+                              >
+                                <Icon name="drag_indicator" size={18} />
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleExerciseCollapse(ex.key)}
+                                aria-expanded={!isCollapsed}
+                                className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                              >
+                                <Icon
+                                  name={isCollapsed ? "chevron_right" : "expand_more"}
+                                  size={18}
+                                  className="text-on-surface-muted shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-sm block truncate">
+                                    {i + 1}. {ex.name}
                                   </span>
-                                )}
-                              </div>
-                            </button>
+                                  {isCollapsed && (
+                                    <span className="text-[11px] text-on-surface-muted tabular-nums block truncate mt-0.5">
+                                      {ex.prescribedSets || "3"} sets
+                                      {ex.repRangeLabel ? ` · ${ex.repRangeLabel}` : ""}
+                                      {weightLabel ? ` · ${weightLabel}` : ""}
+                                      {ex.rirTarget ? ` · RIR ${ex.rirTarget}` : ""}
+                                      {ex.restSeconds ? ` · ${ex.restSeconds}s rest` : ""}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
@@ -1121,15 +1903,74 @@ export function TrainerSchemasPage() {
                             />
                           </label>
 
-                          <div className="flex flex-col gap-1">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                              YouTube Technique Link (optional)
-                            </span>
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                Technique Video (Upload Max 40 MB or YouTube)
+                              </span>
+                              <label className="h-7 px-2.5 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-primary hover:text-on-primary transition-colors">
+                                <Icon name="upload" size={14} />
+                                <span>
+                                  {exUploadPct[ex.key] !== undefined
+                                    ? `Uploading ${exUploadPct[ex.key]}%`
+                                    : ex.techniqueVideoKey
+                                      ? "Replace Video"
+                                      : "Upload Video (40 MB max)"}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                                  disabled={exUploadPct[ex.key] !== undefined}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = "";
+                                    void handleRowTechniqueVideoUpload(sIdx, i, ex, f);
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                            {exUploadPct[ex.key] !== undefined && (
+                              <div className="h-1.5 w-full rounded-full bg-surface-input overflow-hidden">
+                                <div
+                                  className="h-full bg-primary transition-[width] duration-150"
+                                  style={{ width: `${exUploadPct[ex.key]}%` }}
+                                />
+                              </div>
+                            )}
+                            {exUploadErr[ex.key] && (
+                              <span className="text-xs text-destructive">{exUploadErr[ex.key]}</span>
+                            )}
+                            {ex.techniqueVideoUrl && (
+                              <div className="flex items-center justify-between gap-2 rounded-lg bg-success-tint/60 border border-success/30 px-2.5 py-1.5 text-xs">
+                                <a
+                                  href={ex.techniqueVideoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-success font-semibold inline-flex items-center gap-1 hover:underline truncate"
+                                >
+                                  <Icon name="videocam" size={15} />
+                                  <span>Uploaded Technique Video Attached</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateExercise(sIdx, i, {
+                                      techniqueVideoKey: null,
+                                      techniqueVideoUrl: null,
+                                    })
+                                  }
+                                  className="text-destructive text-[11px] font-semibold hover:underline shrink-0 cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            )}
                             <div className="flex items-center gap-2">
                               <input
                                 value={ex.techniqueYoutubeUrl}
                                 onChange={(e) => updateExercise(sIdx, i, { techniqueYoutubeUrl: e.target.value })}
-                                placeholder="Paste watch, youtu.be, or Shorts URL"
+                                placeholder="Or paste YouTube watch, youtu.be, or Shorts URL"
                                 className="flex-1 h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
                               />
                               {ytValid && (
@@ -1145,8 +1986,21 @@ export function TrainerSchemasPage() {
                       );
                     })}
                     {sec.exercises.length === 0 && (
-                      <div className="py-7 text-center text-xs text-on-surface-muted border border-dashed border-outline rounded-2xl">
-                        Click exercises from the library on the left to add them to <strong>{sec.title || "this section"}</strong>.
+                      <div
+                        className={`py-7 text-center text-xs border border-dashed rounded-2xl transition-colors ${
+                          isSectionDropHover
+                            ? "border-primary text-primary bg-primary-tint/20"
+                            : "border-outline text-on-surface-muted"
+                        }`}
+                      >
+                        {dragSource
+                          ? `Drop exercise here to move it into ${sec.title || "this section"}`
+                          : (
+                            <>
+                              Click exercises from the library on the left (or drag one here) to add to{" "}
+                              <strong>{sec.title || "this section"}</strong>.
+                            </>
+                          )}
                       </div>
                     )}
                   </div>
@@ -1225,6 +2079,219 @@ export function TrainerSchemasPage() {
             >
               <Icon name="content_copy" size={16} />
               <span>{duplicateSchema.isPending ? "Duplicating…" : "Create Copy"}</span>
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Assign Workout Plan Directly to Clients Modal */}
+      <ModalDialog
+        open={Boolean(assignTarget)}
+        onClose={() => {
+          if (!savePlanAssignments.isPending) setAssignTarget(null);
+        }}
+        title={assignTarget ? `Assign Plan · ${assignTarget.title}` : "Assign Workout Plan"}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-xs text-on-surface-secondary">
+            Toggle clients who should receive this workout plan and optionally pick their weekly schedule days (Mon–Sun). Other plans assigned to these clients remain untouched.
+          </p>
+
+          <div className="relative">
+            <Icon
+              name="search"
+              size={16}
+              className="text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            />
+            <input
+              value={assignClientSearch}
+              onChange={(e) => setAssignClientSearch(e.target.value)}
+              placeholder="Search clients…"
+              className="w-full h-9 rounded-xl bg-surface-input border border-outline-subtle pl-8 pr-3 text-xs"
+            />
+          </div>
+
+          {assignLoading ? (
+            <div className="py-8 text-center text-xs text-on-surface-muted">Loading studio clients…</div>
+          ) : filteredAssignClients.length === 0 ? (
+            <div className="py-6 text-center text-xs text-on-surface-muted">
+              {assignClientsList.length === 0
+                ? "No active clients in your studio yet."
+                : "No clients match your search."}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2 max-h-[50dvh] overflow-y-auto pr-0.5">
+              {filteredAssignClients.map((client) => {
+                const st = assignMap[client.id] ?? { assigned: false, scheduleDays: [] };
+                return (
+                  <div
+                    key={client.id}
+                    className={`rounded-2xl border p-3 flex flex-col gap-2.5 transition-colors ${
+                      st.assigned
+                        ? "bg-primary-tint/35 border-primary-border"
+                        : "bg-surface-card-elevated border-outline-subtle"
+                    }`}
+                  >
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{client.fullName}</div>
+                        <div className="text-[11px] text-on-surface-muted truncate">{client.email}</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={st.assigned}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setAssignMap((prev) => ({
+                            ...prev,
+                            [client.id]: {
+                              assigned: checked,
+                              scheduleDays: prev[client.id]?.scheduleDays ?? [],
+                            },
+                          }));
+                        }}
+                        className="w-4 h-4 accent-primary cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    {st.assigned && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-outline-subtle/70">
+                        <span className="text-[11px] text-on-surface-secondary font-medium">
+                          Schedule Days
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {WEEK_DAYS.map((d) => {
+                            const active = st.scheduleDays.includes(d.num);
+                            return (
+                              <button
+                                key={d.num}
+                                type="button"
+                                title={d.label}
+                                onClick={() => {
+                                  setAssignMap((prev) => {
+                                    const cur = prev[client.id] ?? { assigned: true, scheduleDays: [] };
+                                    const nextDays = active
+                                      ? cur.scheduleDays.filter((x) => x !== d.num)
+                                      : [...cur.scheduleDays, d.num].sort((a, b) => a - b);
+                                    return {
+                                      ...prev,
+                                      [client.id]: { ...cur, scheduleDays: nextDays },
+                                    };
+                                  });
+                                }}
+                                className={`w-7 h-7 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                                  active
+                                    ? "bg-primary text-on-primary"
+                                    : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
+                                }`}
+                              >
+                                {d.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-subtle">
+            <span className="text-xs text-on-surface-secondary tabular-nums">
+              {Object.values(assignMap).filter((v) => v.assigned).length} selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={savePlanAssignments.isPending}
+                onClick={() => setAssignTarget(null)}
+                className="h-10 px-4 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={assignLoading || savePlanAssignments.isPending}
+                onClick={() => savePlanAssignments.mutate()}
+                className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Icon name="check" size={16} />
+                <span>{savePlanAssignments.isPending ? "Saving…" : "Save Assignments"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </ModalDialog>
+
+      {/* Save Section as Reusable Block Modal */}
+      <ModalDialog
+        open={saveBlockSecIdx !== null}
+        onClose={() => {
+          if (!saveSectionBlock.isPending) setSaveBlockSecIdx(null);
+        }}
+        title="Save Section as Reusable Block"
+        maxWidthClass="max-w-md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!saveBlockTitle.trim()) return;
+            saveSectionBlock.mutate();
+          }}
+          className="flex flex-col gap-4"
+        >
+          <p className="text-xs text-on-surface-secondary">
+            Save this section ({saveBlockSecIdx !== null ? sections[saveBlockSecIdx]?.exercises.length ?? 0 : 0} exercises with all sets, reps, weights, cues, and technique videos) so you can insert it into any workout plan in 1 click.
+          </p>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold text-on-surface-secondary">Block Name</span>
+            <input
+              required
+              autoFocus
+              value={saveBlockTitle}
+              onChange={(e) => setSaveBlockTitle(e.target.value)}
+              placeholder="e.g. Lower Body Mobility Warmup"
+              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm font-semibold"
+            />
+          </label>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold text-on-surface-secondary">Block Category</span>
+            <div className="flex flex-wrap gap-1.5">
+              {BLOCK_KINDS.map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => setSaveBlockKind(kind)}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                    saveBlockKind === kind
+                      ? "bg-primary text-on-primary"
+                      : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  {kind}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={saveSectionBlock.isPending}
+              onClick={() => setSaveBlockSecIdx(null)}
+              className="h-10 px-4 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!saveBlockTitle.trim() || saveSectionBlock.isPending}
+              className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Icon name="bookmark_add" size={16} />
+              <span>{saveSectionBlock.isPending ? "Saving…" : "Save Block"}</span>
             </button>
           </div>
         </form>

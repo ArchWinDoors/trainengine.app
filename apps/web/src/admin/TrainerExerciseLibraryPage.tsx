@@ -5,9 +5,14 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { YouTubeFacade } from "../components/YouTubeFacade";
 import { apiFetch } from "../lib/api";
+import {
+  type TechniqueVideoInfo,
+  uploadTrainerTechniqueVideo,
+} from "../lib/uploadTechniqueVideo";
 
 interface TrainerExercise {
   id: string;
+  slug?: string;
   isGlobal: boolean;
   name: string;
   category: string;
@@ -24,11 +29,11 @@ interface TrainerExercise {
   instructions?: string | null;
   defaultCoachCue: string | null;
   defaultMetrics?: string[];
-  techniqueVideo: {
-    youtubeVideoId: string;
-    thumbnailUrl: string;
-    embedUrl: string;
-  } | null;
+  techniqueVideoKey?: string | null;
+  techniqueVideoUrl?: string | null;
+  techniqueYoutubeId?: string | null;
+  techniqueYoutubeStart?: number | null;
+  techniqueVideo: TechniqueVideoInfo | null;
 }
 
 interface AutofillSuggestion {
@@ -50,12 +55,16 @@ export function TrainerExerciseLibraryPage() {
 
   // Preview How-To modal state
   const [previewEx, setPreviewEx] = useState<TrainerExercise | null>(null);
-  const [previewMedia, setPreviewMedia] = useState<"animation" | "youtube">("animation");
+  const [previewMedia, setPreviewMedia] = useState<"animation" | "coach">("animation");
   const [previewGender, setPreviewGender] = useState<"male" | "female">("male");
 
-  // Upload Technique Video (YT) modal state
+  // Upload Technique Video (Direct 40 MB + YouTube) modal state
   const [editing, setEditing] = useState<TrainerExercise | null>(null);
   const [ytUrl, setYtUrl] = useState("");
+  const [editVideoKey, setEditVideoKey] = useState<string | null>(null);
+  const [editVideoPreviewUrl, setEditVideoPreviewUrl] = useState<string | null>(null);
+  const [editUploadPct, setEditUploadPct] = useState<number | null>(null);
+  const [editUploadErr, setEditUploadErr] = useState<string | null>(null);
   const [cue, setCue] = useState("");
 
   // Create Custom Exercise modal state
@@ -66,6 +75,10 @@ export function TrainerExerciseLibraryPage() {
   const [newPrimaryMuscles, setNewPrimaryMuscles] = useState("");
   const [newSecondaryMuscles, setNewSecondaryMuscles] = useState("");
   const [newYt, setNewYt] = useState("");
+  const [newVideoKey, setNewVideoKey] = useState<string | null>(null);
+  const [newVideoPreviewUrl, setNewVideoPreviewUrl] = useState<string | null>(null);
+  const [newUploadPct, setNewUploadPct] = useState<number | null>(null);
+  const [newUploadErr, setNewUploadErr] = useState<string | null>(null);
   const [newInstr, setNewInstr] = useState("");
   const [submitForGlobal, setSubmitForGlobal] = useState(true);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -81,15 +94,56 @@ export function TrainerExerciseLibraryPage() {
         method: "PUT",
         body: JSON.stringify({
           youtubeUrl: ytUrl.trim() || null,
+          techniqueVideoKey: editVideoKey,
           defaultCoachCue: cue.trim() || null,
         }),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["trainer-exercises"] });
       setEditing(null);
+      setEditUploadPct(null);
+      setEditUploadErr(null);
       setNotice("Saved technique video and coaching cue.");
     },
   });
+
+  async function handleEditVideoSelect(file: File | null | undefined) {
+    if (!file || !editing) return;
+    setEditUploadErr(null);
+    setEditUploadPct(1);
+    try {
+      const uploaded = await uploadTrainerTechniqueVideo({
+        file,
+        exerciseSlug: editing.slug || editing.name,
+        onProgress: (pct) => setEditUploadPct(pct),
+      });
+      setEditVideoKey(uploaded.objectKey);
+      setEditVideoPreviewUrl(uploaded.cdnUrl);
+    } catch (err) {
+      setEditUploadErr(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setEditUploadPct(null);
+    }
+  }
+
+  async function handleNewVideoSelect(file: File | null | undefined) {
+    if (!file) return;
+    setNewUploadErr(null);
+    setNewUploadPct(1);
+    try {
+      const uploaded = await uploadTrainerTechniqueVideo({
+        file,
+        exerciseSlug: newName.trim() || "custom-exercise",
+        onProgress: (pct) => setNewUploadPct(pct),
+      });
+      setNewVideoKey(uploaded.objectKey);
+      setNewVideoPreviewUrl(uploaded.cdnUrl);
+    } catch (err) {
+      setNewUploadErr(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setNewUploadPct(null);
+    }
+  }
 
   const aiAutofill = useMutation({
     mutationFn: () =>
@@ -131,6 +185,7 @@ export function TrainerExerciseLibraryPage() {
             .map((s) => s.trim())
             .filter(Boolean),
           youtubeUrl: newYt.trim() || null,
+          techniqueVideoKey: newVideoKey,
           instructions: newInstr.trim() || null,
           submitForGlobal,
         }),
@@ -144,6 +199,10 @@ export function TrainerExerciseLibraryPage() {
       setNewPrimaryMuscles("");
       setNewSecondaryMuscles("");
       setNewYt("");
+      setNewVideoKey(null);
+      setNewVideoPreviewUrl(null);
+      setNewUploadPct(null);
+      setNewUploadErr(null);
       setNewInstr("");
       setAiError(null);
       setNotice(
@@ -176,7 +235,7 @@ export function TrainerExerciseLibraryPage() {
 
   function openPreview(ex: TrainerExercise) {
     setPreviewEx(ex);
-    setPreviewMedia(ex.demoVideoUrl || ex.femaleDemoVideoUrl ? "animation" : ex.techniqueVideo ? "youtube" : "animation");
+    setPreviewMedia(ex.demoVideoUrl || ex.femaleDemoVideoUrl ? "animation" : ex.techniqueVideo ? "coach" : "animation");
     setPreviewGender("male");
   }
 
@@ -186,7 +245,7 @@ export function TrainerExerciseLibraryPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Exercise Library</h1>
           <p className="text-sm text-on-surface-secondary">
-            Preview anatomical demo videos &amp; instructions, upload your YouTube technique videos, or contribute exercises to the global database.
+            Preview anatomical demo videos &amp; instructions, upload your own technique videos (up to 40 MB) or YouTube links, and contribute exercises to the global database.
           </p>
         </div>
         <button
@@ -267,8 +326,13 @@ export function TrainerExerciseLibraryPage() {
               )}
               {ex.techniqueVideo && (
                 <span className="px-2.5 py-0.5 rounded-full bg-primary-tint text-primary text-[11px] font-semibold inline-flex items-center gap-1">
-                  <Icon name="smart_display" size={13} />
-                  <span>YouTube Linked</span>
+                  <Icon
+                    name={ex.techniqueVideo.source === "upload" ? "videocam" : "smart_display"}
+                    size={13}
+                  />
+                  <span>
+                    {ex.techniqueVideo.source === "upload" ? "Coach Video Uploaded" : "YouTube Linked"}
+                  </span>
                 </span>
               )}
               {!ex.isGlobal && ex.submittedForGlobal && (
@@ -306,16 +370,18 @@ export function TrainerExerciseLibraryPage() {
                 type="button"
                 onClick={() => {
                   setEditing(ex);
-                  setYtUrl(
-                    ex.techniqueVideo
-                      ? `https://youtu.be/${ex.techniqueVideo.youtubeVideoId}`
-                      : ""
-                  );
+                  const ytId = ex.techniqueYoutubeId ?? ex.techniqueVideo?.youtubeVideoId ?? null;
+                  setYtUrl(ytId ? `https://youtu.be/${ytId}` : "");
+                  setEditVideoKey(ex.techniqueVideoKey ?? ex.techniqueVideo?.videoKey ?? null);
+                  setEditVideoPreviewUrl(ex.techniqueVideoUrl ?? ex.techniqueVideo?.videoUrl ?? null);
+                  setEditUploadPct(null);
+                  setEditUploadErr(null);
                   setCue(ex.defaultCoachCue ?? "");
                 }}
-                className="h-9 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-semibold cursor-pointer"
+                className="h-9 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                {ex.techniqueVideo ? "Edit Technique Video (YT)" : "Upload Technique Video (YT)"}
+                <Icon name="video_call" size={16} className="text-primary" />
+                <span>{ex.techniqueVideo ? "Edit Technique Video" : "Upload Technique Video"}</span>
               </button>
             </div>
           </div>
@@ -347,15 +413,20 @@ export function TrainerExerciseLibraryPage() {
                 {previewEx.techniqueVideo && (
                   <button
                     type="button"
-                    onClick={() => setPreviewMedia("youtube")}
+                    onClick={() => setPreviewMedia("coach")}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer ${
-                      previewMedia === "youtube"
+                      previewMedia === "coach"
                         ? "bg-primary-tint border-primary-border text-primary"
                         : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
                     }`}
                   >
-                    <Icon name="smart_display" size={15} />
-                    <span>Coach Video (YT)</span>
+                    <Icon
+                      name={previewEx.techniqueVideo.source === "upload" ? "videocam" : "smart_display"}
+                      size={15}
+                    />
+                    <span>
+                      {previewEx.techniqueVideo.source === "upload" ? "Coach Video" : "Coach Video (YT)"}
+                    </span>
                   </button>
                 )}
               </div>
@@ -378,13 +449,28 @@ export function TrainerExerciseLibraryPage() {
               )}
             </div>
 
-            {previewMedia === "youtube" && previewEx.techniqueVideo ? (
-              <YouTubeFacade
-                youtubeVideoId={previewEx.techniqueVideo.youtubeVideoId}
-                thumbnailUrl={previewEx.techniqueVideo.thumbnailUrl}
-                embedUrl={previewEx.techniqueVideo.embedUrl}
-                title={previewEx.name}
-              />
+            {previewMedia === "coach" && previewEx.techniqueVideo ? (
+              previewEx.techniqueVideo.videoUrl ? (
+                <div className="w-full aspect-[16/10] rounded-2xl bg-black overflow-hidden flex items-center justify-center border border-outline-subtle">
+                  <video
+                    key={previewEx.techniqueVideo.videoUrl}
+                    src={previewEx.techniqueVideo.videoUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              ) : previewEx.techniqueVideo.youtubeVideoId &&
+                previewEx.techniqueVideo.thumbnailUrl &&
+                previewEx.techniqueVideo.embedUrl ? (
+                <YouTubeFacade
+                  youtubeVideoId={previewEx.techniqueVideo.youtubeVideoId}
+                  thumbnailUrl={previewEx.techniqueVideo.thumbnailUrl}
+                  embedUrl={previewEx.techniqueVideo.embedUrl}
+                  title={previewEx.name}
+                />
+              ) : null
             ) : (
               <div className="w-full aspect-[16/10] rounded-2xl bg-surface-media-stage overflow-hidden flex items-center justify-center">
                 {(() => {
@@ -471,11 +557,13 @@ export function TrainerExerciseLibraryPage() {
         )}
       </ModalDialog>
 
-      {/* Upload Technique Video (YT) Modal */}
+      {/* Upload Technique Video (Direct Upload 40 MB + YouTube) Modal */}
       <ModalDialog
         open={Boolean(editing)}
-        onClose={() => setEditing(null)}
-        title={editing ? `Technique Video (YT) · ${editing.name}` : "Upload Technique Video (YT)"}
+        onClose={() => {
+          if (editUploadPct === null) setEditing(null);
+        }}
+        title={editing ? `Technique Video · ${editing.name}` : "Upload Technique Video"}
       >
         <form
           onSubmit={(e) => {
@@ -484,9 +572,85 @@ export function TrainerExerciseLibraryPage() {
           }}
           className="flex flex-col gap-4"
         >
+          {/* Direct Upload (Max 40 MB) */}
+          <div className="flex flex-col gap-2 rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-on-surface">Upload Video Directly</div>
+                <div className="text-[11px] text-on-surface-muted">
+                  MP4, MOV, or WebM · Max 40 MB · Hosted on TrainEngine Demo Media
+                </div>
+              </div>
+              <label className="h-8 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-primary hover:text-on-primary transition-colors shrink-0">
+                <Icon name="upload" size={15} />
+                <span>{editUploadPct !== null ? `${editUploadPct}%` : editVideoKey ? "Replace" : "Choose Video"}</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                  disabled={editUploadPct !== null}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    void handleEditVideoSelect(f);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {editUploadPct !== null && (
+              <div className="flex flex-col gap-1">
+                <div className="h-2 w-full rounded-full bg-surface-input overflow-hidden">
+                  <div
+                    className="h-full bg-primary transition-[width] duration-150"
+                    style={{ width: `${editUploadPct}%` }}
+                  />
+                </div>
+                <span className="text-[11px] text-primary font-semibold tabular-nums">
+                  Uploading video… {editUploadPct}%
+                </span>
+              </div>
+            )}
+
+            {editUploadErr && (
+              <p className="text-xs text-destructive">{editUploadErr}</p>
+            )}
+
+            {editVideoPreviewUrl && (
+              <div className="flex flex-col gap-2 pt-1">
+                <div className="w-full aspect-video rounded-xl bg-black overflow-hidden border border-outline-subtle">
+                  <video
+                    key={editVideoPreviewUrl}
+                    src={editVideoPreviewUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-success font-medium inline-flex items-center gap-1">
+                    <Icon name="check_circle" size={14} />
+                    <span>Uploaded video ready — click Save below</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditVideoKey(null);
+                      setEditVideoPreviewUrl(null);
+                    }}
+                    className="text-xs text-destructive font-semibold hover:underline cursor-pointer"
+                  >
+                    Remove Video
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-col gap-1.5">
             <label className="text-xs text-on-surface-secondary">
-              YouTube Link (watch, youtu.be, Unlisted, or Shorts)
+              Or YouTube Link (watch, youtu.be, Unlisted, or Shorts)
             </label>
             <input
               value={ytUrl}
@@ -496,6 +660,11 @@ export function TrainerExerciseLibraryPage() {
             />
             {ytUrl && !parseYouTubeInput(ytUrl) && (
               <span className="text-xs text-destructive">Enter a valid YouTube URL or leave blank to remove.</span>
+            )}
+            {editVideoKey && ytUrl && (
+              <span className="text-[11px] text-on-surface-muted">
+                Note: Your directly uploaded video takes priority over the YouTube link for clients.
+              </span>
             )}
           </div>
           <div className="flex flex-col gap-1.5">
@@ -510,10 +679,14 @@ export function TrainerExerciseLibraryPage() {
           </div>
           <button
             type="submit"
-            disabled={Boolean(ytUrl && !parseYouTubeInput(ytUrl)) || saveOverride.isPending}
+            disabled={
+              editUploadPct !== null ||
+              Boolean(ytUrl && !parseYouTubeInput(ytUrl)) ||
+              saveOverride.isPending
+            }
             className="h-11 rounded-full bg-primary disabled:opacity-50 text-on-primary text-sm font-semibold cursor-pointer"
           >
-            Save Technique Video &amp; Cue
+            {saveOverride.isPending ? "Saving…" : "Save Technique Video & Cue"}
           </button>
         </form>
       </ModalDialog>
@@ -602,8 +775,60 @@ export function TrainerExerciseLibraryPage() {
             </label>
           </div>
 
+          {/* Direct Technique Video Upload (Max 40 MB) */}
+          <div className="flex flex-col gap-2 rounded-xl bg-surface-card-elevated border border-outline-subtle p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-on-surface">Upload Technique Video (optional)</div>
+                <div className="text-[11px] text-on-surface-muted">MP4, MOV, or WebM · Max 40 MB</div>
+              </div>
+              <label className="h-8 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-primary hover:text-on-primary transition-colors shrink-0">
+                <Icon name="upload" size={15} />
+                <span>{newUploadPct !== null ? `${newUploadPct}%` : newVideoKey ? "Replace" : "Upload Video"}</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                  disabled={newUploadPct !== null}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    void handleNewVideoSelect(f);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            {newUploadPct !== null && (
+              <div className="h-1.5 w-full rounded-full bg-surface-input overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-[width] duration-150"
+                  style={{ width: `${newUploadPct}%` }}
+                />
+              </div>
+            )}
+            {newUploadErr && <span className="text-xs text-destructive">{newUploadErr}</span>}
+            {newVideoPreviewUrl && (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-success font-medium inline-flex items-center gap-1">
+                  <Icon name="check_circle" size={14} />
+                  <span>Technique video attached</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewVideoKey(null);
+                    setNewVideoPreviewUrl(null);
+                  }}
+                  className="text-destructive font-semibold hover:underline cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+
           <label className="flex flex-col gap-1">
-            <span className="text-xs text-on-surface-secondary font-medium">YouTube Technique Video (optional)</span>
+            <span className="text-xs text-on-surface-secondary font-medium">Or YouTube Technique Link (optional)</span>
             <input
               value={newYt}
               onChange={(e) => setNewYt(e.target.value)}
@@ -640,10 +865,10 @@ export function TrainerExerciseLibraryPage() {
 
           <button
             type="submit"
-            disabled={createCustom.isPending}
-            className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
+            disabled={createCustom.isPending || newUploadPct !== null}
+            className="h-11 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold cursor-pointer"
           >
-            {createCustom.isPending ? "Saving…" : "Save Custom Exercise"}
+            {createCustom.isPending ? "Saving…" : newUploadPct !== null ? `Uploading Video (${newUploadPct}%)…` : "Save Custom Exercise"}
           </button>
         </form>
       </ModalDialog>

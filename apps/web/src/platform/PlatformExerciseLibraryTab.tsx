@@ -69,10 +69,10 @@ const CATEGORIES = ["all", "strength", "mobility", "cardio", "rehab", "core"] as
 const METRIC_OPTIONS = ["reps", "weight", "time", "rir", "distance"] as const;
 
 /**
- * Extracts the first visible frame from a local video File using an offscreen <video> + <canvas>.
+ * Extracts the first visible frame from a video File or Blob using an offscreen <video> + <canvas>.
  * Returns a compressed WebP (or PNG fallback on Safari) Blob ready to upload as the exercise thumbnail.
  */
-async function captureFirstFrameBlob(file: File): Promise<{ blob: Blob; ext: "webp" | "png"; contentType: string } | null> {
+async function captureFirstFrameBlob(file: Blob): Promise<{ blob: Blob; ext: "webp" | "png"; contentType: string } | null> {
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const video = document.createElement("video");
@@ -669,6 +669,88 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     }
   }
 
+  async function captureThumbnailFromVideoKey(
+    videoKey: string,
+    effectiveSlug: string,
+    gender: MediaGender,
+    persistToExerciseId: string | null
+  ): Promise<{ objectKey: string; cdnUrl: string } | null> {
+    const resp = await fetch(
+      `/api/platform/library/media-proxy?key=${encodeURIComponent(videoKey)}`,
+      { credentials: "include" }
+    );
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    if (!blob || blob.size === 0) return null;
+    const frame = await captureFirstFrameBlob(blob);
+    if (!frame) return null;
+
+    const version = `v${Math.floor(Date.now() / 1000)}`;
+    const thumbRes = await presignAndPut({
+      exerciseSlug: effectiveSlug,
+      version,
+      gender,
+      assetType: frame.ext === "webp" ? "thumb_webp" : "thumb_png",
+      contentType: frame.contentType,
+      body: frame.blob,
+    });
+
+    if (gender === "female") {
+      setFemaleThumbnailKey(thumbRes.objectKey);
+      setFemalePosterKey(thumbRes.objectKey);
+      setPreviewFemaleThumb(thumbRes.cdnUrl);
+    } else {
+      setThumbnailKey(thumbRes.objectKey);
+      setPosterKey(thumbRes.objectKey);
+      setPreviewMaleThumb(thumbRes.cdnUrl);
+    }
+
+    if (persistToExerciseId) {
+      await apiFetch(`/api/platform/library/exercises/${persistToExerciseId}`, {
+        method: "PUT",
+        body: JSON.stringify(
+          gender === "female"
+            ? { femaleThumbnailKey: thumbRes.objectKey, femalePosterKey: thumbRes.objectKey }
+            : { thumbnailKey: thumbRes.objectKey, posterKey: thumbRes.objectKey }
+        ),
+      });
+    }
+    return thumbRes;
+  }
+
+  async function handleCaptureFrameFromExistingVideo() {
+    if (!activeVideoKey) return;
+    const effectiveSlug =
+      (slug.trim() ||
+        name
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")) ||
+      "exercise";
+    setFormError(null);
+    setUploadingSlot("thumb");
+    setUploadStatus("Extracting 1st frame from demo video…");
+    try {
+      const captured = await captureThumbnailFromVideoKey(
+        activeVideoKey,
+        effectiveSlug,
+        mediaGender,
+        editingId
+      );
+      if (!captured) {
+        throw new Error("Could not decode video frame in this browser. Try uploading a custom thumbnail image.");
+      }
+      setUploadStatus(`Captured & uploaded ${mediaGender} thumbnail (${captured.objectKey})!`);
+      qc.invalidateQueries({ queryKey: ["platform-exercises"] });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Thumbnail capture failed");
+      setUploadStatus(null);
+    } finally {
+      setUploadingSlot(null);
+    }
+  }
+
   async function handleGenerateVeoVideo() {
     if (!name.trim()) {
       setFormError("Enter an Exercise Name before generating a demo video.");
@@ -717,6 +799,8 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
           error?: string;
           objectKey?: string;
           cdnUrl?: string;
+          thumbKey?: string | null;
+          thumbUrl?: string | null;
         }>(`/api/platform/ai/video-jobs/${started.jobId}`);
 
         if (job.status === "failed") {
@@ -730,7 +814,37 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
             setDemoVideoKey(job.objectKey);
             setPreviewMaleVideo(job.cdnUrl);
           }
-          setVeoStatus(`Generated & uploaded ${mediaGender} Demo video!`);
+
+          let thumbNote = "";
+          if (job.thumbKey && job.thumbUrl) {
+            if (mediaGender === "female") {
+              setFemaleThumbnailKey(job.thumbKey);
+              setFemalePosterKey(job.thumbKey);
+              setPreviewFemaleThumb(job.thumbUrl);
+            } else {
+              setThumbnailKey(job.thumbKey);
+              setPosterKey(job.thumbKey);
+              setPreviewMaleThumb(job.thumbUrl);
+            }
+            thumbNote = " + auto-captured thumbnail!";
+          } else if (autoCaptureThumb) {
+            setVeoStatus(`Video uploaded! Extracting 1st-frame thumbnail for ${mediaGender} demo…`);
+            try {
+              const captured = await captureThumbnailFromVideoKey(
+                job.objectKey,
+                effectiveSlug,
+                mediaGender,
+                editingId
+              );
+              if (captured) {
+                thumbNote = " + auto-captured thumbnail!";
+              }
+            } catch {
+              // Non-fatal: video is already saved; admin can click Capture Frame manually
+            }
+          }
+
+          setVeoStatus(`Generated & uploaded ${mediaGender} Demo video${thumbNote}`);
           qc.invalidateQueries({ queryKey: ["platform-exercises"] });
           return;
         }
@@ -1206,6 +1320,18 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                       className="sr-only"
                     />
                   </label>
+                  {activeVideoKey && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCaptureFrameFromExistingVideo()}
+                      disabled={uploadingSlot !== null || veoRunning}
+                      title="Extract the 1st frame of the current demo video as Thumbnail & Poster"
+                      className="h-9 px-3 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                    >
+                      <Icon name="photo_camera" size={15} className="text-primary" />
+                      <span>Capture Frame</span>
+                    </button>
+                  )}
                   <label className="h-9 px-3 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
                     <Icon name="photo" size={15} />
                     <span>{uploadingSlot === "poster" ? "Uploading…" : "Poster"}</span>

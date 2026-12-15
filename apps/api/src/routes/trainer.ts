@@ -1,11 +1,10 @@
 import {
-  buildYouTubeEmbedUrl,
-  buildYouTubeThumbnailUrl,
   CreateCheckInTemplateSchema,
   CreateClientInviteSchema,
   CreateCoachNoteSchema,
   CreateExerciseSchema,
   CreateHabitSchema,
+  CreateWorkoutSectionBlockSchema,
   deriveBrandTokens,
   HostnameSchema,
   parseYouTubeInput,
@@ -22,7 +21,13 @@ import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
-import { resolveCdnUrl } from "../lib/s3.js";
+import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
+import {
+  ALLOWED_TECHNIQUE_VIDEO_MIME,
+  isValidTrainerTechniqueVideoKey,
+  MAX_TECHNIQUE_VIDEO_BYTES,
+  resolveTechniqueVideoPayload,
+} from "../lib/techniqueVideo.js";
 import { requireRole } from "../middleware/auth.js";
 import { invalidateTenantCache } from "../middleware/tenant.js";
 
@@ -336,8 +341,56 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   );
 
   // ============================================================
-  // 3. EXERCISE LIBRARY + TRAINER YOUTUBE TECHNIQUE OVERRIDES
+  // 3. EXERCISE LIBRARY + TRAINER TECHNIQUE VIDEO OVERRIDES (CDN + YOUTUBE)
   // ============================================================
+  // Generate Presigned S3 PUT URL for direct Trainer technique video uploads (40 MB max)
+  app.post("/api/trainer/media/technique-upload-url", trainerOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        exerciseSlug: z.string().trim().min(1).max(100).optional(),
+        contentType: z.enum(["video/mp4", "video/quicktime", "video/webm"]),
+        fileSizeBytes: z.number().int().positive(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "Invalid video upload request. Supported formats: MP4, MOV, WebM.",
+        details: parsed.error.flatten(),
+      });
+    }
+    if (parsed.data.fileSizeBytes > MAX_TECHNIQUE_VIDEO_BYTES) {
+      return reply.code(413).send({
+        error: "Technique video exceeds the 40 MB maximum file size limit.",
+        maxBytes: MAX_TECHNIQUE_VIDEO_BYTES,
+      });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const ext = ALLOWED_TECHNIQUE_VIDEO_MIME[parsed.data.contentType] ?? "mp4";
+    const safeSlug =
+      (parsed.data.exerciseSlug || "exercise")
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 64) || "exercise";
+    const version = `v${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const objectKey = `trainers/${trainerId}/technique/${safeSlug}/${version}.${ext}`;
+
+    try {
+      const presigned = await createExerciseMediaUploadUrl({
+        objectKey,
+        contentType: parsed.data.contentType,
+        contentLength: parsed.data.fileSizeBytes,
+      });
+      return reply.send({
+        ...presigned,
+        maxBytes: MAX_TECHNIQUE_VIDEO_BYTES,
+      });
+    } catch (err) {
+      return reply.code(501).send({ error: (err as Error).message });
+    }
+  });
+
   app.get("/api/trainer/exercises", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const exercises = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
@@ -345,6 +398,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         `SELECT e.*,
                 o.youtube_video_id AS override_yt_id,
                 o.youtube_start_sec AS override_yt_start,
+                o.technique_video_key AS override_video_key,
                 o.default_coach_cue AS override_coach_cue
          FROM exercises e
          LEFT JOIN trainer_exercise_overrides o
@@ -355,6 +409,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       return res.rows.map((r) => {
         const ytId = r.override_yt_id ?? r.youtube_video_id ?? null;
         const ytStart = r.override_yt_start ?? r.youtube_start_sec ?? null;
+        const techVideoKey = r.override_video_key ?? r.technique_video_key ?? null;
         return {
           id: r.id,
           isGlobal: r.trainer_id === null,
@@ -372,14 +427,14 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           femalePosterUrl: resolveCdnUrl(r.female_poster_key),
           femaleDemoVideoUrl: resolveCdnUrl(r.female_demo_video_key),
           submittedForGlobal: Boolean(r.submitted_for_global),
-          techniqueVideo: ytId
-            ? {
-                youtubeVideoId: ytId,
-                startSec: ytStart,
-                thumbnailUrl: buildYouTubeThumbnailUrl(ytId),
-                embedUrl: buildYouTubeEmbedUrl(ytId, ytStart),
-              }
-            : null,
+          techniqueVideoKey: techVideoKey,
+          techniqueVideoUrl: resolveCdnUrl(techVideoKey),
+          techniqueYoutubeId: ytId,
+          techniqueYoutubeStart: ytStart,
+          techniqueVideo: resolveTechniqueVideoPayload([
+            { videoKey: r.override_video_key, ytId: r.override_yt_id, ytStart: r.override_yt_start },
+            { videoKey: r.technique_video_key, ytId: r.youtube_video_id, ytStart: r.youtube_start_sec },
+          ]),
           defaultCoachCue: r.override_coach_cue ?? null,
           instructions: r.instructions,
           defaultMetrics: r.default_metrics,
@@ -389,7 +444,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send({ exercises });
   });
 
-  // Trainer creates a custom exercise (optionally backed by their YouTube technique video)
+  // Trainer creates a custom exercise (optionally backed by an uploaded CDN technique video and/or YouTube link)
   app.post("/api/trainer/exercises", trainerOnly, async (req, reply) => {
     const parsed = CreateExerciseSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -401,6 +456,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "Invalid YouTube URL (supports watch, youtu.be, shorts, embed)" });
     }
     const trainerId = req.authUser!.trainerId!;
+    if (d.techniqueVideoKey && !isValidTrainerTechniqueVideoKey(trainerId, d.techniqueVideoKey)) {
+      return reply.code(400).send({ error: "Invalid technique video key for this trainer studio" });
+    }
     const slug =
       d.slug ||
       `${d.name
@@ -413,9 +471,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       const res = await db.query(
         `INSERT INTO exercises (
            trainer_id, slug, name, category, primary_muscles, secondary_muscles,
-           equipment, youtube_video_id, youtube_start_sec, instructions, default_metrics,
+           equipment, youtube_video_id, youtube_start_sec, technique_video_key, instructions, default_metrics,
            submitted_for_global, submitted_at, submitted_by_trainer_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING *`,
         [
           trainerId,
@@ -427,6 +485,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           d.equipment ?? null,
           yt?.videoId ?? null,
           yt?.startSec ?? null,
+          d.techniqueVideoKey ?? null,
           d.instructions ?? null,
           d.defaultMetrics,
           submitGlobal,
@@ -462,7 +521,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     }
   );
 
-  // Trainer attaches/updates their YouTube technique video & default cue on any global library exercise
+  // Trainer attaches/updates their CDN technique video, YouTube link & default cue on any exercise
   app.put<{ Params: { exerciseId: string } }>(
     "/api/trainer/exercises/:exerciseId/override",
     trainerOnly,
@@ -476,13 +535,21 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: "Invalid YouTube URL" });
       }
       const trainerId = req.authUser!.trainerId!;
+      const videoKeyProvided = parsed.data.techniqueVideoKey !== undefined;
+      const techniqueVideoKey = parsed.data.techniqueVideoKey || null;
+      if (techniqueVideoKey && !isValidTrainerTechniqueVideoKey(trainerId, techniqueVideoKey)) {
+        return reply.code(400).send({ error: "Invalid technique video key for this trainer studio" });
+      }
       const saved = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
         const res = await db.query(
-          `INSERT INTO trainer_exercise_overrides (trainer_id, exercise_id, youtube_video_id, youtube_start_sec, default_coach_cue, updated_at)
-           VALUES ($1, $2, $3, $4, $5, now())
+          `INSERT INTO trainer_exercise_overrides (
+             trainer_id, exercise_id, youtube_video_id, youtube_start_sec, technique_video_key, default_coach_cue, updated_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, now())
            ON CONFLICT (trainer_id, exercise_id) DO UPDATE
            SET youtube_video_id = EXCLUDED.youtube_video_id,
                youtube_start_sec = EXCLUDED.youtube_start_sec,
+               technique_video_key = CASE WHEN $7::boolean THEN EXCLUDED.technique_video_key ELSE trainer_exercise_overrides.technique_video_key END,
                default_coach_cue = EXCLUDED.default_coach_cue,
                updated_at = now()
            RETURNING *`,
@@ -491,12 +558,26 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             req.params.exerciseId,
             yt?.videoId ?? null,
             yt?.startSec ?? null,
+            techniqueVideoKey,
             parsed.data.defaultCoachCue ?? null,
+            videoKeyProvided,
           ]
         );
+        // Also clear custom exercise's own technique_video_key if trainer explicitly removed it on a custom exercise
+        if (videoKeyProvided && techniqueVideoKey === null) {
+          await db.query(
+            `UPDATE exercises SET technique_video_key = NULL WHERE id = $1 AND trainer_id = $2`,
+            [req.params.exerciseId, trainerId]
+          );
+        }
         return res.rows[0];
       });
-      return reply.send({ override: saved });
+      return reply.send({
+        override: {
+          ...saved,
+          techniqueVideoUrl: resolveCdnUrl(saved.technique_video_key),
+        },
+      });
     }
   );
 
@@ -538,11 +619,14 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     const trainerId = req.authUser!.trainerId!;
     const d = parsed.data;
 
-    // Pre-validate any YouTube URLs before opening transaction
+    // Pre-validate any YouTube URLs & technique video keys before opening transaction
     for (const sec of d.sections) {
       for (const ex of sec.exercises) {
         if (ex.techniqueYoutubeUrl && !parseYouTubeInput(ex.techniqueYoutubeUrl)) {
           return reply.code(400).send({ error: `Invalid YouTube URL: ${ex.techniqueYoutubeUrl}` });
+        }
+        if (ex.techniqueVideoKey && !isValidTrainerTechniqueVideoKey(trainerId, ex.techniqueVideoKey)) {
+          return reply.code(400).send({ error: "Invalid technique video key for this trainer studio" });
         }
       }
     }
@@ -571,8 +655,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             `INSERT INTO workout_schema_exercises (
                trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
                rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
-               tracking_columns, coach_cue, technique_yt_id, technique_yt_start
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+               tracking_columns, coach_cue, technique_yt_id, technique_yt_start, technique_video_key
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
               trainerId,
               sectionId,
@@ -588,6 +672,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ex.coachCue ?? null,
               yt?.videoId ?? null,
               yt?.startSec ?? null,
+              ex.techniqueVideoKey ?? null,
             ]
           );
         }
@@ -645,6 +730,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             techniqueYoutubeUrl: e.technique_yt_id
               ? `https://youtu.be/${e.technique_yt_id}${e.technique_yt_start ? `?t=${e.technique_yt_start}` : ""}`
               : null,
+            techniqueVideoKey: e.technique_video_key ?? null,
+            techniqueVideoUrl: resolveCdnUrl(e.technique_video_key),
           })),
       }));
 
@@ -675,6 +762,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       for (const ex of sec.exercises) {
         if (ex.techniqueYoutubeUrl && !parseYouTubeInput(ex.techniqueYoutubeUrl)) {
           return reply.code(400).send({ error: `Invalid YouTube URL: ${ex.techniqueYoutubeUrl}` });
+        }
+        if (ex.techniqueVideoKey && !isValidTrainerTechniqueVideoKey(trainerId, ex.techniqueVideoKey)) {
+          return reply.code(400).send({ error: "Invalid technique video key for this trainer studio" });
         }
       }
     }
@@ -710,8 +800,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             `INSERT INTO workout_schema_exercises (
                trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
                rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
-               tracking_columns, coach_cue, technique_yt_id, technique_yt_start
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+               tracking_columns, coach_cue, technique_yt_id, technique_yt_start, technique_video_key
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
               trainerId,
               sectionId,
@@ -727,6 +817,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ex.coachCue ?? null,
               yt?.videoId ?? null,
               yt?.startSec ?? null,
+              ex.techniqueVideoKey ?? null,
             ]
           );
         }
@@ -802,8 +893,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             `INSERT INTO workout_schema_exercises (
                trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
                rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
-               tracking_columns, coach_cue, technique_yt_id, technique_yt_start
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+               tracking_columns, coach_cue, technique_yt_id, technique_yt_start, technique_video_key
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
               trainerId,
               newSecId,
@@ -819,6 +910,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ex.coach_cue,
               ex.technique_yt_id,
               ex.technique_yt_start,
+              ex.technique_video_key ?? null,
             ]
           );
         }
@@ -828,6 +920,211 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
 
     if (!duplicated) return reply.code(404).send({ error: "Workout plan not found" });
     return reply.code(201).send(duplicated);
+  });
+
+  // Get all studio clients + their active assignment & schedule days for a specific Workout Plan
+  app.get<{ Params: { id: string } }>("/api/trainer/schemas/:id/assignments", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const result = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const schemaRes = await db.query<{ id: string; title: string }>(
+        `SELECT id, title FROM workout_schemas WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      if (schemaRes.rowCount === 0) return null;
+
+      const clientsRes = await db.query<{
+        id: string;
+        full_name: string;
+        email: string;
+        avatar_url: string | null;
+        assignment_id: string | null;
+        schedule_days: number[] | null;
+      }>(
+        `SELECT u.id, u.full_name, u.email, u.avatar_url,
+                a.id AS assignment_id,
+                a.schedule_days
+         FROM users u
+         LEFT JOIN client_workout_assignments a
+           ON a.client_id = u.id AND a.schema_id = $2 AND a.is_active = TRUE
+         WHERE u.trainer_id = $1 AND u.role = 'client' AND u.is_active = TRUE
+         ORDER BY LOWER(u.full_name) ASC`,
+        [trainerId, req.params.id]
+      );
+
+      return {
+        schema: schemaRes.rows[0],
+        clients: clientsRes.rows.map((r) => ({
+          id: r.id,
+          fullName: r.full_name,
+          email: r.email,
+          avatarUrl: r.avatar_url,
+          assigned: Boolean(r.assignment_id),
+          scheduleDays: Array.isArray(r.schedule_days) ? r.schedule_days.map(Number) : [],
+        })),
+      };
+    });
+
+    if (!result) return reply.code(404).send({ error: "Workout plan not found" });
+    return reply.send(result);
+  });
+
+  // Update which clients are assigned a specific Workout Plan (+ Mon-Sun scheduleDays) without affecting other plans
+  app.put<{ Params: { id: string } }>("/api/trainer/schemas/:id/assignments", trainerOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        assignments: z.array(
+          z.object({
+            clientId: z.string().uuid(),
+            scheduleDays: z.array(z.number().int().min(1).max(7)).optional(),
+          })
+        ),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid assignments payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+
+    const ok = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const schemaRes = await db.query<{ id: string }>(
+        `SELECT id FROM workout_schemas WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      if (schemaRes.rowCount === 0) return false;
+
+      // Deactivate current active assignments for this specific plan
+      await db.query(
+        `UPDATE client_workout_assignments
+         SET is_active = FALSE
+         WHERE schema_id = $1 AND trainer_id = $2 AND is_active = TRUE`,
+        [req.params.id, trainerId]
+      );
+
+      // Verify target client IDs belong to this trainer and re-insert active assignments
+      for (const a of parsed.data.assignments) {
+        const clientCheck = await db.query<{ id: string }>(
+          `SELECT id FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client'`,
+          [a.clientId, trainerId]
+        );
+        if (clientCheck.rowCount === 0) continue;
+
+        const cleanDays =
+          a.scheduleDays && a.scheduleDays.length > 0
+            ? Array.from(new Set(a.scheduleDays)).sort((x, y) => x - y)
+            : null;
+        const maxOrderRes = await db.query<{ next_order: number }>(
+          `SELECT COALESCE(MAX(sort_order) + 1, 0)::int AS next_order
+           FROM client_workout_assignments
+           WHERE client_id = $1 AND is_active = TRUE`,
+          [a.clientId]
+        );
+        await db.query(
+          `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, schedule_days, sort_order, is_active)
+           VALUES ($1, $2, $3, $4, $5, TRUE)`,
+          [trainerId, a.clientId, req.params.id, cleanDays, maxOrderRes.rows[0]?.next_order ?? 0]
+        );
+      }
+      return true;
+    });
+
+    if (!ok) return reply.code(404).send({ error: "Workout plan not found" });
+    return reply.send({ ok: true, assignedCount: parsed.data.assignments.length });
+  });
+
+  // ============================================================
+  // 4b. REUSABLE WORKOUT SECTION BLOCKS (WARMUP / COOLDOWN / MOBILITY)
+  // ============================================================
+  app.get("/api/trainer/section-blocks", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const blocks = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `SELECT * FROM workout_section_blocks
+         WHERE trainer_id = $1
+         ORDER BY LOWER(title) ASC, updated_at DESC`,
+        [trainerId]
+      );
+      return res.rows.map((r) => {
+        const rawExercises = Array.isArray(r.exercises) ? r.exercises : [];
+        return {
+          id: r.id,
+          title: r.title,
+          blockKind: r.block_kind,
+          sectionType: r.section_type,
+          sectionNotes: r.section_notes,
+          exercises: rawExercises.map((e: Record<string, unknown>) => ({
+            ...e,
+            techniqueVideoUrl:
+              typeof e.techniqueVideoKey === "string" && e.techniqueVideoKey
+                ? resolveCdnUrl(e.techniqueVideoKey)
+                : null,
+          })),
+          createdAt: r.created_at,
+        };
+      });
+    });
+    return reply.send({ blocks });
+  });
+
+  app.post("/api/trainer/section-blocks", trainerOnly, async (req, reply) => {
+    const parsed = CreateWorkoutSectionBlockSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid section block payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const d = parsed.data;
+
+    for (const ex of d.exercises) {
+      if (ex.techniqueYoutubeUrl && !parseYouTubeInput(ex.techniqueYoutubeUrl)) {
+        return reply.code(400).send({ error: `Invalid YouTube URL: ${ex.techniqueYoutubeUrl}` });
+      }
+      if (ex.techniqueVideoKey && !isValidTrainerTechniqueVideoKey(trainerId, ex.techniqueVideoKey)) {
+        return reply.code(400).send({ error: "Invalid technique video key for this trainer studio" });
+      }
+    }
+
+    const block = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO workout_section_blocks (trainer_id, title, block_kind, section_type, section_notes, exercises)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+         RETURNING *`,
+        [
+          trainerId,
+          d.title,
+          d.blockKind,
+          d.sectionType,
+          d.sectionNotes ?? null,
+          JSON.stringify(d.exercises),
+        ]
+      );
+      const r = res.rows[0];
+      return {
+        id: r.id,
+        title: r.title,
+        blockKind: r.block_kind,
+        sectionType: r.section_type,
+        sectionNotes: r.section_notes,
+        exercises: d.exercises.map((e) => ({
+          ...e,
+          techniqueVideoUrl: e.techniqueVideoKey ? resolveCdnUrl(e.techniqueVideoKey) : null,
+        })),
+        createdAt: r.created_at,
+      };
+    });
+
+    return reply.code(201).send({ block });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/trainer/section-blocks/:id", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM workout_section_blocks WHERE id = $1 AND trainer_id = $2 RETURNING id`,
+        [req.params.id, trainerId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Section block not found" });
+    return reply.send({ ok: true });
   });
 
   // ============================================================

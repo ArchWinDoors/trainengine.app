@@ -959,6 +959,76 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.ok(Array.isArray(schemaItems[0].assigned_client_list));
     assert.equal(schemaItems[0].title, "AA Duplicated Plan Copy");
 
+    // Assign plan directly from Plan Editor with Mon/Wed/Fri schedule, verify, then unassign cleanly
+    const getAssignBefore = await app.inject({
+      method: "GET",
+      url: `/api/trainer/schemas/${dupPlanId}/assignments`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(getAssignBefore.statusCode, 200);
+    const firstClientId = getAssignBefore.json().clients[0].id as string;
+
+    const putAssign = await app.inject({
+      method: "PUT",
+      url: `/api/trainer/schemas/${dupPlanId}/assignments`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        assignments: [{ clientId: firstClientId, scheduleDays: [1, 3, 5] }],
+      },
+    });
+    assert.equal(putAssign.statusCode, 200);
+    assert.equal(putAssign.json().assignedCount, 1);
+
+    const getAssignAfter = await app.inject({
+      method: "GET",
+      url: `/api/trainer/schemas/${dupPlanId}/assignments`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(getAssignAfter.statusCode, 200);
+    const assignedRow = getAssignAfter.json().clients.find((c: { id: string }) => c.id === firstClientId);
+    assert.equal(assignedRow.assigned, true);
+    assert.deepEqual(assignedRow.scheduleDays, [1, 3, 5]);
+
+    // Save, list, and delete a Reusable Section Block (Warmup)
+    const createBlock = await app.inject({
+      method: "POST",
+      url: "/api/trainer/section-blocks",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        title: "Lower Body Mobility Warmup",
+        blockKind: "warmup",
+        sectionType: "regular",
+        sectionNotes: "Move slowly through full range of motion",
+        exercises: [
+          {
+            exerciseId: firstExId,
+            name: "Warmup Drill",
+            prescribedSets: 2,
+            repRangeLabel: "10 reps",
+            rirTarget: "3",
+            restSeconds: 30,
+          },
+        ],
+      },
+    });
+    assert.equal(createBlock.statusCode, 201);
+    const blockId = createBlock.json().block.id as string;
+
+    const listBlocks = await app.inject({
+      method: "GET",
+      url: "/api/trainer/section-blocks",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(listBlocks.statusCode, 200);
+    assert.ok(listBlocks.json().blocks.some((b: { id: string }) => b.id === blockId));
+
+    const deleteBlock = await app.inject({
+      method: "DELETE",
+      url: `/api/trainer/section-blocks/${blockId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(deleteBlock.statusCode, 200);
+
     const deleteDup = await app.inject({
       method: "DELETE",
       url: `/api/trainer/schemas/${dupPlanId}`,
@@ -1041,7 +1111,84 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(aiCfgPut.statusCode, 200);
 
-    // 6. Client Personal Theme & Curated Avatar preferences
+    // 6. Trainer Direct Technique Video CDN Upload (40 MB limit + tenant-scoped key + client playback)
+    const tooBigRes = await app.inject({
+      method: "POST",
+      url: "/api/trainer/media/technique-upload-url",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        exerciseSlug: "bench-press",
+        contentType: "video/mp4",
+        fileSizeBytes: 41 * 1024 * 1024,
+      },
+    });
+    assert.equal(tooBigRes.statusCode, 413);
+
+    const badMimeRes = await app.inject({
+      method: "POST",
+      url: "/api/trainer/media/technique-upload-url",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        exerciseSlug: "bench-press",
+        contentType: "video/x-msvideo",
+        fileSizeBytes: 5 * 1024 * 1024,
+      },
+    });
+    assert.equal(badMimeRes.statusCode, 400);
+
+    const foreignKeyRes = await app.inject({
+      method: "PUT",
+      url: `/api/trainer/exercises/${firstExId}/override`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        techniqueVideoKey: "trainers/00000000-0000-0000-0000-000000000000/technique/hack/v1.mp4",
+      },
+    });
+    assert.equal(foreignKeyRes.statusCode, 400);
+
+    const trainerMe = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const apexTrainerId = trainerMe.json().user.trainerId as string;
+    const validTechKey = `trainers/${apexTrainerId}/technique/bench-press/vtest.mp4`;
+
+    const setTechRes = await app.inject({
+      method: "PUT",
+      url: `/api/trainer/exercises/${firstExId}/override`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        techniqueVideoKey: validTechKey,
+        defaultCoachCue: "Drive feet into floor",
+      },
+    });
+    assert.equal(setTechRes.statusCode, 200);
+    assert.equal(setTechRes.json().override.technique_video_key, validTechKey);
+
+    const clientDetailTech = await app.inject({
+      method: "GET",
+      url: `/api/client/exercises/${firstExId}/detail`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(clientDetailTech.statusCode, 200);
+    assert.equal(clientDetailTech.json().howTo.techniqueVideo.source, "upload");
+    assert.ok(String(clientDetailTech.json().howTo.techniqueVideo.videoUrl).includes(validTechKey));
+
+    // Clean up override video key so seeded state stays tidy
+    const clearTechRes = await app.inject({
+      method: "PUT",
+      url: `/api/trainer/exercises/${firstExId}/override`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        techniqueVideoKey: null,
+        youtubeUrl: null,
+        defaultCoachCue: null,
+      },
+    });
+    assert.equal(clearTechRes.statusCode, 200);
+
+    // 7. Client Personal Theme & Curated Avatar preferences
     const badAvatar = await app.inject({
       method: "PATCH",
       url: "/api/client/profile/preferences",

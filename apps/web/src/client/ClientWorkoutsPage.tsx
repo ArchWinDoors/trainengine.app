@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
+import type { TechniqueVideoInfo } from "../lib/uploadTechniqueVideo";
 import { ExerciseDetailModal } from "./ExerciseDetailModal";
 
 const WEEK_DAYS = [
@@ -45,12 +46,7 @@ interface RoutineExercise {
   trackingColumns: string[];
   coachCue: string | null;
   thumbnailUrl: string | null;
-  techniqueVideo: {
-    youtubeVideoId: string;
-    startSec: number | null;
-    thumbnailUrl: string;
-    embedUrl: string;
-  } | null;
+  techniqueVideo: TechniqueVideoInfo | null;
   lastSets?: Array<{
     setNumber: number;
     reps: number | null;

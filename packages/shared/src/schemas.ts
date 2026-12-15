@@ -235,6 +235,18 @@ export const UpsertWorkoutSchemaSchema = z.object({
   sections: z.array(WorkoutSchemaSectionInputSchema).default([]),
 });
 
+export const WorkoutSectionBlockExerciseSchema = WorkoutSchemaExerciseInputSchema.extend({
+  name: z.string().trim().min(1).max(160),
+});
+
+export const CreateWorkoutSectionBlockSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  blockKind: z.enum(["warmup", "mobility", "workout", "finisher", "cooldown"]).default("warmup"),
+  sectionType: z.enum(["regular", "superset", "circuit"]).default("regular"),
+  sectionNotes: z.string().trim().max(2000).nullable().optional(),
+  exercises: z.array(WorkoutSectionBlockExerciseSchema).min(1).max(40),
+});
+
 export const CheckInQuestionSchema = z.object({
   id: z.string().trim().min(1).max(64),
   order: z.number().int().min(1),

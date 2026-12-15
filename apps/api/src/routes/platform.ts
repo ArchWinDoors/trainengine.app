@@ -11,8 +11,49 @@ import {
   UpdateExerciseSchema,
   UpdateTrainerByPlatformSchema,
 } from "@trainengine/shared";
+import { execFile } from "node:child_process";
 import dns from "node:dns/promises";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
 import type { FastifyInstance } from "fastify";
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Extracts a crisp first-frame PNG thumbnail from an MP4 buffer via ffmpeg when available.
+ * Returns null gracefully if ffmpeg is not installed (frontend will fall back to browser frame capture).
+ */
+async function extractThumbnailFromMp4Buffer(mp4Buffer: Buffer): Promise<Buffer | null> {
+  const id = `te-thumb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const inPath = path.join(os.tmpdir(), `${id}.mp4`);
+  const outPath = path.join(os.tmpdir(), `${id}.png`);
+  try {
+    await fs.writeFile(inPath, mp4Buffer);
+    const runFfmpeg = async (seekSec: string) => {
+      await execFileAsync(
+        "ffmpeg",
+        ["-y", "-ss", seekSec, "-i", inPath, "-vframes", "1", "-vf", "scale='min(640,iw)':-2", outPath],
+        { timeout: 15_000 }
+      );
+      const buf = await fs.readFile(outPath);
+      return buf.length > 0 ? buf : null;
+    };
+    try {
+      const first = await runFfmpeg("0.15");
+      if (first) return first;
+    } catch {
+      // Retry at 0.0s for very short clips
+    }
+    return await runFfmpeg("0");
+  } catch {
+    return null;
+  } finally {
+    await fs.unlink(inPath).catch(() => undefined);
+    await fs.unlink(outPath).catch(() => undefined);
+  }
+}
 import { z } from "zod";
 import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
@@ -1004,8 +1045,43 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
       error?: string;
       objectKey?: string;
       cdnUrl?: string;
+      thumbKey?: string | null;
+      thumbUrl?: string | null;
     }
   >();
+
+  // Same-origin proxy for Platform Admin to capture thumbnails from S3/CDN exercise videos without CORS canvas taint
+  app.get<{ Querystring: { key?: string } }>(
+    "/api/platform/library/media-proxy",
+    adminOnly,
+    async (req, reply) => {
+      const key = (req.query.key ?? "").trim();
+      if (
+        !key ||
+        key.includes("..") ||
+        !/^exercises\/[a-zA-Z0-9/_-]+\.(mp4|webm|mov)$/i.test(key)
+      ) {
+        return reply.code(400).send({ error: "Invalid exercise video key" });
+      }
+      try {
+        const fetched = await fetchBufferFromS3(key);
+        return reply
+          .header("Content-Type", fetched.contentType || "video/mp4")
+          .header("Cache-Control", "private, max-age=300")
+          .send(fetched.buffer);
+      } catch {
+        const cdnUrl = resolveCdnUrl(key);
+        if (!cdnUrl) return reply.code(404).send({ error: "Video not found" });
+        const resp = await fetch(cdnUrl);
+        if (!resp.ok) return reply.code(404).send({ error: "Video not found" });
+        const buf = Buffer.from(await resp.arrayBuffer());
+        return reply
+          .header("Content-Type", resp.headers.get("content-type") || "video/mp4")
+          .header("Cache-Control", "private, max-age=300")
+          .send(buf);
+      }
+    }
+  );
 
   app.post("/api/platform/ai/generate-video", adminOnly, async (req, reply) => {
     const parsed = z
@@ -1140,17 +1216,44 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
         contentType: "video/mp4",
       });
 
+      // Automatically extract & upload a 1st-frame thumbnail + poster via ffmpeg when installed
+      let thumbUploaded: { objectKey: string; cdnUrl: string } | null = null;
+      const thumbBuf = await extractThumbnailFromMp4Buffer(mp4Buffer);
+      if (thumbBuf) {
+        const thumbKey =
+          job.gender === "female"
+            ? `exercises/${job.exerciseSlug}/female/${version}/thumb.png`
+            : `exercises/${job.exerciseSlug}/${version}/thumb.png`;
+        try {
+          thumbUploaded = await uploadBufferToS3({
+            objectKey: thumbKey,
+            body: thumbBuf,
+            contentType: "image/png",
+          });
+        } catch {
+          thumbUploaded = null;
+        }
+      }
+
       if (job.exerciseId) {
         await withRlsTx({ role: "platform_admin" }, async (db) => {
           if (job.gender === "female") {
             await db.query(
-              `UPDATE exercises SET female_demo_video_key = $2 WHERE id = $1 AND trainer_id IS NULL`,
-              [job.exerciseId, uploaded.objectKey]
+              `UPDATE exercises
+               SET female_demo_video_key = $2,
+                   female_thumbnail_key = COALESCE($3, female_thumbnail_key),
+                   female_poster_key = COALESCE($3, female_poster_key)
+               WHERE id = $1 AND trainer_id IS NULL`,
+              [job.exerciseId, uploaded.objectKey, thumbUploaded?.objectKey ?? null]
             );
           } else {
             await db.query(
-              `UPDATE exercises SET demo_video_key = $2 WHERE id = $1 AND trainer_id IS NULL`,
-              [job.exerciseId, uploaded.objectKey]
+              `UPDATE exercises
+               SET demo_video_key = $2,
+                   thumbnail_key = COALESCE($3, thumbnail_key),
+                   poster_key = COALESCE($3, poster_key)
+               WHERE id = $1 AND trainer_id IS NULL`,
+              [job.exerciseId, uploaded.objectKey, thumbUploaded?.objectKey ?? null]
             );
           }
         });
@@ -1159,6 +1262,8 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
       job.status = "completed";
       job.objectKey = uploaded.objectKey;
       job.cdnUrl = uploaded.cdnUrl;
+      job.thumbKey = thumbUploaded?.objectKey ?? null;
+      job.thumbUrl = thumbUploaded?.cdnUrl ?? null;
       return reply.send(job);
     } catch (err) {
       job.status = "failed";

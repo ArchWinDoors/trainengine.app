@@ -4,6 +4,7 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { YouTubeFacade } from "../components/YouTubeFacade";
 import { apiFetch } from "../lib/api";
+import type { TechniqueVideoInfo } from "../lib/uploadTechniqueVideo";
 
 interface MediaVariant {
   thumbnailUrl: string | null;
@@ -24,12 +25,7 @@ interface ExerciseDetailResponse {
     demoVideoUrl: string | null;
     maleMedia?: MediaVariant;
     femaleMedia?: MediaVariant | null;
-    techniqueVideo: {
-      youtubeVideoId: string;
-      startSec: number | null;
-      thumbnailUrl: string;
-      embedUrl: string;
-    } | null;
+    techniqueVideo: TechniqueVideoInfo | null;
   };
   history: {
     personalRecords: {
@@ -122,6 +118,14 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
       : (data?.howTo.maleMedia?.posterUrl ?? data?.howTo.posterUrl ?? null);
 
   const techniqueVideo = routineTechniqueVideo ?? data?.howTo.techniqueVideo ?? null;
+
+  // If there is no anatomical animation yet, jump straight to Coach Technique Video when available
+  React.useEffect(() => {
+    if (!data) return;
+    if (!activeVideoUrl && techniqueVideo) {
+      setMediaMode("coach");
+    }
+  }, [data?.howTo.id, activeVideoUrl, techniqueVideo]);
   const chronological = [...sessions].reverse();
   const chartPoints = chronological.map((s) => {
     if (metric === "volume") return Number(s.session_volume_kg || 0);
@@ -207,7 +211,7 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                           : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
                       }`}
                     >
-                      <Icon name="smart_display" size={16} />
+                      <Icon name={techniqueVideo.videoUrl ? "videocam" : "smart_display"} size={16} />
                       <span>Coach Technique Video</span>
                     </button>
                   </>
@@ -236,12 +240,27 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
           )}
 
           {mediaMode === "coach" && techniqueVideo ? (
-            <YouTubeFacade
-              youtubeVideoId={techniqueVideo.youtubeVideoId}
-              thumbnailUrl={techniqueVideo.thumbnailUrl}
-              embedUrl={techniqueVideo.embedUrl}
-              title={data.howTo.name}
-            />
+            techniqueVideo.videoUrl ? (
+              <div className="w-full aspect-[16/10] rounded-2xl bg-black overflow-hidden flex items-center justify-center border border-outline-subtle">
+                <video
+                  key={techniqueVideo.videoUrl}
+                  src={techniqueVideo.videoUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : techniqueVideo.youtubeVideoId &&
+              techniqueVideo.thumbnailUrl &&
+              techniqueVideo.embedUrl ? (
+              <YouTubeFacade
+                youtubeVideoId={techniqueVideo.youtubeVideoId}
+                thumbnailUrl={techniqueVideo.thumbnailUrl}
+                embedUrl={techniqueVideo.embedUrl}
+                title={data.howTo.name}
+              />
+            ) : null
           ) : (
             <div className="w-full aspect-[16/10] rounded-2xl bg-surface-media-stage overflow-hidden flex items-center justify-center">
               {activeVideoUrl ? (
