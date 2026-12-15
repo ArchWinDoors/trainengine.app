@@ -259,6 +259,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
               repRangeLabel: e.rep_range_label,
               timeTargetLabel: e.time_target_label,
               rirTarget: e.rir_target,
+              targetWeightKg:
+                e.target_weight_kg !== null && e.target_weight_kg !== undefined ? Number(e.target_weight_kg) : null,
               restSeconds: e.rest_seconds,
               trackingColumns: e.tracking_columns,
               coachCue: e.coach_cue ?? e.default_coach_cue ?? null,

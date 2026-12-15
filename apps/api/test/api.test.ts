@@ -779,6 +779,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(badIngest.statusCode, 401);
 
+    const walkTitle = `Apple Watch Walk ${Date.now().toString(36)}`;
     const shortcutIngest = await app.inject({
       method: "POST",
       url: "/api/health-sync/ingest",
@@ -787,7 +788,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
         date: "2026-12-11",
         steps: 9420,
         weightKg: 64.1,
-        activities: [{ title: "Apple Watch Walk", durationMinutes: 35, distanceKm: 3.1 }],
+        activities: [{ title: walkTitle, durationMinutes: 35, distanceKm: 3.1 }],
       },
     });
     assert.equal(shortcutIngest.statusCode, 200);
@@ -802,7 +803,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${syncToken}` },
       payload: {
         date: "2026-12-11",
-        activities: [{ title: "Apple Watch Walk", durationMinutes: 35, distanceKm: 3.1 }],
+        activities: [{ title: walkTitle, durationMinutes: 35, distanceKm: 3.1 }],
       },
     });
     assert.equal(repeatIngest.statusCode, 200);
@@ -858,5 +859,74 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
     });
     assert.equal(delBw.statusCode, 200);
+
+    // 4. Trainer can fetch, edit in-place, and delete a saved workout plan
+    const exList = await app.inject({
+      method: "GET",
+      url: "/api/trainer/exercises",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const firstExId = exList.json().exercises[0].id as string;
+
+    const createPlan = await app.inject({
+      method: "POST",
+      url: "/api/trainer/schemas",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        title: "Temp Editable Plan",
+        workoutNotes: "Initial notes",
+        sections: [
+          {
+            title: "Warmup",
+            sectionType: "regular",
+            exercises: [{ exerciseId: firstExId, prescribedSets: 2, repRangeLabel: "10 reps", rirTarget: "3" }],
+          },
+        ],
+      },
+    });
+    assert.equal(createPlan.statusCode, 201);
+    const planId = createPlan.json().id as string;
+
+    const getPlan = await app.inject({
+      method: "GET",
+      url: `/api/trainer/schemas/${planId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(getPlan.statusCode, 200);
+    assert.equal(getPlan.json().schema.sections[0].title, "Warmup");
+
+    const updatePlan = await app.inject({
+      method: "PUT",
+      url: `/api/trainer/schemas/${planId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        title: "Renamed Editable Plan",
+        workoutNotes: "Updated notes",
+        sections: [
+          {
+            title: "Main Lift",
+            sectionType: "superset",
+            exercises: [{ exerciseId: firstExId, prescribedSets: 4, repRangeLabel: "8-10 reps", rirTarget: "2", targetWeightKg: 12.5 }],
+          },
+        ],
+      },
+    });
+    assert.equal(updatePlan.statusCode, 200);
+
+    const getUpdated = await app.inject({
+      method: "GET",
+      url: `/api/trainer/schemas/${planId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(getUpdated.json().schema.title, "Renamed Editable Plan");
+    assert.equal(getUpdated.json().schema.sections[0].exercises[0].prescribedSets, 4);
+    assert.equal(getUpdated.json().schema.sections[0].exercises[0].targetWeightKg, 12.5);
+
+    const deletePlan = await app.inject({
+      method: "DELETE",
+      url: `/api/trainer/schemas/${planId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(deletePlan.statusCode, 200);
   });
 });

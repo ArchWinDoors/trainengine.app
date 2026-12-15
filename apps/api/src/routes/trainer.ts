@@ -531,9 +531,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           await db.query(
             `INSERT INTO workout_schema_exercises (
                trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
-               rep_range_label, time_target_label, rir_target, rest_seconds,
+               rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
                tracking_columns, coach_cue, technique_yt_id, technique_yt_start
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
             [
               trainerId,
               sectionId,
@@ -543,6 +543,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ex.repRangeLabel ?? null,
               ex.timeTargetLabel ?? null,
               ex.rirTarget ?? null,
+              ex.targetWeightKg ?? null,
               ex.restSeconds ?? 60,
               ex.trackingColumns,
               ex.coachCue ?? null,
@@ -556,6 +557,159 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
 
     return reply.code(201).send({ id: schemaId });
+  });
+
+  // Get full detail of a single saved workout plan (for editing in Workout Plan Builder)
+  app.get<{ Params: { id: string } }>("/api/trainer/schemas/:id", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const schema = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const sRes = await db.query(
+        `SELECT * FROM workout_schemas WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      if (sRes.rowCount === 0) return null;
+
+      const secRes = await db.query(
+        `SELECT * FROM workout_schema_sections WHERE schema_id = $1 ORDER BY sort_order ASC`,
+        [req.params.id]
+      );
+      const exRes = await db.query(
+        `SELECT wse.*, e.name AS exercise_name, e.thumbnail_key
+         FROM workout_schema_exercises wse
+         JOIN workout_schema_sections wss ON wss.id = wse.section_id
+         JOIN exercises e ON e.id = wse.exercise_id
+         WHERE wss.schema_id = $1
+         ORDER BY wss.sort_order ASC, wse.sort_order ASC`,
+        [req.params.id]
+      );
+
+      const sections = secRes.rows.map((sec) => ({
+        id: sec.id,
+        title: sec.title,
+        sectionType: sec.section_type,
+        sectionNotes: sec.section_notes,
+        sortOrder: sec.sort_order,
+        exercises: exRes.rows
+          .filter((e) => e.section_id === sec.id)
+          .map((e) => ({
+            id: e.id,
+            exerciseId: e.exercise_id,
+            name: e.exercise_name,
+            prescribedSets: e.prescribed_sets,
+            repRangeLabel: e.rep_range_label,
+            timeTargetLabel: e.time_target_label,
+            rirTarget: e.rir_target,
+            targetWeightKg: e.target_weight_kg !== null && e.target_weight_kg !== undefined ? Number(e.target_weight_kg) : null,
+            restSeconds: e.rest_seconds,
+            trackingColumns: e.tracking_columns,
+            coachCue: e.coach_cue,
+            techniqueYoutubeUrl: e.technique_yt_id
+              ? `https://youtu.be/${e.technique_yt_id}${e.technique_yt_start ? `?t=${e.technique_yt_start}` : ""}`
+              : null,
+          })),
+      }));
+
+      return {
+        id: sRes.rows[0].id,
+        title: sRes.rows[0].title,
+        heroImageUrl: sRes.rows[0].hero_image_url,
+        workoutNotes: sRes.rows[0].workout_notes,
+        isTemplate: sRes.rows[0].is_template,
+        sections,
+      };
+    });
+
+    if (!schema) return reply.code(404).send({ error: "Workout plan not found" });
+    return reply.send({ schema });
+  });
+
+  // Update an existing saved workout plan in-place (preserves client assignments)
+  app.put<{ Params: { id: string } }>("/api/trainer/schemas/:id", trainerOnly, async (req, reply) => {
+    const parsed = UpsertWorkoutSchemaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid workout plan", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const d = parsed.data;
+
+    for (const sec of d.sections) {
+      for (const ex of sec.exercises) {
+        if (ex.techniqueYoutubeUrl && !parseYouTubeInput(ex.techniqueYoutubeUrl)) {
+          return reply.code(400).send({ error: `Invalid YouTube URL: ${ex.techniqueYoutubeUrl}` });
+        }
+      }
+    }
+
+    const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const sRes = await db.query<{ id: string }>(
+        `UPDATE workout_schemas
+         SET title = $2,
+             hero_image_url = $3,
+             workout_notes = $4,
+             is_template = $5,
+             updated_at = now()
+         WHERE id = $1 AND trainer_id = $6
+         RETURNING id`,
+        [req.params.id, d.title, d.heroImageUrl ?? null, d.workoutNotes ?? null, d.isTemplate, trainerId]
+      );
+      if (sRes.rowCount === 0) return null;
+
+      await db.query(`DELETE FROM workout_schema_sections WHERE schema_id = $1`, [req.params.id]);
+
+      for (const [sIdx, sec] of d.sections.entries()) {
+        const secRes = await db.query<{ id: string }>(
+          `INSERT INTO workout_schema_sections (trainer_id, schema_id, title, section_type, section_notes, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id`,
+          [trainerId, req.params.id, sec.title, sec.sectionType, sec.sectionNotes ?? null, sec.sortOrder ?? sIdx]
+        );
+        const sectionId = secRes.rows[0].id;
+
+        for (const [eIdx, ex] of sec.exercises.entries()) {
+          const yt = ex.techniqueYoutubeUrl ? parseYouTubeInput(ex.techniqueYoutubeUrl) : null;
+          await db.query(
+            `INSERT INTO workout_schema_exercises (
+               trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
+               rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
+               tracking_columns, coach_cue, technique_yt_id, technique_yt_start
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            [
+              trainerId,
+              sectionId,
+              ex.exerciseId,
+              ex.sortOrder ?? eIdx,
+              ex.prescribedSets,
+              ex.repRangeLabel ?? null,
+              ex.timeTargetLabel ?? null,
+              ex.rirTarget ?? null,
+              ex.targetWeightKg ?? null,
+              ex.restSeconds ?? 60,
+              ex.trackingColumns,
+              ex.coachCue ?? null,
+              yt?.videoId ?? null,
+              yt?.startSec ?? null,
+            ]
+          );
+        }
+      }
+      return req.params.id;
+    });
+
+    if (!updated) return reply.code(404).send({ error: "Workout plan not found" });
+    return reply.send({ id: updated });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/trainer/schemas/:id", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM workout_schemas WHERE id = $1 AND trainer_id = $2 RETURNING id`,
+        [req.params.id, trainerId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Workout plan not found" });
+    return reply.send({ ok: true });
   });
 
   // ============================================================

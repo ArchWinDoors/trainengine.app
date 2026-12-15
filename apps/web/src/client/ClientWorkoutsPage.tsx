@@ -14,6 +14,8 @@ interface AssignedWorkout {
   exercise_count: number;
 }
 
+const QUICK_WEIGHTS_KG = [0, 2.5, 5, 7.5, 10, 12.5, 15, 20, 25, 30, 40, 50];
+
 interface RoutineExercise {
   id: string;
   exerciseId: string;
@@ -22,6 +24,7 @@ interface RoutineExercise {
   repRangeLabel: string | null;
   timeTargetLabel: string | null;
   rirTarget: string | null;
+  targetWeightKg?: number | null;
   restSeconds: number | null;
   trackingColumns: string[];
   coachCue: string | null;
@@ -134,6 +137,17 @@ function parseRepsFromLabel(label: string | null | undefined, fallback = 10): nu
   return plain ? Math.max(1, Number(plain[1])) : fallback;
 }
 
+function placeCursorStart(e: React.FocusEvent<HTMLInputElement>) {
+  const el = e.currentTarget;
+  requestAnimationFrame(() => {
+    try {
+      el.setSelectionRange(0, 0);
+    } catch {
+      // Ignore if browser disallows selection range
+    }
+  });
+}
+
 function playTimerChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -178,6 +192,8 @@ export function ClientWorkoutsPage() {
     tab?: "how-to" | "history";
   } | null>(null);
   const [collapsedExIds, setCollapsedExIds] = useState<Record<string, boolean>>({});
+  const [weightPickerExId, setWeightPickerExId] = useState<string | null>(null);
+  const [weightPickerScope, setWeightPickerScope] = useState<"next" | "all">("all");
   const [discardOpen, setDiscardOpen] = useState(false);
   const [finishedBanner, setFinishedBanner] = useState<string | null>(null);
   const [liveSections, setLiveSections] = useState<RoutineSection[]>([]);
@@ -282,13 +298,16 @@ export function ClientWorkoutsPage() {
           const defaultReps = String(parseRepsFromLabel(ex.repRangeLabel, 10));
           const defaultTime = String(parseSecondsFromLabel(ex.timeTargetLabel, 30));
           const defaultRir = ex.rirTarget?.match(/\d+/)?.[0] ?? "2";
+          const defaultWeight =
+            ex.targetWeightKg !== null && ex.targetWeightKg !== undefined ? String(ex.targetWeightKg) : "0";
           const prevSets = ex.lastSets ?? [];
           initial[ex.exerciseId] = Array.from({ length: ex.prescribedSets }, (_, i) => {
             const prev = prevSets[i] ?? prevSets[prevSets.length - 1];
             return {
               setNumber: i + 1,
               reps: prev?.reps !== null && prev?.reps !== undefined ? String(prev.reps) : defaultReps,
-              weightKg: prev?.weightKg !== null && prev?.weightKg !== undefined ? String(prev.weightKg) : "0",
+              weightKg:
+                prev?.weightKg !== null && prev?.weightKg !== undefined ? String(prev.weightKg) : defaultWeight,
               timeSeconds:
                 prev?.timeSeconds !== null && prev?.timeSeconds !== undefined
                   ? String(prev.timeSeconds)
@@ -518,6 +537,32 @@ export function ClientWorkoutsPage() {
         r.setNumber === setNumber ? { ...r, [field]: val } : r
       ),
     }));
+  }
+
+  function applyQuickWeight(exerciseId: string, weightKg: number, scope: "next" | "all") {
+    const clean = String(Math.max(0, Math.round(weightKg * 10) / 10));
+    setSetsByEx((prev) => {
+      const list = prev[exerciseId] ?? [];
+      if (scope === "all") {
+        return {
+          ...prev,
+          [exerciseId]: list.map((r) => (r.isCompleted ? r : { ...r, weightKg: clean })),
+        };
+      }
+      const nextTarget = list.find((r) => !r.isCompleted) ?? list[list.length - 1];
+      if (!nextTarget) return prev;
+      return {
+        ...prev,
+        [exerciseId]: list.map((r) => (r.setNumber === nextTarget.setNumber ? { ...r, weightKg: clean } : r)),
+      };
+    });
+  }
+
+  function nudgeQuickWeight(exerciseId: string, delta: number, scope: "next" | "all") {
+    const list = setsByEx[exerciseId] ?? [];
+    const refRow = list.find((r) => !r.isCompleted) ?? list[list.length - 1];
+    const current = Number(refRow?.weightKg || 0);
+    applyQuickWeight(exerciseId, Math.max(0, current + delta), scope);
   }
 
   function addSet(exerciseId: string) {
@@ -1017,6 +1062,11 @@ export function ClientWorkoutsPage() {
                                 {ex.timeTargetLabel}
                               </span>
                             )}
+                            {ex.targetWeightKg !== null && ex.targetWeightKg !== undefined && ex.targetWeightKg > 0 && (
+                              <span className="px-2 py-0.5 rounded-md bg-primary-tint/70 text-primary text-[11px] font-semibold tabular-nums">
+                                Target: {ex.targetWeightKg} kg
+                              </span>
+                            )}
                             {lastSummary && (
                               <span className="px-2 py-0.5 rounded-md bg-surface-card/70 text-[11px] text-on-surface-muted tabular-nums">
                                 {lastSummary}
@@ -1100,11 +1150,18 @@ export function ClientWorkoutsPage() {
                                 return (
                                   <div key={c} className="relative flex items-center">
                                     <input
-                                      type="number"
+                                      type="text"
                                       inputMode="numeric"
+                                      pattern="[0-9]*"
                                       value={String(row[field])}
+                                      onFocus={placeCursorStart}
                                       onChange={(e) =>
-                                        updateCell(ex.exerciseId, row.setNumber, field, e.target.value)
+                                        updateCell(
+                                          ex.exerciseId,
+                                          row.setNumber,
+                                          field,
+                                          e.target.value.replace(/[^0-9]/g, "")
+                                        )
                                       }
                                       className={`w-full h-10 pl-2 pr-9 rounded-xl bg-surface-input border text-center text-lg font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                         isTimingThisRow
@@ -1142,11 +1199,19 @@ export function ClientWorkoutsPage() {
                               return (
                                 <input
                                   key={c}
-                                  type="number"
-                                  inputMode="decimal"
+                                  type="text"
+                                  inputMode={c === "reps" ? "numeric" : "decimal"}
                                   value={String(row[field])}
+                                  onFocus={placeCursorStart}
                                   onChange={(e) =>
-                                    updateCell(ex.exerciseId, row.setNumber, field, e.target.value)
+                                    updateCell(
+                                      ex.exerciseId,
+                                      row.setNumber,
+                                      field,
+                                      c === "reps"
+                                        ? e.target.value.replace(/[^0-9]/g, "")
+                                        : e.target.value.replace(/[^0-9.]/g, "")
+                                    )
                                   }
                                   className={`h-10 rounded-xl bg-surface-input border border-outline-subtle text-center text-lg font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                     row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
@@ -1180,6 +1245,22 @@ export function ClientWorkoutsPage() {
                           <Icon name="add" size={16} />
                           <span>Add Set</span>
                         </button>
+                        {cols.includes("weight") && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWeightPickerExId((cur) => (cur === ex.id ? null : ex.id))
+                            }
+                            className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              weightPickerExId === ex.id
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface-card-header hover:bg-surface-card-elevated text-on-surface"
+                            }`}
+                          >
+                            <Icon name="fitness_center" size={15} />
+                            <span>Weights</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "history" })}
@@ -1203,6 +1284,71 @@ export function ClientWorkoutsPage() {
                           <Icon name="done_all" size={18} />
                         </button>
                       </div>
+
+                      {/* Quick Weight Picker Drawer inside Exercise Card */}
+                      {cols.includes("weight") && weightPickerExId === ex.id && (
+                        <div className="mt-2 rounded-2xl bg-surface-card border border-outline-subtle p-3 flex flex-col gap-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="inline-flex bg-surface-card-elevated p-0.5 rounded-full border border-outline-subtle">
+                              {(
+                                [
+                                  { id: "all", label: "All Open Sets" },
+                                  { id: "next", label: "Next Set Only" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setWeightPickerScope(opt.id)}
+                                  className={`px-2.5 h-7 rounded-full text-[11px] font-semibold cursor-pointer ${
+                                    weightPickerScope === opt.id
+                                      ? "bg-primary text-on-primary"
+                                      : "text-on-surface-secondary"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => nudgeQuickWeight(ex.exerciseId, -2.5, weightPickerScope)}
+                                className="h-7 px-2.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
+                              >
+                                -2.5 kg
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => nudgeQuickWeight(ex.exerciseId, 2.5, weightPickerScope)}
+                                className="h-7 px-2.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
+                              >
+                                +2.5 kg
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {QUICK_WEIGHTS_KG.map((w) => {
+                              const activeRow = rows.find((r) => !r.isCompleted) ?? rows[rows.length - 1];
+                              const isSelected = activeRow && Number(activeRow.weightKg) === w;
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  onClick={() => applyQuickWeight(ex.exerciseId, w, weightPickerScope)}
+                                  className={`h-8 px-3 rounded-full text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
+                                    isSelected
+                                      ? "bg-primary text-on-primary"
+                                      : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:border-primary hover:text-on-surface"
+                                  }`}
+                                >
+                                  {w === 0 ? "BW" : `${w} kg`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                     )}
                   </section>

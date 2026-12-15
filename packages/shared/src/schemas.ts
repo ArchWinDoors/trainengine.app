@@ -208,6 +208,7 @@ export const WorkoutSchemaExerciseInputSchema = z.object({
   repRangeLabel: z.string().trim().max(60).nullable().optional(),
   timeTargetLabel: z.string().trim().max(60).nullable().optional(),
   rirTarget: z.string().trim().max(30).nullable().optional(),
+  targetWeightKg: z.number().min(0).max(1000).nullable().optional(),
   restSeconds: z.number().int().min(0).max(900).nullable().optional(),
   trackingColumns: z.array(TrackingMetricSchema).min(1).default(["reps", "weight"]),
   coachCue: z.string().trim().max(2000).nullable().optional(),
