@@ -29,14 +29,33 @@ import { invalidateTenantCache } from "../middleware/tenant.js";
 const UploadUrlSchema = z.object({
   exerciseSlug: z.string().trim().min(2).max(80).regex(/^[a-z0-9-]+$/),
   version: z.string().trim().regex(/^v\d+$/).default("v1"),
-  assetType: z.enum(["thumb", "poster", "demo_mp4", "demo_webm"]),
+  assetType: z.enum([
+    "thumb",
+    "thumb_webp",
+    "thumb_png",
+    "thumb_jpg",
+    "poster",
+    "poster_webp",
+    "poster_png",
+    "poster_jpg",
+    "demo_mp4",
+    "demo_webm",
+    "demo_gif",
+  ]),
 });
 
 const ASSET_MAP = {
   thumb: { filename: "thumb.webp", contentType: "image/webp" },
+  thumb_webp: { filename: "thumb.webp", contentType: "image/webp" },
+  thumb_png: { filename: "thumb.png", contentType: "image/png" },
+  thumb_jpg: { filename: "thumb.jpg", contentType: "image/jpeg" },
   poster: { filename: "poster.webp", contentType: "image/webp" },
+  poster_webp: { filename: "poster.webp", contentType: "image/webp" },
+  poster_png: { filename: "poster.png", contentType: "image/png" },
+  poster_jpg: { filename: "poster.jpg", contentType: "image/jpeg" },
   demo_mp4: { filename: "demo.mp4", contentType: "video/mp4" },
   demo_webm: { filename: "demo.webm", contentType: "video/webm" },
+  demo_gif: { filename: "demo.gif", contentType: "image/gif" },
 } as const;
 
 function slugify(input: string): string {
