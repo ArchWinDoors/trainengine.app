@@ -512,10 +512,17 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
                  JOIN workout_schema_sections wss ON wss.id = wse.section_id
                  WHERE wss.schema_id = ws.id) AS exercise_count,
                 (SELECT COUNT(*)::int FROM client_workout_assignments a
-                 WHERE a.schema_id = ws.id AND a.is_active = TRUE) AS assigned_clients
+                 WHERE a.schema_id = ws.id AND a.is_active = TRUE) AS assigned_clients,
+                COALESCE(
+                  (SELECT json_agg(json_build_object('id', u.id, 'fullName', u.full_name) ORDER BY u.full_name ASC)
+                   FROM client_workout_assignments a
+                   JOIN users u ON u.id = a.client_id
+                   WHERE a.schema_id = ws.id AND a.is_active = TRUE),
+                  '[]'::json
+                ) AS assigned_client_list
          FROM workout_schemas ws
          WHERE ws.trainer_id = $1
-         ORDER BY ws.updated_at DESC`,
+         ORDER BY LOWER(ws.title) ASC, ws.updated_at DESC`,
         [trainerId]
       );
       return res.rows;
@@ -742,6 +749,85 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
     if (!deleted) return reply.code(404).send({ error: "Workout plan not found" });
     return reply.send({ ok: true });
+  });
+
+  // Duplicate an existing saved workout plan (deep copy of all sections & exercises under a new name)
+  app.post<{ Params: { id: string } }>("/api/trainer/schemas/:id/duplicate", trainerOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        title: z.string().trim().min(2).max(140).optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid title for duplicated plan" });
+    }
+    const trainerId = req.authUser!.trainerId!;
+
+    const duplicated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const origRes = await db.query(
+        `SELECT * FROM workout_schemas WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      const orig = origRes.rows[0];
+      if (!orig) return null;
+
+      const newTitle = parsed.data.title || `${orig.title} (Copy)`;
+      const newPlanRes = await db.query<{ id: string }>(
+        `INSERT INTO workout_schemas (trainer_id, title, hero_image_url, workout_notes, is_template)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id`,
+        [trainerId, newTitle, orig.hero_image_url, orig.workout_notes, orig.is_template]
+      );
+      const newPlanId = newPlanRes.rows[0].id;
+
+      const secsRes = await db.query(
+        `SELECT * FROM workout_schema_sections WHERE schema_id = $1 ORDER BY sort_order ASC`,
+        [orig.id]
+      );
+      for (const sec of secsRes.rows) {
+        const newSecRes = await db.query<{ id: string }>(
+          `INSERT INTO workout_schema_sections (trainer_id, schema_id, title, section_type, section_notes, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id`,
+          [trainerId, newPlanId, sec.title, sec.section_type, sec.section_notes, sec.sort_order]
+        );
+        const newSecId = newSecRes.rows[0].id;
+
+        const exsRes = await db.query(
+          `SELECT * FROM workout_schema_exercises WHERE section_id = $1 ORDER BY sort_order ASC`,
+          [sec.id]
+        );
+        for (const ex of exsRes.rows) {
+          await db.query(
+            `INSERT INTO workout_schema_exercises (
+               trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
+               rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
+               tracking_columns, coach_cue, technique_yt_id, technique_yt_start
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            [
+              trainerId,
+              newSecId,
+              ex.exercise_id,
+              ex.sort_order,
+              ex.prescribed_sets,
+              ex.rep_range_label,
+              ex.time_target_label,
+              ex.rir_target,
+              ex.target_weight_kg,
+              ex.rest_seconds,
+              ex.tracking_columns,
+              ex.coach_cue,
+              ex.technique_yt_id,
+              ex.technique_yt_start,
+            ]
+          );
+        }
+      }
+      return { id: newPlanId, title: newTitle };
+    });
+
+    if (!duplicated) return reply.code(404).send({ error: "Workout plan not found" });
+    return reply.code(201).send(duplicated);
   });
 
   // ============================================================

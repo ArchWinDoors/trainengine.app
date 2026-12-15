@@ -3,8 +3,20 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
+import { AVATAR_PRESETS, AvatarPresetSvg, UserAvatar, type AvatarCategory } from "../components/UserAvatar";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+
+const THEME_SWATCHES = [
+  { name: "Emerald", hex: "#34D399" },
+  { name: "Sky", hex: "#38BDF8" },
+  { name: "Amber", hex: "#F59E0B" },
+  { name: "Rose", hex: "#FB7185" },
+  { name: "Violet", hex: "#A78BFA" },
+  { name: "Cyan", hex: "#22D3EE" },
+  { name: "Lime", hex: "#84CC16" },
+  { name: "Crimson", hex: "#EF4444" },
+];
 
 interface BodyWeightEntry {
   id: string;
@@ -36,9 +48,16 @@ function todayIso(): string {
 }
 
 export function ClientProfilePage() {
-  const { user, logout } = useApp();
+  const { tenant, user, updateUserPreferences, logout } = useApp();
   const navigate = useNavigate();
   const qc = useQueryClient();
+
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [avatarTab, setAvatarTab] = useState<"all" | AvatarCategory>("all");
+  const [customThemeHex, setCustomThemeHex] = useState(
+    user?.themeColorHex || tenant?.tokens.primary || "#34D399"
+  );
+  const [prefSavedMsg, setPrefSavedMsg] = useState<string | null>(null);
 
   const [stepInput, setStepInput] = useState("");
   const [weightInput, setWeightInput] = useState("");
@@ -65,6 +84,25 @@ export function ClientProfilePage() {
   const { data: syncStatus } = useQuery({
     queryKey: ["client-health-sync-status"],
     queryFn: () => apiFetch<HealthSyncStatus>("/api/client/health-sync/status"),
+  });
+
+  const savePreferences = useMutation({
+    mutationFn: (patch: { avatarUrl?: string | null; themeColorHex?: string | null }) =>
+      apiFetch<{ avatarUrl: string | null; themeColorHex: string | null }>(
+        "/api/client/profile/preferences",
+        {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        }
+      ),
+    onSuccess: (res) => {
+      updateUserPreferences({
+        avatarUrl: res.avatarUrl,
+        themeColorHex: res.themeColorHex,
+      });
+      setPrefSavedMsg("Saved!");
+      setTimeout(() => setPrefSavedMsg(null), 1600);
+    },
   });
 
   const saveSteps = useMutation({
@@ -213,19 +251,125 @@ export function ClientProfilePage() {
         </button>
       </div>
 
-      {/* Athlete Card */}
-      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex items-center gap-4">
-        <div className="w-14 h-14 rounded-full bg-primary-tint border border-primary-border text-primary flex items-center justify-center text-lg font-bold">
-          {(user?.fullName || "U")
-            .split(" ")
-            .map((p) => p[0])
-            .join("")
-            .slice(0, 2)
-            .toUpperCase()}
+      {/* Athlete Card with Curated Avatar Picker */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <button
+            type="button"
+            onClick={() => setAvatarModalOpen(true)}
+            aria-label="Choose profile avatar"
+            className="relative group cursor-pointer shrink-0"
+          >
+            <UserAvatar
+              avatarUrl={user?.avatarUrl}
+              fullName={user?.fullName}
+              sizeClass="w-16 h-16"
+              textClass="text-lg"
+              className="ring-2 ring-primary/40 group-hover:ring-primary transition-all"
+            />
+            <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-primary text-on-primary border-2 border-surface-card flex items-center justify-center shadow">
+              <Icon name="edit" size={12} />
+            </span>
+          </button>
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold truncate">{user?.fullName}</h2>
+            <p className="text-sm text-on-surface-secondary truncate">{user?.email}</p>
+            <button
+              type="button"
+              onClick={() => setAvatarModalOpen(true)}
+              className="text-xs text-primary font-semibold hover:underline mt-0.5 cursor-pointer"
+            >
+              Choose Avatar
+            </button>
+          </div>
         </div>
-        <div>
-          <h2 className="text-lg font-bold">{user?.fullName}</h2>
-          <p className="text-sm text-on-surface-secondary">{user?.email}</p>
+      </section>
+
+      {/* Personal App Theme Card */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+              <Icon name="palette" size={19} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold leading-tight">App Theme</h2>
+              <p className="text-xs text-on-surface-secondary">
+                Personalize your accent color or use {tenant?.brandName ?? "Studio"} default
+              </p>
+            </div>
+          </div>
+          {prefSavedMsg && (
+            <span className="px-2.5 py-0.5 rounded-full bg-success-tint text-success text-[11px] font-semibold">
+              {prefSavedMsg}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={savePreferences.isPending}
+            onClick={() => {
+              if (tenant?.tokens.primary) setCustomThemeHex(tenant.tokens.primary);
+              savePreferences.mutate({ themeColorHex: null });
+            }}
+            className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 border cursor-pointer transition-colors ${
+              !user?.themeColorHex
+                ? "bg-primary-tint border-primary-border text-primary"
+                : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+            }`}
+          >
+            <span
+              className="w-3 h-3 rounded-full border border-white/20"
+              style={{ backgroundColor: tenant?.tokens.primary ?? "#34D399" }}
+            />
+            <span>Studio Default</span>
+          </button>
+
+          {THEME_SWATCHES.map((sw) => {
+            const active = user?.themeColorHex?.toUpperCase() === sw.hex.toUpperCase();
+            return (
+              <button
+                key={sw.hex}
+                type="button"
+                disabled={savePreferences.isPending}
+                onClick={() => {
+                  setCustomThemeHex(sw.hex);
+                  savePreferences.mutate({ themeColorHex: sw.hex });
+                }}
+                title={sw.name}
+                aria-label={`${sw.name} theme`}
+                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform hover:scale-105 ${
+                  active ? "ring-2 ring-white ring-offset-2 ring-offset-surface-card scale-105" : ""
+                }`}
+                style={{ backgroundColor: sw.hex }}
+              >
+                {active && <Icon name="check" size={16} className="text-[#111112]" />}
+              </button>
+            );
+          })}
+
+          <label
+            title="Pick custom color"
+            className="h-9 px-3 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <input
+              type="color"
+              value={customThemeHex}
+              onChange={(e) => {
+                const hex = e.target.value.toUpperCase();
+                setCustomThemeHex(hex);
+                updateUserPreferences({ themeColorHex: hex });
+              }}
+              onBlur={(e) => {
+                const hex = e.target.value.toUpperCase();
+                savePreferences.mutate({ themeColorHex: hex });
+              }}
+              className="w-4 h-4 rounded bg-transparent border-0 cursor-pointer p-0"
+            />
+            <span>Custom</span>
+          </label>
         </div>
       </section>
 
@@ -525,6 +669,82 @@ export function ClientProfilePage() {
           {syncStatus?.enabled ? "Manage Health Sync & Setup Guide" : "Set Up Apple Health / Shortcut Sync"}
         </button>
       </section>
+
+      {/* Curated Avatar Picker Modal */}
+      <ModalDialog
+        open={avatarModalOpen}
+        onClose={() => setAvatarModalOpen(false)}
+        title="Choose Your Avatar"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex bg-surface-card-elevated p-1 rounded-full border border-outline-subtle">
+              {(
+                [
+                  { id: "all", label: "All (20)" },
+                  { id: "characters", label: "Characters" },
+                  { id: "mascots", label: "Mascots" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setAvatarTab(t.id)}
+                  className={`h-7 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                    avatarTab === t.id
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={savePreferences.isPending}
+              onClick={() => {
+                savePreferences.mutate({ avatarUrl: null });
+                setAvatarModalOpen(false);
+              }}
+              className="text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+            >
+              Use Initials
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-3 max-h-80 overflow-y-auto p-1">
+            {AVATAR_PRESETS.filter((p) => avatarTab === "all" || p.category === avatarTab).map((preset) => {
+              const value = `avatar:${preset.id}`;
+              const selected = user?.avatarUrl === value;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={savePreferences.isPending}
+                  onClick={() => {
+                    savePreferences.mutate({ avatarUrl: value });
+                    setAvatarModalOpen(false);
+                  }}
+                  className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl border cursor-pointer transition-all ${
+                    selected
+                      ? "bg-primary-tint/50 border-primary ring-1 ring-primary"
+                      : "bg-surface-card-elevated border-outline-subtle hover:border-primary/60"
+                  }`}
+                >
+                  <span className="w-14 h-14 rounded-full overflow-hidden">
+                    <AvatarPresetSvg presetId={preset.id} />
+                  </span>
+                  <span className="text-[11px] font-medium text-on-surface-secondary truncate max-w-full">
+                    {preset.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </ModalDialog>
 
       {/* Health Sync Setup Modal */}
       <ModalDialog

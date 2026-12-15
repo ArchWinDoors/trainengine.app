@@ -71,26 +71,31 @@ export function LoginPage() {
         ) : (
           <>
             {tenant?.logoUrl ? (
-              <img
-                src={tenant.logoUrl}
-                alt={brandName}
-                className="max-h-28 w-auto max-w-[280px] object-contain"
-              />
+              <>
+                <img
+                  src={tenant.logoUrl}
+                  alt={brandName}
+                  className="max-h-28 w-auto max-w-[280px] object-contain"
+                />
+                <h1 className="sr-only">{brandName}</h1>
+              </>
             ) : tenant?.iconUrl ? (
-              <img
-                src={tenant.iconUrl}
-                alt={brandName}
-                className="w-16 h-16 object-contain rounded-2xl"
-              />
+              <>
+                <img
+                  src={tenant.iconUrl}
+                  alt={brandName}
+                  className="w-16 h-16 object-contain rounded-2xl"
+                />
+                <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
+              </>
             ) : (
-              <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
-                <Icon name="bolt" size={28} filled />
-              </div>
+              <>
+                <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
+                  <Icon name="bolt" size={28} filled />
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
+              </>
             )}
-            <div className="flex flex-col gap-1">
-              <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
-              <span className="font-mono text-xs text-primary">{tenant?.hostname}</span>
-            </div>
           </>
         )}
       </div>

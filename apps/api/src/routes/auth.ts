@@ -98,9 +98,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           email: string;
           full_name: string;
           avatar_url: string | null;
+          theme_color_hex: string | null;
           password_hash: string | null;
         }>(
-          `SELECT id, trainer_id, role, email, full_name, avatar_url, password_hash
+          `SELECT id, trainer_id, role, email, full_name, avatar_url, theme_color_hex, password_hash
            FROM users
            WHERE trainer_id IS NULL AND role = 'platform_admin' AND LOWER(email) = $1 AND is_active = TRUE
            LIMIT 1`,
@@ -116,9 +117,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         email: string;
         full_name: string;
         avatar_url: string | null;
+        theme_color_hex: string | null;
         password_hash: string | null;
       }>(
-        `SELECT id, trainer_id, role, email, full_name, avatar_url, password_hash
+        `SELECT id, trainer_id, role, email, full_name, avatar_url, theme_color_hex, password_hash
          FROM users
          WHERE trainer_id = $1 AND LOWER(email) = $2 AND is_active = TRUE
          LIMIT 1`,
@@ -140,6 +142,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         email: userRow.email,
         fullName: userRow.full_name,
         avatarUrl: userRow.avatar_url,
+        themeColorHex: userRow.theme_color_hex,
       },
     });
   });

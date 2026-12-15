@@ -1,5 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { buildYouTubeEmbedUrl, buildYouTubeThumbnailUrl } from "@trainengine/shared";
+import {
+  buildYouTubeEmbedUrl,
+  buildYouTubeThumbnailUrl,
+  deriveBrandTokens,
+  HexColorSchema,
+} from "@trainengine/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withRlsTx } from "../db/pool.js";
@@ -1482,5 +1487,54 @@ export async function registerClientRoutes(app: FastifyInstance) {
     );
 
     return reply.send({ ok: true, synced: summary });
+  });
+
+  // ============================================================
+  // 7. CLIENT PERSONAL THEME & CURATED AVATAR PREFERENCES
+  // ============================================================
+  app.patch("/api/client/profile/preferences", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        themeColorHex: HexColorSchema.nullable().optional(),
+        avatarUrl: z
+          .string()
+          .trim()
+          .regex(/^avatar:[a-z0-9-]+$/, "Must be a valid curated avatar preset")
+          .nullable()
+          .optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid preference payload", details: parsed.error.flatten() });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+    const hasTheme = d.themeColorHex !== undefined;
+    const normalizedHex = d.themeColorHex
+      ? `#${d.themeColorHex.replace(/^#/, "").toUpperCase()}`
+      : null;
+    const hasAvatar = d.avatarUrl !== undefined;
+
+    const updated = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query<{ avatar_url: string | null; theme_color_hex: string | null }>(
+        `UPDATE users
+         SET theme_color_hex = CASE WHEN $2 THEN $3 ELSE theme_color_hex END,
+             avatar_url = CASE WHEN $4 THEN $5 ELSE avatar_url END,
+             updated_at = now()
+         WHERE id = $1 AND trainer_id = $6
+         RETURNING avatar_url, theme_color_hex`,
+        [clientId, hasTheme, normalizedHex, hasAvatar, d.avatarUrl ?? null, trainerId]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!updated) return reply.code(404).send({ error: "User not found" });
+    return reply.send({
+      avatarUrl: updated.avatar_url,
+      themeColorHex: updated.theme_color_hex,
+      tokens: updated.theme_color_hex ? deriveBrandTokens(updated.theme_color_hex) : null,
+    });
   });
 }

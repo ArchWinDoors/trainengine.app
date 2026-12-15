@@ -1,8 +1,9 @@
-import type {
-  DerivedBrandTokens,
-  TenantBootstrap,
-  TrainerLandingConfig,
-  UserRole,
+import {
+  deriveBrandTokens,
+  type DerivedBrandTokens,
+  type TenantBootstrap,
+  type TrainerLandingConfig,
+  type UserRole,
 } from "@trainengine/shared";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
@@ -14,6 +15,7 @@ export interface SessionUser {
   email: string;
   fullName: string;
   avatarUrl: string | null;
+  themeColorHex?: string | null;
 }
 
 export interface MaintenanceInfo {
@@ -39,6 +41,7 @@ interface AppContextValue {
       landing?: TrainerLandingConfig;
     }
   ) => void;
+  updateUserPreferences: (patch: { avatarUrl?: string | null; themeColorHex?: string | null }) => void;
   logout: () => Promise<void>;
 }
 
@@ -60,6 +63,20 @@ function writeCssBrandVars(tokens: DerivedBrandTokens) {
   root.style.setProperty("--brand-on-primary", tokens.onPrimary);
   root.style.setProperty("--brand-header-gradient-start", tokens.headerGradientStart);
   root.style.setProperty("--brand-header-gradient-end", tokens.headerGradientEnd);
+}
+
+function resolveEffectiveTokens(
+  tenant: TenantBootstrap | null,
+  user: SessionUser | null
+): DerivedBrandTokens | null {
+  if (user?.role === "client" && user.themeColorHex) {
+    try {
+      return deriveBrandTokens(user.themeColorHex);
+    } catch {
+      // Fallback to studio tokens if invalid hex
+    }
+  }
+  return tenant?.tokens ?? null;
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -102,6 +119,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const updateUserPreferences = useCallback(
+    (patch: { avatarUrl?: string | null; themeColorHex?: string | null }) => {
+      setUser((prev) => {
+        if (!prev) return prev;
+        const next: SessionUser = {
+          ...prev,
+          avatarUrl: patch.avatarUrl !== undefined ? patch.avatarUrl : prev.avatarUrl,
+          themeColorHex: patch.themeColorHex !== undefined ? patch.themeColorHex : prev.themeColorHex,
+        };
+        const effective = resolveEffectiveTokens(tenant, next);
+        if (effective) writeCssBrandVars(effective);
+        return next;
+      });
+    },
+    [tenant]
+  );
+
   const refreshSession = useCallback(async () => {
     try {
       const [brandRes, meRes] = await Promise.all([
@@ -109,10 +143,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         apiFetch<{ user: SessionUser | null }>("/api/auth/me"),
       ]);
       setTenant(brandRes.tenant);
-      writeCssBrandVars(brandRes.tenant.tokens);
+      setUser(meRes.user);
+      const effective = resolveEffectiveTokens(brandRes.tenant, meRes.user);
+      if (effective) writeCssBrandVars(effective);
       document.title = brandRes.tenant.brandName;
       if (brandRes.maintenance) setMaintenance(brandRes.maintenance);
-      setUser(meRes.user);
     } catch {
       // Domain may be unconfigured or offline
     } finally {
@@ -130,11 +165,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     await apiFetch("/api/auth/logout", { method: "POST" });
     setUser(null);
-  }, []);
+    if (tenant?.tokens) {
+      writeCssBrandVars(tenant.tokens);
+    }
+  }, [tenant]);
 
   return (
     <AppContext.Provider
-      value={{ tenant, user, maintenance, loading, refreshSession, applyBrandTokens, logout }}
+      value={{
+        tenant,
+        user,
+        maintenance,
+        loading,
+        refreshSession,
+        applyBrandTokens,
+        updateUserPreferences,
+        logout,
+      }}
     >
       {children}
     </AppContext.Provider>

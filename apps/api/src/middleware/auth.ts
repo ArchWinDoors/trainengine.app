@@ -13,6 +13,7 @@ export interface AuthUser {
   email: string;
   fullName: string;
   avatarUrl: string | null;
+  themeColorHex: string | null;
 }
 
 export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | null> {
@@ -28,8 +29,9 @@ export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | n
       email: string;
       full_name: string;
       avatar_url: string | null;
+      theme_color_hex: string | null;
     }>(
-      `SELECT u.id, u.trainer_id, u.role, u.email, u.full_name, u.avatar_url
+      `SELECT u.id, u.trainer_id, u.role, u.email, u.full_name, u.avatar_url, u.theme_color_hex
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1
@@ -60,6 +62,7 @@ export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | n
     email: row.email,
     fullName: row.full_name,
     avatarUrl: row.avatar_url,
+    themeColorHex: row.theme_color_hex,
   };
 }
 

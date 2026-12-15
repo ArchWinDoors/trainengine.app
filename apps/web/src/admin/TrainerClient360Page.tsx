@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
+import { UserAvatar } from "../components/UserAvatar";
 import { apiFetch } from "../lib/api";
 
 const WEEK_DAYS = [
@@ -19,6 +20,7 @@ interface Client360Response {
     id: string;
     full_name: string;
     email: string;
+    avatar_url?: string | null;
     goal_summary: string | null;
   };
   assignments: Array<{
@@ -214,6 +216,12 @@ export function TrainerClient360Page() {
           >
             <Icon name="chevron_left" size={20} />
           </Link>
+          <UserAvatar
+            avatarUrl={data.client.avatar_url}
+            fullName={data.client.full_name}
+            sizeClass="w-11 h-11"
+            textClass="text-sm"
+          />
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{data.client.full_name} — 360° Workspace</h1>
             <p className="text-sm text-on-surface-secondary">

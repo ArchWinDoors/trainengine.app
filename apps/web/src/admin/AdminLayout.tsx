@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
@@ -16,52 +16,95 @@ export function AdminLayout() {
   const { tenant, user, logout } = useApp();
   const navigate = useNavigate();
 
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("te_admin_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("te_admin_sidebar_collapsed", next ? "1" : "0");
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
+
+  async function handleLogout() {
+    await logout();
+    navigate("/login", { replace: true });
+  }
+
+  const brandIcon = tenant?.iconUrl ? (
+    <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+      <img src={tenant.iconUrl} alt={tenant.brandName} className="w-full h-full object-contain p-1" />
+    </div>
+  ) : (
+    <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+      <Icon name="bolt" size={22} filled />
+    </div>
+  );
+
   return (
     <div className="min-h-dvh bg-surface text-on-surface flex">
-      {/* Desktop Fixed 260px Sidebar */}
-      <aside className="hidden lg:flex flex-col w-[260px] shrink-0 bg-[#151517] border-r border-outline-subtle sticky top-0 h-dvh justify-between p-4">
-        <div className="flex flex-col gap-6">
-          <div className="flex items-center gap-3 px-2 pt-1">
-            {tenant?.iconUrl ? (
-              <>
-                <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
-                  <img
-                    src={tenant.iconUrl}
-                    alt={tenant.brandName}
-                    className="w-full h-full object-contain p-1"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-base truncate">{tenant.brandName}</div>
-                  <div className="text-[11px] font-mono text-on-surface-muted truncate">
-                    {tenant.hostname}
+      {/* Desktop Collapsible Sidebar (260px expanded <-> 76px minimized) */}
+      <aside
+        className={`hidden lg:flex flex-col shrink-0 bg-[#151517] border-r border-outline-subtle sticky top-0 h-dvh justify-between transition-[width] duration-200 ease-out ${
+          collapsed ? "w-[76px] p-3" : "w-[260px] p-4"
+        }`}
+      >
+        <div className="flex flex-col gap-5">
+          <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between gap-2"} pt-1`}>
+            {!collapsed && (
+              <div className="flex items-center gap-3 min-w-0 px-1">
+                {tenant?.iconUrl ? (
+                  <>
+                    {brandIcon}
+                    <div className="min-w-0">
+                      <div className="font-bold text-base truncate">{tenant.brandName}</div>
+                      <div className="text-[11px] font-mono text-on-surface-muted truncate">
+                        {tenant.hostname}
+                      </div>
+                    </div>
+                  </>
+                ) : tenant?.logoUrl ? (
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <img
+                      src={tenant.logoUrl}
+                      alt={tenant.brandName}
+                      className="max-h-11 w-auto max-w-[170px] object-contain object-left"
+                    />
                   </div>
-                </div>
-              </>
-            ) : tenant?.logoUrl ? (
-              <div className="flex flex-col gap-1 min-w-0">
-                <img
-                  src={tenant.logoUrl}
-                  alt={tenant.brandName}
-                  className="max-h-12 w-auto max-w-[200px] object-contain object-left"
-                />
-                <div className="text-[11px] font-mono text-on-surface-muted truncate">
-                  {tenant.hostname}
-                </div>
+                ) : (
+                  <>
+                    {brandIcon}
+                    <div className="min-w-0">
+                      <div className="font-bold text-base truncate">{tenant?.brandName ?? "Studio"}</div>
+                      <div className="text-[11px] font-mono text-on-surface-muted truncate">
+                        {tenant?.hostname}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
-            ) : (
-              <>
-                <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
-                  <Icon name="bolt" size={22} filled />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-base truncate">{tenant?.brandName ?? "Studio"}</div>
-                  <div className="text-[11px] font-mono text-on-surface-muted truncate">
-                    {tenant?.hostname}
-                  </div>
-                </div>
-              </>
             )}
+
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              title={collapsed ? "Expand side menu" : "Minimize side menu"}
+              aria-label={collapsed ? "Expand side menu" : "Minimize side menu"}
+              className="w-9 h-9 rounded-xl bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface shrink-0 cursor-pointer transition-colors"
+            >
+              <Icon name={collapsed ? "chevron_right" : "chevron_left"} size={20} />
+            </button>
           </div>
 
           <nav aria-label="Trainer Admin" className="flex flex-col gap-1">
@@ -70,8 +113,11 @@ export function AdminLayout() {
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                title={collapsed ? item.label : undefined}
                 className={({ isActive }) =>
-                  `h-11 px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
+                  `h-11 rounded-xl flex items-center text-sm font-medium transition-colors ${
+                    collapsed ? "justify-center px-0" : "gap-3 px-3"
+                  } ${
                     isActive
                       ? "bg-primary-tint text-primary border border-primary-border"
                       : "text-on-surface-secondary hover:text-on-surface hover:bg-surface-card"
@@ -81,7 +127,7 @@ export function AdminLayout() {
                 {({ isActive }) => (
                   <>
                     <Icon name={item.icon} size={20} filled={isActive} />
-                    <span>{item.label}</span>
+                    {!collapsed && <span className="truncate">{item.label}</span>}
                   </>
                 )}
               </NavLink>
@@ -90,54 +136,143 @@ export function AdminLayout() {
         </div>
 
         <div className="border-t border-outline-subtle pt-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2 px-1">
+          <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between gap-2 px-1"}`}>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="text-sm font-semibold truncate">{user?.fullName}</div>
+                <div className="text-xs text-on-surface-muted truncate">{user?.email}</div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              title="Sign out"
+              aria-label="Sign out"
+              className="w-9 h-9 rounded-full bg-surface-card hover:bg-destructive-tint hover:text-destructive flex items-center justify-center text-on-surface-secondary transition-colors cursor-pointer shrink-0"
+            >
+              <Icon name="logout" size={18} />
+            </button>
+          </div>
+          {!collapsed && (
+            <div className="px-2 text-[11px] text-on-surface-muted flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-primary" />
+              <span>Powered by TrainEngine</span>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Mobile / Tablet Slide-Out Side Menu Drawer */}
+      <div
+        className={`lg:hidden fixed inset-0 z-50 transition-opacity duration-200 ${
+          drawerOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+        }`}
+        aria-hidden={!drawerOpen}
+      >
+        <div
+          className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+          onClick={() => setDrawerOpen(false)}
+        />
+        <aside
+          className={`absolute top-0 left-0 bottom-0 w-[272px] max-w-[82vw] bg-[#151517] border-r border-outline-subtle p-4 flex flex-col justify-between shadow-2xl transition-transform duration-200 ease-out ${
+            drawerOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          <div className="flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {tenant?.logoUrl && !tenant.iconUrl ? (
+                  <img
+                    src={tenant.logoUrl}
+                    alt={tenant.brandName}
+                    className="max-h-10 w-auto max-w-[170px] object-contain object-left"
+                  />
+                ) : (
+                  <>
+                    {brandIcon}
+                    <span className="font-bold text-base truncate">{tenant?.brandName ?? "Studio"}</span>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Close side menu"
+                className="w-9 h-9 rounded-full bg-surface-card border border-outline-subtle flex items-center justify-center text-on-surface-secondary cursor-pointer"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            <nav aria-label="Trainer Admin Mobile" className="flex flex-col gap-1">
+              {ADMIN_NAV.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  onClick={() => setDrawerOpen(false)}
+                  className={({ isActive }) =>
+                    `h-11 px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
+                      isActive
+                        ? "bg-primary-tint text-primary border border-primary-border"
+                        : "text-on-surface-secondary hover:text-on-surface hover:bg-surface-card"
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon name={item.icon} size={20} filled={isActive} />
+                      <span>{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </nav>
+          </div>
+
+          <div className="border-t border-outline-subtle pt-4 flex items-center justify-between gap-2 px-1">
             <div className="min-w-0">
               <div className="text-sm font-semibold truncate">{user?.fullName}</div>
               <div className="text-xs text-on-surface-muted truncate">{user?.email}</div>
             </div>
             <button
               type="button"
-              onClick={async () => {
-                await logout();
-                navigate("/login", { replace: true });
-              }}
+              onClick={() => void handleLogout()}
               aria-label="Sign out"
-              className="w-9 h-9 rounded-full bg-surface-card hover:bg-destructive-tint hover:text-destructive flex items-center justify-center text-on-surface-secondary transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full bg-surface-card hover:bg-destructive-tint hover:text-destructive flex items-center justify-center text-on-surface-secondary cursor-pointer shrink-0"
             >
               <Icon name="logout" size={18} />
             </button>
           </div>
-          <div className="px-2 text-[11px] text-on-surface-muted flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-primary" />
-            <span>Powered by TrainEngine</span>
-          </div>
-        </div>
-      </aside>
+        </aside>
+      </div>
 
       {/* Main Fluid Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Mobile/Tablet Top Bar */}
-        <header className="lg:hidden sticky top-0 z-20 bg-[#151517]/95 backdrop-blur border-b border-outline-subtle px-4 py-3 flex items-center justify-between gap-2 overflow-x-auto">
-          <span className="font-bold text-sm shrink-0">{tenant?.brandName}</span>
-          <div className="flex items-center gap-1">
-            {ADMIN_NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) =>
-                  `px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
-                    isActive ? "bg-primary text-on-primary" : "text-on-surface-secondary"
-                  }`
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
+        {/* Mobile/Tablet Top Bar with Slide-Out Menu Trigger */}
+        <header className="lg:hidden sticky top-0 z-30 bg-[#151517]/95 backdrop-blur border-b border-outline-subtle px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open side menu"
+              className="w-9 h-9 rounded-xl bg-surface-card border border-outline-subtle flex items-center justify-center text-on-surface cursor-pointer shrink-0"
+            >
+              <Icon name="menu" size={20} />
+            </button>
+            <span className="font-bold text-sm truncate">{tenant?.brandName ?? "Studio Admin"}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            aria-label="Sign out"
+            className="w-8 h-8 rounded-full bg-surface-card text-on-surface-secondary hover:text-destructive flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <Icon name="logout" size={16} />
+          </button>
         </header>
 
-        <main className="w-full max-w-[1360px] mx-auto px-4 lg:px-8 py-6 flex-1">
+        <main className="w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6 flex-1">
           <Outlet />
         </main>
       </div>

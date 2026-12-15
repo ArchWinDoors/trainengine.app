@@ -922,6 +922,50 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(getUpdated.json().schema.sections[0].exercises[0].prescribedSets, 4);
     assert.equal(getUpdated.json().schema.sections[0].exercises[0].targetWeightKg, 12.5);
 
+    // Duplicate the plan with a new title and verify deep clone + A-Z sort + assigned_client_list
+    const dupRes = await app.inject({
+      method: "POST",
+      url: `/api/trainer/schemas/${planId}/duplicate`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { title: "AA Duplicated Plan Copy" },
+    });
+    assert.equal(dupRes.statusCode, 201);
+    const dupPlanId = dupRes.json().id as string;
+    assert.equal(dupRes.json().title, "AA Duplicated Plan Copy");
+
+    const getDup = await app.inject({
+      method: "GET",
+      url: `/api/trainer/schemas/${dupPlanId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(getDup.statusCode, 200);
+    assert.equal(getDup.json().schema.sections.length, 1);
+    assert.equal(getDup.json().schema.sections[0].sectionType, "superset");
+    assert.equal(getDup.json().schema.sections[0].exercises[0].prescribedSets, 4);
+    assert.equal(getDup.json().schema.sections[0].exercises[0].targetWeightKg, 12.5);
+
+    const listSchemas = await app.inject({
+      method: "GET",
+      url: "/api/trainer/schemas",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(listSchemas.statusCode, 200);
+    const schemaItems = listSchemas.json().schemas as Array<{
+      id: string;
+      title: string;
+      assigned_client_list: Array<{ id: string; fullName: string }>;
+    }>;
+    assert.ok(schemaItems.length >= 2);
+    assert.ok(Array.isArray(schemaItems[0].assigned_client_list));
+    assert.equal(schemaItems[0].title, "AA Duplicated Plan Copy");
+
+    const deleteDup = await app.inject({
+      method: "DELETE",
+      url: `/api/trainer/schemas/${dupPlanId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(deleteDup.statusCode, 200);
+
     const deletePlan = await app.inject({
       method: "DELETE",
       url: `/api/trainer/schemas/${planId}`,
@@ -996,5 +1040,45 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       payload: { aspectRatio: "16:9", durationSeconds: 6 },
     });
     assert.equal(aiCfgPut.statusCode, 200);
+
+    // 6. Client Personal Theme & Curated Avatar preferences
+    const badAvatar = await app.inject({
+      method: "PATCH",
+      url: "/api/client/profile/preferences",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { avatarUrl: "https://example.com/untrusted.png" },
+    });
+    assert.equal(badAvatar.statusCode, 400);
+
+    const setPrefs = await app.inject({
+      method: "PATCH",
+      url: "/api/client/profile/preferences",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { themeColorHex: "#38BDF8", avatarUrl: "avatar:char-ivy" },
+    });
+    assert.equal(setPrefs.statusCode, 200);
+    assert.equal(setPrefs.json().themeColorHex, "#38BDF8");
+    assert.equal(setPrefs.json().avatarUrl, "avatar:char-ivy");
+    assert.ok(setPrefs.json().tokens.onPrimary);
+
+    const meRes = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(meRes.statusCode, 200);
+    assert.equal(meRes.json().user.themeColorHex, "#38BDF8");
+    assert.equal(meRes.json().user.avatarUrl, "avatar:char-ivy");
+
+    // Reset back to Studio Default + Initials
+    const resetPrefs = await app.inject({
+      method: "PATCH",
+      url: "/api/client/profile/preferences",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { themeColorHex: null, avatarUrl: null },
+    });
+    assert.equal(resetPrefs.statusCode, 200);
+    assert.equal(resetPrefs.json().themeColorHex, null);
+    assert.equal(resetPrefs.json().avatarUrl, null);
   });
 });

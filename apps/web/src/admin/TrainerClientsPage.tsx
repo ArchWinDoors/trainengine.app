@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
+import { UserAvatar } from "../components/UserAvatar";
 import { apiFetch } from "../lib/api";
 
 interface ClientsResponse {
@@ -10,6 +11,7 @@ interface ClientsResponse {
     id: string;
     email: string;
     full_name: string;
+    avatar_url?: string | null;
     goal_summary: string | null;
     last_workout_at: string | null;
     unread_checkins: number;
@@ -101,8 +103,18 @@ export function TrainerClientsPage() {
             {filtered.map((c) => (
               <tr key={c.id} className="hover:bg-surface-card-elevated/40">
                 <td className="py-3.5 px-5">
-                  <div className="font-semibold">{c.full_name}</div>
-                  <div className="text-xs text-on-surface-secondary">{c.email}</div>
+                  <div className="flex items-center gap-3">
+                    <UserAvatar
+                      avatarUrl={c.avatar_url}
+                      fullName={c.full_name}
+                      sizeClass="w-9 h-9"
+                      textClass="text-xs"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{c.full_name}</div>
+                      <div className="text-xs text-on-surface-secondary truncate">{c.email}</div>
+                    </div>
+                  </div>
                 </td>
                 <td className="py-3.5 px-4 tabular-nums">{c.active_routines}</td>
                 <td className="py-3.5 px-4 text-xs text-on-surface-secondary">
