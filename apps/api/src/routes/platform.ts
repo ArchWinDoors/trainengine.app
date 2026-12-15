@@ -21,10 +21,12 @@ import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import {
   autofillExerciseWithGemini,
   downloadVeoVideoBuffer,
+  getActiveVideoModel,
   isGeminiConfigured,
   pollVeoOperation,
   renderAnimationPrompt,
   startVeoVideoGeneration,
+  type VeoPollResult,
 } from "../lib/gemini.js";
 import {
   createExerciseMediaUploadUrl,
@@ -909,7 +911,7 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
     return reply.send({
       geminiConfigured: isGeminiConfigured(),
       textModel: config.GEMINI_TEXT_MODEL,
-      veoModel: config.GEMINI_VEO_MODEL,
+      veoModel: getActiveVideoModel(),
       config: {
         maleCharacterKey: maleKey,
         maleCharacterUrl: resolveCdnUrl(maleKey),
@@ -986,12 +988,14 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
     }
   });
 
-  // In-memory tracker for active Veo video generation operations
+  // In-memory tracker for active AI video generation operations (Interactions API or Veo)
   const veoJobs = new Map<
     string,
     {
       id: string;
       operationName: string;
+      provider: "interactions" | "veo";
+      immediateResult?: VeoPollResult;
       exerciseId: string | null;
       exerciseSlug: string;
       gender: "male" | "female";
@@ -1069,7 +1073,7 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
     }
 
     try {
-      const { operationName } = await startVeoVideoGeneration({
+      const started = await startVeoVideoGeneration({
         prompt,
         referenceImageBase64: refBase64,
         referenceImageMimeType: refMime,
@@ -1077,10 +1081,12 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
         durationSeconds: typeof aiCfg.durationSeconds === "number" ? aiCfg.durationSeconds : 6,
       });
 
-      const jobId = `veo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const jobId = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       veoJobs.set(jobId, {
         id: jobId,
-        operationName,
+        operationName: started.operationName,
+        provider: started.provider,
+        immediateResult: started.immediateResult,
         exerciseId: parsed.data.exerciseId ?? null,
         exerciseSlug: parsed.data.exerciseSlug,
         gender: parsed.data.gender,
@@ -1091,11 +1097,13 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
       return reply.code(202).send({
         jobId,
         status: "running",
+        provider: started.provider,
+        model: getActiveVideoModel(),
         usedCharacterReference: Boolean(refBase64),
         prompt,
       });
     } catch (err) {
-      req.log.error({ err }, "[ai/generate-video] Veo generation failed");
+      req.log.error({ err }, "[ai/generate-video] Video generation failed");
       return reply.code(502).send({ error: (err as Error).message });
     }
   });
@@ -1108,7 +1116,8 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
     }
 
     try {
-      const poll = await pollVeoOperation(job.operationName);
+      const poll = job.immediateResult ?? (await pollVeoOperation(job.operationName, job.provider));
+      job.immediateResult = undefined;
       if (!poll.done) {
         return reply.send(job);
       }

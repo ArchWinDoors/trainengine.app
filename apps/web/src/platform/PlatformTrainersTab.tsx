@@ -72,6 +72,7 @@ export function PlatformTrainersTab({
   const [eAllowSelfSignup, setEAllowSelfSignup] = useState(false);
   const [eShowPoweredBy, setEShowPoweredBy] = useState(true);
   const [eError, setEError] = useState<string | null>(null);
+  const slugInputRef = React.useRef<HTMLInputElement>(null);
 
   // Domain management inside Edit modal
   const [newDomainHost, setNewDomainHost] = useState("");
@@ -551,6 +552,7 @@ export function PlatformTrainersTab({
                   <span className="text-xs font-medium text-on-surface-secondary">Platform Subdomain</span>
                   <div className="flex items-center gap-1.5">
                     <input
+                      ref={slugInputRef}
                       required
                       value={eSlug}
                       onChange={(e) => setESlug(e.target.value.toLowerCase())}
@@ -681,6 +683,19 @@ export function PlatformTrainersTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {dom.domainType === "subdomain" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            slugInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            slugInputRef.current?.focus();
+                            slugInputRef.current?.select();
+                          }}
+                          className="h-7 px-2.5 rounded-full bg-surface border border-outline-subtle text-[11px] font-medium hover:border-primary cursor-pointer"
+                        >
+                          Rename Subdomain
+                        </button>
+                      )}
                       {!dom.isPrimary && (
                         <button
                           type="button"

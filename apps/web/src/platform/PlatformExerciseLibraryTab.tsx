@@ -686,7 +686,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     setFormError(null);
     setVeoError(null);
     setVeoRunning(true);
-    setVeoStatus(`Starting Gemini Veo generation (${mediaGender} character style)…`);
+    setVeoStatus(`Starting Gemini video generation (${mediaGender} character style)…`);
 
     try {
       const started = await apiFetch<{ jobId: string; usedCharacterReference: boolean }>(
@@ -1225,8 +1225,8 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                     <Icon name="auto_awesome" size={15} />
                     <span>
                       {veoRunning
-                        ? "Generating (Veo)…"
-                        : `Auto-Generate ${mediaGender === "female" ? "Female" : "Male"} (Veo)`}
+                        ? "Generating (AI)…"
+                        : `Auto-Generate ${mediaGender === "female" ? "Female" : "Male"} (AI)`}
                     </span>
                   </button>
                 </div>
@@ -1427,11 +1427,11 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
         </form>
       </ModalDialog>
 
-      {/* AI Character Styles & Veo Video Prompt Studio Modal */}
+      {/* AI Character Styles & Video Prompt Studio Modal */}
       <ModalDialog
         open={aiStudioOpen}
         onClose={() => setAiStudioOpen(false)}
-        title="AI Character Styles & Veo Video Studio"
+        title="AI Character Styles & Demo Video Studio"
         maxWidthClass="max-w-2xl"
       >
         <div className="flex flex-col gap-4">
@@ -1451,7 +1451,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
 
           <p className="text-xs text-on-surface-secondary leading-relaxed">
             Upload your <strong>2 reference character style images</strong> (Male &amp; Female) once. Whenever you click{" "}
-            <strong>Auto-Generate (Veo)</strong> on any exercise, TrainEngine sends the matching character style + your prompt template below to Gemini Veo and saves the finished MP4 directly as the exercise Demo video.
+            <strong>Auto-Generate (AI)</strong> on any exercise, TrainEngine sends the matching character style + your prompt template below to Gemini ({aiConfigData?.veoModel || "gemini-omni-1.2-flash"}) and saves the finished MP4 directly as the exercise Demo video.
           </p>
 
           {/* 2 Character Reference Upload Cards */}

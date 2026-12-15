@@ -22,8 +22,24 @@ export function isGeminiConfigured(): boolean {
   return Boolean(config.GEMINI_API_KEY && config.GEMINI_API_KEY.trim().length > 10);
 }
 
+export function getActiveVideoModel(): string {
+  return (config.GEMINI_VIDEO_MODEL || config.GEMINI_VEO_MODEL || "gemini-omni-1.2-flash").trim();
+}
+
+function extractGoogleError(status: number, bodyText: string): string {
+  try {
+    const parsed = JSON.parse(bodyText) as { error?: { message?: string; status?: string } };
+    if (parsed?.error?.message) {
+      return `Google API (${status} ${parsed.error.status || ""}): ${parsed.error.message}`.trim();
+    }
+  } catch {
+    // Non-JSON error body
+  }
+  return `Google API (${status}): ${bodyText.slice(0, 320)}`;
+}
+
 /**
- * Calls Gemini 2.5 Flash with structured JSON output to pre-fill an exercise's
+ * Calls Gemini Flash with structured JSON output to pre-fill an exercise's
  * category, equipment, target muscles, tracking metrics, step-by-step instructions, and coach cue.
  */
 export async function autofillExerciseWithGemini(input: {
@@ -55,10 +71,13 @@ export async function autofillExerciseWithGemini(input: {
     .filter(Boolean)
     .join("\n");
 
-  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(config.GEMINI_TEXT_MODEL)}:generateContent?key=${encodeURIComponent(config.GEMINI_API_KEY)}`;
+  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(config.GEMINI_TEXT_MODEL)}:generateContent`;
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": config.GEMINI_API_KEY,
+    },
     body: JSON.stringify({
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: {
@@ -70,7 +89,7 @@ export async function autofillExerciseWithGemini(input: {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 260)}`);
+    throw new Error(`Gemini (${config.GEMINI_TEXT_MODEL}) error — ${extractGoogleError(res.status, errText)}`);
   }
 
   const json = (await res.json()) as {
@@ -94,34 +113,138 @@ export interface VeoGenerationRequest {
   durationSeconds?: number;
 }
 
-function extractGoogleError(status: number, bodyText: string): string {
-  try {
-    const parsed = JSON.parse(bodyText) as { error?: { message?: string; status?: string } };
-    if (parsed?.error?.message) {
-      return `Google API (${status} ${parsed.error.status || ""}): ${parsed.error.message}`.trim();
-    }
-  } catch {
-    // Non-JSON error body
-  }
-  return `Google API (${status}): ${bodyText.slice(0, 320)}`;
+export interface StartedVideoOperation {
+  operationName: string;
+  provider: "interactions" | "veo";
+  immediateResult?: VeoPollResult;
+}
+
+export interface VeoPollResult {
+  done: boolean;
+  error?: string;
+  videoUri?: string;
+  videoBytesBase64?: string;
 }
 
 /**
- * Starts an asynchronous Gemini Veo video generation job (predictLongRunning).
- * - On Veo 3.1 models with a character image: uses `referenceImages` (referenceType: "asset")
- *   for true character consistency + `durationSeconds: 8` + `personGeneration: "allow_adult"`.
- * - On Veo 3.0 / 2.0 with a character image: uses `image` + `durationSeconds: 8` + `personGeneration: "allow_adult"`.
- * - For text-to-video (no image): uses `personGeneration: "allow_all"`.
+ * Recursively extracts the first generated video block (base64 `data` or `uri`)
+ * from an Interactions API response (`outputs`, `steps`, `output_video`, etc.).
  */
-export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promise<{ operationName: string }> {
+function extractVideoFromInteraction(payload: unknown): { videoBytesBase64?: string; videoUri?: string } {
+  const seen = new Set<unknown>();
+  const walk = (node: unknown): { videoBytesBase64?: string; videoUri?: string } | null => {
+    if (!node || typeof node !== "object" || seen.has(node)) return null;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = walk(item);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const rec = node as Record<string, unknown>;
+    const typeVal = String(rec.type || "").toLowerCase();
+    const mimeVal = String(rec.mime_type || rec.mimeType || "").toLowerCase();
+    const isVideoObj = typeVal === "video" || mimeVal.startsWith("video/");
+    if (isVideoObj) {
+      if (typeof rec.data === "string" && rec.data.length > 64) {
+        return { videoBytesBase64: rec.data };
+      }
+      if (typeof rec.bytesBase64Encoded === "string" && rec.bytesBase64Encoded.length > 64) {
+        return { videoBytesBase64: rec.bytesBase64Encoded };
+      }
+      if (typeof rec.uri === "string" && rec.uri.length > 8) {
+        return { videoUri: rec.uri };
+      }
+    }
+    for (const val of Object.values(rec)) {
+      const hit = walk(val);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(payload) ?? {};
+}
+
+/**
+ * Starts asynchronous video generation using:
+ * - Option 1 (default): Gemini Omni Flash (`gemini-omni-1.2-flash`) via the Interactions API (`/v1beta/interactions`)
+ *   with `background: true`, supporting character reference images directly with your AI Studio API key.
+ * - Fallback: Veo (`veo-*`) via `:predictLongRunning`.
+ */
+export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promise<StartedVideoOperation> {
   if (!isGeminiConfigured()) {
     throw new Error("GEMINI_API_KEY is not configured in .env on the server.");
   }
 
-  const model = config.GEMINI_VEO_MODEL.trim();
-  const isVeo31 = model.includes("veo-3.1");
+  const model = getActiveVideoModel();
   const hasRefImage = Boolean(req.referenceImageBase64 && req.referenceImageMimeType);
 
+  // Route 1: Gemini Omni Flash via Interactions API (/v1beta/interactions)
+  if (!model.startsWith("veo-")) {
+    const durationHint = req.durationSeconds ? `${req.durationSeconds}-second` : "6-second";
+    const aspectHint = req.aspectRatio === "9:16" ? "vertical 9:16" : "landscape 16:9";
+    const fullPrompt = `${req.prompt}\n\nGenerate a ${durationHint}, ${aspectHint} silent studio demonstration video (MP4).`;
+
+    const inputItems: Array<Record<string, unknown>> = [{ type: "text", text: fullPrompt }];
+    if (hasRefImage) {
+      inputItems.push({
+        type: "image",
+        mime_type: req.referenceImageMimeType,
+        data: req.referenceImageBase64,
+      });
+    }
+
+    const res = await fetch(`${GEMINI_API_BASE}/interactions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        model,
+        background: true,
+        input: inputItems,
+        response_modalities: ["video"],
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Gemini Interactions (${model}) rejected request — ${extractGoogleError(res.status, errText)}`);
+    }
+
+    const json = (await res.json()) as {
+      id?: string;
+      status?: string;
+      error?: { message?: string };
+    };
+    if (!json.id) {
+      throw new Error("Gemini Interactions API did not return an interaction id.");
+    }
+
+    // Handle the case where the interaction already completed synchronously
+    const st = (json.status || "").toLowerCase();
+    if (st === "completed") {
+      const media = extractVideoFromInteraction(json);
+      return {
+        operationName: `interactions/${json.id}`,
+        provider: "interactions",
+        immediateResult: { done: true, ...media },
+      };
+    }
+    if (st === "failed" || st === "cancelled") {
+      throw new Error(json.error?.message || `Gemini interaction ${st}`);
+    }
+
+    return {
+      operationName: `interactions/${json.id}`,
+      provider: "interactions",
+    };
+  }
+
+  // Route 2: Legacy / Vertex-style Veo models via :predictLongRunning
+  const isVeo31 = model.includes("veo-3.1");
   const instance: Record<string, unknown> = { prompt: req.prompt };
   if (hasRefImage) {
     if (isVeo31) {
@@ -142,8 +265,6 @@ export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promis
     }
   }
 
-  // Veo requires durationSeconds=8 when using referenceImages or Veo 3.0;
-  // personGeneration must be "allow_adult" for image/reference-guided and "allow_all" for text-to-video.
   const durationSeconds = hasRefImage || !isVeo31 ? 8 : req.durationSeconds || 6;
   const parameters: Record<string, unknown> = {
     aspectRatio: req.aspectRatio || "16:9",
@@ -170,17 +291,13 @@ export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promis
   if (!json.name) {
     throw new Error("Veo did not return an operation name.");
   }
-  return { operationName: json.name };
+  return { operationName: json.name, provider: "veo" };
 }
 
-export interface VeoPollResult {
-  done: boolean;
-  error?: string;
-  videoUri?: string;
-  videoBytesBase64?: string;
-}
-
-export async function pollVeoOperation(operationName: string): Promise<VeoPollResult> {
+export async function pollVeoOperation(
+  operationName: string,
+  provider: "interactions" | "veo" = "interactions"
+): Promise<VeoPollResult> {
   if (!isGeminiConfigured()) {
     throw new Error("GEMINI_API_KEY is not configured.");
   }
@@ -191,8 +308,31 @@ export async function pollVeoOperation(operationName: string): Promise<VeoPollRe
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(`Veo poll error — ${extractGoogleError(res.status, errText)}`);
+    throw new Error(`Video poll error — ${extractGoogleError(res.status, errText)}`);
   }
+
+  if (provider === "interactions" || cleanName.startsWith("interactions/")) {
+    const json = (await res.json()) as {
+      status?: string;
+      error?: { message?: string };
+    };
+    const st = (json.status || "").toLowerCase();
+    if (st === "in_progress" || st === "queued" || st === "running" || st === "pending" || !st) {
+      return { done: false };
+    }
+    if (st === "failed" || st === "cancelled") {
+      return { done: true, error: json.error?.message || `Video generation ${st}` };
+    }
+    const media = extractVideoFromInteraction(json);
+    if (!media.videoBytesBase64 && !media.videoUri) {
+      return {
+        done: true,
+        error: "Gemini completed the interaction without returning an MP4 video output.",
+      };
+    }
+    return { done: true, ...media };
+  }
+
   const json = (await res.json()) as {
     done?: boolean;
     error?: { message?: string };
@@ -225,7 +365,7 @@ export async function downloadVeoVideoBuffer(result: VeoPollResult): Promise<Buf
     return Buffer.from(result.videoBytesBase64, "base64");
   }
   if (!result.videoUri) {
-    throw new Error("Veo completed without returning video bytes or a download URI.");
+    throw new Error("Video generation completed without returning video bytes or a download URI.");
   }
   const res = await fetch(result.videoUri, {
     headers: { "x-goog-api-key": config.GEMINI_API_KEY },
