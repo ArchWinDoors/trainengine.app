@@ -675,26 +675,30 @@ export function ClientProfilePage() {
         open={avatarModalOpen}
         onClose={() => setAvatarModalOpen(false)}
         title="Choose Your Avatar"
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-2xl"
       >
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex bg-surface-card-elevated p-1 rounded-full border border-outline-subtle">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: "all", label: "All (20)" },
+                  { id: "all", label: `All (${AVATAR_PRESETS.length})` },
                   { id: "characters", label: "Characters" },
-                  { id: "mascots", label: "Mascots" },
+                  { id: "pets", label: "Pets & Animals" },
+                  { id: "sports", label: "Sports" },
+                  { id: "nature", label: "Flowers & Nature" },
+                  { id: "vehicles", label: "Vehicles" },
+                  { id: "symbols", label: "Music & Symbols" },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setAvatarTab(t.id)}
-                  className={`h-7 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                  className={`h-7 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors border ${
                     avatarTab === t.id
-                      ? "bg-primary text-on-primary"
-                      : "text-on-surface-secondary hover:text-on-surface"
+                      ? "bg-primary border-primary text-on-primary"
+                      : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
                   }`}
                 >
                   {t.label}
@@ -708,13 +712,13 @@ export function ClientProfilePage() {
                 savePreferences.mutate({ avatarUrl: null });
                 setAvatarModalOpen(false);
               }}
-              className="text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+              className="text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer shrink-0"
             >
               Use Initials
             </button>
           </div>
 
-          <div className="grid grid-cols-4 gap-3 max-h-80 overflow-y-auto p-1">
+          <div className="grid grid-cols-4 sm:grid-cols-5 gap-3 max-h-96 overflow-y-auto p-1">
             {AVATAR_PRESETS.filter((p) => avatarTab === "all" || p.category === avatarTab).map((preset) => {
               const value = `avatar:${preset.id}`;
               const selected = user?.avatarUrl === value;
@@ -722,12 +726,13 @@ export function ClientProfilePage() {
                 <button
                   key={preset.id}
                   type="button"
+                  aria-label={preset.label}
                   disabled={savePreferences.isPending}
                   onClick={() => {
                     savePreferences.mutate({ avatarUrl: value });
                     setAvatarModalOpen(false);
                   }}
-                  className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl border cursor-pointer transition-all ${
+                  className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border cursor-pointer transition-all ${
                     selected
                       ? "bg-primary-tint/50 border-primary ring-1 ring-primary"
                       : "bg-surface-card-elevated border-outline-subtle hover:border-primary/60"
@@ -736,9 +741,11 @@ export function ClientProfilePage() {
                   <span className="w-14 h-14 rounded-full overflow-hidden">
                     <AvatarPresetSvg presetId={preset.id} />
                   </span>
-                  <span className="text-[11px] font-medium text-on-surface-secondary truncate max-w-full">
-                    {preset.label}
-                  </span>
+                  {!preset.hideLabel && (
+                    <span className="text-[11px] font-medium text-on-surface-secondary truncate max-w-full">
+                      {preset.label}
+                    </span>
+                  )}
                 </button>
               );
             })}
