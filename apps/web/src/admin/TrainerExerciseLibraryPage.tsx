@@ -242,7 +242,7 @@ export function TrainerExerciseLibraryPage() {
                   {ex.name}
                 </h2>
                 <div className="text-xs text-on-surface-secondary capitalize truncate">
-                  {ex.isGlobal ? "TrainEngine CDN" : "Custom"} · {ex.category}
+                  {ex.isGlobal ? "TrainEngine Demo" : "Custom"} · {ex.category}
                   {ex.equipment ? ` · ${ex.equipment}` : ""}
                 </div>
               </div>
@@ -257,7 +257,7 @@ export function TrainerExerciseLibraryPage() {
             <div className="flex flex-wrap gap-1.5">
               {ex.demoVideoUrl && (
                 <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated text-[11px] text-on-surface-secondary">
-                  CDN Animation
+                  Demo Animation
                 </span>
               )}
               {ex.femaleDemoVideoUrl && (
@@ -415,7 +415,7 @@ export function TrainerExerciseLibraryPage() {
                     <div className="text-center text-surface p-6">
                       <Icon name="fitness_center" size={40} className="text-on-surface-muted mb-2" />
                       <p className="text-xs text-on-surface-muted">
-                        No CDN animation uploaded yet for this exercise.
+                        No demo animation uploaded yet for this exercise.
                       </p>
                     </div>
                   );

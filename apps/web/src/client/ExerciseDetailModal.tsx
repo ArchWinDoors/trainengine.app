@@ -259,7 +259,7 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                 <div className="text-center text-surface p-6">
                   <Icon name="fitness_center" size={44} className="text-on-surface-muted mb-2" />
                   <p className="text-xs text-on-surface-muted">
-                    Upload animation to CloudFront CDN ({data.howTo.name})
+                    Demo animation coming soon ({data.howTo.name})
                   </p>
                 </div>
               )}

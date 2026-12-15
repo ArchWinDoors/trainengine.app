@@ -221,6 +221,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
   const [aiDurationSec, setAiDurationSec] = useState(6);
   const [uploadingChar, setUploadingChar] = useState<MediaGender | null>(null);
   const [veoStatus, setVeoStatus] = useState<string | null>(null);
+  const [veoError, setVeoError] = useState<string | null>(null);
   const [veoRunning, setVeoRunning] = useState(false);
 
   const { data, isLoading } = useQuery({
@@ -683,6 +684,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
       "exercise";
 
     setFormError(null);
+    setVeoError(null);
     setVeoRunning(true);
     setVeoStatus(`Starting Gemini Veo generation (${mediaGender} character style)…`);
 
@@ -728,14 +730,16 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
             setDemoVideoKey(job.objectKey);
             setPreviewMaleVideo(job.cdnUrl);
           }
-          setVeoStatus(`Generated & uploaded ${mediaGender} demo video to CloudFront CDN!`);
+          setVeoStatus(`Generated & uploaded ${mediaGender} Demo video!`);
           qc.invalidateQueries({ queryKey: ["platform-exercises"] });
           return;
         }
       }
       throw new Error("Video generation timed out. Check Veo quota/billing and try again.");
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Veo video generation failed");
+      const msg = err instanceof Error ? err.message : "Veo video generation failed";
+      setFormError(msg);
+      setVeoError(msg);
       setVeoStatus(null);
     } finally {
       setVeoRunning(false);
@@ -773,7 +777,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
         <div>
           <h2 className="text-xl font-bold tracking-tight">Global Exercise Library</h2>
           <p className="text-sm text-on-surface-secondary">
-            Shared exercises, Male/Female CloudFront animations, auto-captured thumbnails, and YouTube technique demos.
+            Shared exercises, Male/Female Demo animations, auto-captured thumbnails, and YouTube technique videos.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
@@ -1120,7 +1124,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
           <div className="border-t border-outline-subtle pt-3 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
-                Animations (AWS S3 / CloudFront CDN)
+                Demo Animations
               </div>
 
               {/* Male / Female Segmented Switch */}
@@ -1236,6 +1240,11 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                   {veoStatus}
                 </div>
               )}
+              {veoError && (
+                <div className="p-2.5 rounded-xl bg-destructive-tint border border-destructive/40 text-destructive text-xs break-words">
+                  {veoError}
+                </div>
+              )}
 
               <label className="inline-flex items-center gap-2 text-xs text-on-surface-secondary cursor-pointer">
                 <input
@@ -1258,7 +1267,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                   {activePreviewVideo && (
                     <div className="flex flex-col gap-1">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                        {mediaGender === "female" ? "Female" : "Male"} CloudFront Preview
+                        {mediaGender === "female" ? "Female" : "Male"} Demo Preview
                       </span>
                       <div className="rounded-xl overflow-hidden bg-surface-media-stage aspect-video flex items-center justify-center">
                         {activePreviewVideo.endsWith(".gif") ? (
@@ -1442,7 +1451,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
 
           <p className="text-xs text-on-surface-secondary leading-relaxed">
             Upload your <strong>2 reference character style images</strong> (Male &amp; Female) once. Whenever you click{" "}
-            <strong>Auto-Generate (Veo)</strong> on any exercise, TrainEngine sends the matching character style + your prompt template below to Gemini Veo and uploads the finished MP4 directly to CloudFront CDN.
+            <strong>Auto-Generate (Veo)</strong> on any exercise, TrainEngine sends the matching character style + your prompt template below to Gemini Veo and saves the finished MP4 directly as the exercise Demo video.
           </p>
 
           {/* 2 Character Reference Upload Cards */}

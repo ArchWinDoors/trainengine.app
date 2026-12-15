@@ -891,6 +891,7 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
       const suggestion = await autofillExerciseWithGemini(parsed.data);
       return reply.send({ suggestion });
     } catch (err) {
+      req.log.error({ err }, "[ai/generate-video] Veo generation failed");
       return reply.code(502).send({ error: (err as Error).message });
     }
   });
@@ -1094,6 +1095,7 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
         prompt,
       });
     } catch (err) {
+      req.log.error({ err }, "[ai/generate-video] Veo generation failed");
       return reply.code(502).send({ error: (err as Error).message });
     }
   });
