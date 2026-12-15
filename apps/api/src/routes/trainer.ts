@@ -158,7 +158,10 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     const data = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const clientRes = await db.query(
         `SELECT u.id, u.email, u.full_name, u.avatar_url, u.last_login_at, u.created_at,
-                p.sex, p.height_cm, p.date_of_birth, p.timezone, p.goal_summary
+                p.sex, p.height_cm, p.date_of_birth, p.timezone, p.goal_summary,
+                COALESCE(p.program_current_week, 1)::int AS program_current_week,
+                COALESCE(p.program_total_weeks, 4)::int AS program_total_weeks,
+                to_char(p.program_start_date, 'YYYY-MM-DD') AS program_start_date
          FROM users u
          LEFT JOIN client_profiles p ON p.user_id = u.id
          WHERE u.id = $1 AND u.trainer_id = $2 AND u.role = 'client'`,
@@ -167,7 +170,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       if (clientRes.rowCount === 0) return null;
 
       const assignments = await db.query(
-        `SELECT a.id, a.schema_id, a.schedule_days, a.is_active, ws.title, ws.workout_notes
+        `SELECT a.id, a.schema_id, a.schedule_days, a.schedule_weeks, a.is_active, ws.title, ws.workout_notes
          FROM client_workout_assignments a
          JOIN workout_schemas ws ON ws.id = a.schema_id
          WHERE a.client_id = $1 ORDER BY a.sort_order ASC`,
@@ -270,7 +273,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.code(201).send({ note });
   });
 
-  // Assign pre-defined Workout Schemas to a client
+  // Assign pre-defined Workout Schemas to a client (with Mon-Sun scheduleDays + Week 1..16 scheduleWeeks)
   app.put<{ Params: { clientId: string } }>(
     "/api/trainer/clients/:clientId/assignments",
     trainerOnly,
@@ -280,6 +283,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           z.object({
             schemaId: z.string().uuid(),
             scheduleDays: z.array(z.number().int().min(1).max(7)).optional(),
+            scheduleWeeks: z.array(z.number().int().min(1).max(16)).optional(),
             sortOrder: z.number().int().min(0).default(0),
           })
         ),
@@ -297,14 +301,97 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           [clientId, trainerId]
         );
         for (const [idx, a] of parsed.data.assignments.entries()) {
+          const cleanDays =
+            a.scheduleDays && a.scheduleDays.length > 0
+              ? Array.from(new Set(a.scheduleDays)).sort((x, y) => x - y)
+              : null;
+          const cleanWeeks =
+            a.scheduleWeeks && a.scheduleWeeks.length > 0
+              ? Array.from(new Set(a.scheduleWeeks)).sort((x, y) => x - y)
+              : null;
           await db.query(
-            `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, schedule_days, sort_order, is_active)
-             VALUES ($1, $2, $3, $4, $5, TRUE)`,
-            [trainerId, clientId, a.schemaId, a.scheduleDays ?? null, a.sortOrder ?? idx]
+            `INSERT INTO client_workout_assignments (
+               trainer_id, client_id, schema_id, schedule_days, schedule_weeks, sort_order, is_active
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, TRUE)`,
+            [trainerId, clientId, a.schemaId, cleanDays, cleanWeeks, a.sortOrder ?? idx]
           );
         }
       });
       return reply.send({ ok: true });
+    }
+  );
+
+  // Update a client's multi-week program schedule metadata (active week, total weeks, optional start date)
+  app.patch<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/program-schedule",
+    trainerOnly,
+    async (req, reply) => {
+      const parsed = z
+        .object({
+          currentWeek: z.number().int().min(1).max(16).optional(),
+          totalWeeks: z.number().int().min(1).max(16).optional(),
+          startDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid program schedule payload", details: parsed.error.flatten() });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const { clientId } = req.params;
+
+      const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const userCheck = await db.query<{ id: string }>(
+          `SELECT id FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client'`,
+          [clientId, trainerId]
+        );
+        if (userCheck.rowCount === 0) return null;
+
+        const existingRes = await db.query<{
+          program_current_week: number;
+          program_total_weeks: number;
+          program_start_date: string | null;
+        }>(
+          `SELECT COALESCE(program_current_week, 1)::int AS program_current_week,
+                  COALESCE(program_total_weeks, 4)::int AS program_total_weeks,
+                  to_char(program_start_date, 'YYYY-MM-DD') AS program_start_date
+           FROM client_profiles
+           WHERE user_id = $1`,
+          [clientId]
+        );
+        const cur = existingRes.rows[0];
+        const nextTotal = parsed.data.totalWeeks ?? cur?.program_total_weeks ?? 4;
+        const rawCurrent = parsed.data.currentWeek ?? cur?.program_current_week ?? 1;
+        const nextCurrent = Math.max(1, Math.min(nextTotal, rawCurrent));
+        const nextStart =
+          parsed.data.startDate !== undefined ? parsed.data.startDate : (cur?.program_start_date ?? null);
+
+        await db.query(
+          `INSERT INTO client_profiles (
+             user_id, trainer_id, program_current_week, program_total_weeks, program_start_date, updated_at
+           )
+           VALUES ($1, $2, $3, $4, $5::date, now())
+           ON CONFLICT (user_id) DO UPDATE
+           SET program_current_week = EXCLUDED.program_current_week,
+               program_total_weeks = EXCLUDED.program_total_weeks,
+               program_start_date = EXCLUDED.program_start_date,
+               updated_at = now()`,
+          [clientId, trainerId, nextCurrent, nextTotal, nextStart]
+        );
+
+        return {
+          currentWeek: nextCurrent,
+          totalWeeks: nextTotal,
+          startDate: nextStart,
+        };
+      });
+
+      if (!updated) return reply.code(404).send({ error: "Client not found" });
+      return reply.send({ programSchedule: updated });
     }
   );
 
@@ -939,11 +1026,16 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         avatar_url: string | null;
         assignment_id: string | null;
         schedule_days: number[] | null;
+        schedule_weeks: number[] | null;
+        program_total_weeks: number;
       }>(
         `SELECT u.id, u.full_name, u.email, u.avatar_url,
                 a.id AS assignment_id,
-                a.schedule_days
+                a.schedule_days,
+                a.schedule_weeks,
+                COALESCE(p.program_total_weeks, 4)::int AS program_total_weeks
          FROM users u
+         LEFT JOIN client_profiles p ON p.user_id = u.id
          LEFT JOIN client_workout_assignments a
            ON a.client_id = u.id AND a.schema_id = $2 AND a.is_active = TRUE
          WHERE u.trainer_id = $1 AND u.role = 'client' AND u.is_active = TRUE
@@ -960,6 +1052,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           avatarUrl: r.avatar_url,
           assigned: Boolean(r.assignment_id),
           scheduleDays: Array.isArray(r.schedule_days) ? r.schedule_days.map(Number) : [],
+          scheduleWeeks: Array.isArray(r.schedule_weeks) ? r.schedule_weeks.map(Number) : [],
+          programTotalWeeks: Number(r.program_total_weeks || 4),
         })),
       };
     });
@@ -968,7 +1062,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send(result);
   });
 
-  // Update which clients are assigned a specific Workout Plan (+ Mon-Sun scheduleDays) without affecting other plans
+  // Update which clients are assigned a specific Workout Plan (+ Mon-Sun scheduleDays + Week 1..16 scheduleWeeks) without affecting other plans
   app.put<{ Params: { id: string } }>("/api/trainer/schemas/:id/assignments", trainerOnly, async (req, reply) => {
     const parsed = z
       .object({
@@ -976,6 +1070,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           z.object({
             clientId: z.string().uuid(),
             scheduleDays: z.array(z.number().int().min(1).max(7)).optional(),
+            scheduleWeeks: z.array(z.number().int().min(1).max(16)).optional(),
           })
         ),
       })
@@ -1012,6 +1107,10 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           a.scheduleDays && a.scheduleDays.length > 0
             ? Array.from(new Set(a.scheduleDays)).sort((x, y) => x - y)
             : null;
+        const cleanWeeks =
+          a.scheduleWeeks && a.scheduleWeeks.length > 0
+            ? Array.from(new Set(a.scheduleWeeks)).sort((x, y) => x - y)
+            : null;
         const maxOrderRes = await db.query<{ next_order: number }>(
           `SELECT COALESCE(MAX(sort_order) + 1, 0)::int AS next_order
            FROM client_workout_assignments
@@ -1019,9 +1118,11 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           [a.clientId]
         );
         await db.query(
-          `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, schedule_days, sort_order, is_active)
-           VALUES ($1, $2, $3, $4, $5, TRUE)`,
-          [trainerId, a.clientId, req.params.id, cleanDays, maxOrderRes.rows[0]?.next_order ?? 0]
+          `INSERT INTO client_workout_assignments (
+             trainer_id, client_id, schema_id, schedule_days, schedule_weeks, sort_order, is_active
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, TRUE)`,
+          [trainerId, a.clientId, req.params.id, cleanDays, cleanWeeks, maxOrderRes.rows[0]?.next_order ?? 0]
         );
       }
       return true;

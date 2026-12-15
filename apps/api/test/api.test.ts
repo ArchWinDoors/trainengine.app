@@ -973,7 +973,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       url: `/api/trainer/schemas/${dupPlanId}/assignments`,
       headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
       payload: {
-        assignments: [{ clientId: firstClientId, scheduleDays: [1, 3, 5] }],
+        assignments: [{ clientId: firstClientId, scheduleDays: [1, 3, 5], scheduleWeeks: [1, 2] }],
       },
     });
     assert.equal(putAssign.statusCode, 200);
@@ -988,6 +988,40 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     const assignedRow = getAssignAfter.json().clients.find((c: { id: string }) => c.id === firstClientId);
     assert.equal(assignedRow.assigned, true);
     assert.deepEqual(assignedRow.scheduleDays, [1, 3, 5]);
+    assert.deepEqual(assignedRow.scheduleWeeks, [1, 2]);
+
+    // Update client's multi-week program schedule (totalWeeks: 6, currentWeek: 2) and verify via Client API
+    const patchProgSched = await app.inject({
+      method: "PATCH",
+      url: `/api/trainer/clients/${firstClientId}/program-schedule`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { currentWeek: 2, totalWeeks: 6 },
+    });
+    assert.equal(patchProgSched.statusCode, 200);
+    assert.equal(patchProgSched.json().programSchedule.currentWeek, 2);
+    assert.equal(patchProgSched.json().programSchedule.totalWeeks, 6);
+
+    const clientWorkoutsRes = await app.inject({
+      method: "GET",
+      url: "/api/client/workouts",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(clientWorkoutsRes.statusCode, 200);
+    assert.ok(clientWorkoutsRes.json().programSchedule);
+    const assignedDupForClient = clientWorkoutsRes.json().workouts.find(
+      (w: { schema_id: string }) => w.schema_id === dupPlanId
+    );
+    if (assignedDupForClient) {
+      assert.deepEqual(assignedDupForClient.schedule_weeks, [1, 2]);
+    }
+
+    // Reset client's program schedule back to Week 1 / 4 weeks
+    await app.inject({
+      method: "PATCH",
+      url: `/api/trainer/clients/${firstClientId}/program-schedule`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { currentWeek: 1, totalWeeks: 4 },
+    });
 
     // Save, list, and delete a Reusable Section Block (Warmup)
     const createBlock = await app.inject({

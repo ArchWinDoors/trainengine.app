@@ -99,8 +99,25 @@ export async function registerClientRoutes(app: FastifyInstance) {
         ),
       ]);
 
+      const schedRes = await db.query<{
+        program_current_week: number;
+        program_total_weeks: number;
+        program_start_date: string | null;
+      }>(
+        `SELECT COALESCE(program_current_week, 1)::int AS program_current_week,
+                COALESCE(program_total_weeks, 4)::int AS program_total_weeks,
+                to_char(program_start_date, 'YYYY-MM-DD') AS program_start_date
+         FROM client_profiles
+         WHERE user_id = $1
+         LIMIT 1`,
+        [clientId]
+      );
+      const currentWeek = schedRes.rows[0]?.program_current_week ?? 1;
+      const totalWeeks = schedRes.rows[0]?.program_total_weeks ?? 4;
+      const startDate = schedRes.rows[0]?.program_start_date ?? null;
+
       const workoutsToday = await db.query(
-        `SELECT a.id AS assignment_id, ws.id AS schema_id, ws.title, a.schedule_days,
+        `SELECT a.id AS assignment_id, ws.id AS schema_id, ws.title, a.schedule_days, a.schedule_weeks,
                 EXISTS (
                   SELECT 1 FROM workout_sessions s
                   WHERE s.client_id = $1 AND s.schema_id = ws.id
@@ -111,8 +128,13 @@ export async function registerClientRoutes(app: FastifyInstance) {
          WHERE a.client_id = $1
            AND a.is_active = TRUE
            AND EXTRACT(ISODOW FROM CURRENT_DATE)::smallint = ANY(COALESCE(a.schedule_days, ARRAY[]::smallint[]))
+           AND (
+             a.schedule_weeks IS NULL
+             OR cardinality(a.schedule_weeks) = 0
+             OR $2::smallint = ANY(a.schedule_weeks)
+           )
          ORDER BY a.sort_order ASC`,
-        [clientId]
+        [clientId, currentWeek]
       );
 
       const resourceCounts = { vault: 0, collection: 0 };
@@ -129,6 +151,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
 
       return {
         tasksSummary: { completed: completedTasks, total: totalTasks },
+        programSchedule: { currentWeek, totalWeeks, startDate },
         todayWorkouts: workoutsToday.rows,
         checkins: checkins.rows,
         habits: habits.rows,
@@ -147,9 +170,22 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
 
-    const workouts = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+    const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const schedRes = await db.query<{
+        program_current_week: number;
+        program_total_weeks: number;
+        program_start_date: string | null;
+      }>(
+        `SELECT COALESCE(program_current_week, 1)::int AS program_current_week,
+                COALESCE(program_total_weeks, 4)::int AS program_total_weeks,
+                to_char(program_start_date, 'YYYY-MM-DD') AS program_start_date
+         FROM client_profiles
+         WHERE user_id = $1
+         LIMIT 1`,
+        [clientId]
+      );
       const res = await db.query(
-        `SELECT a.id AS assignment_id, a.schedule_days, ws.id AS schema_id, ws.title,
+        `SELECT a.id AS assignment_id, a.schedule_days, a.schedule_weeks, ws.id AS schema_id, ws.title,
                 ws.hero_image_url, ws.workout_notes,
                 (SELECT COUNT(*)::int FROM workout_schema_exercises wse
                  JOIN workout_schema_sections wss ON wss.id = wse.section_id
@@ -160,9 +196,16 @@ export async function registerClientRoutes(app: FastifyInstance) {
          ORDER BY a.sort_order ASC`,
         [clientId]
       );
-      return res.rows;
+      return {
+        workouts: res.rows,
+        programSchedule: {
+          currentWeek: schedRes.rows[0]?.program_current_week ?? 1,
+          totalWeeks: schedRes.rows[0]?.program_total_weeks ?? 4,
+          startDate: schedRes.rows[0]?.program_start_date ?? null,
+        },
+      };
     });
-    return reply.send({ workouts });
+    return reply.send(data);
   });
 
   // Full routine detail with sections, exercises, CloudFront animations, and 3-level YouTube priority

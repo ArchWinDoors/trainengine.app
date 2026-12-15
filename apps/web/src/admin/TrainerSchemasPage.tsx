@@ -71,6 +71,8 @@ interface PlanAssignmentClientRow {
   avatarUrl: string | null;
   assigned: boolean;
   scheduleDays: number[];
+  scheduleWeeks?: number[];
+  programTotalWeeks?: number;
 }
 
 interface BulkSectionDraft {
@@ -192,7 +194,9 @@ export function TrainerSchemasPage() {
   // Assign Plan to Clients modal
   const [assignTarget, setAssignTarget] = useState<{ id: string; title: string } | null>(null);
   const [assignClientSearch, setAssignClientSearch] = useState("");
-  const [assignMap, setAssignMap] = useState<Record<string, { assigned: boolean; scheduleDays: number[] }>>({});
+  const [assignMap, setAssignMap] = useState<
+    Record<string, { assigned: boolean; scheduleDays: number[]; scheduleWeeks: number[] }>
+  >({});
   const [assignClientsList, setAssignClientsList] = useState<PlanAssignmentClientRow[]>([]);
   const [assignLoading, setAssignLoading] = useState(false);
 
@@ -381,6 +385,7 @@ export function TrainerSchemasPage() {
         .map(([clientId, state]) => ({
           clientId,
           scheduleDays: state.scheduleDays.length > 0 ? state.scheduleDays : undefined,
+          scheduleWeeks: state.scheduleWeeks.length > 0 ? state.scheduleWeeks : undefined,
         }));
       return apiFetch<{ ok: boolean; assignedCount: number }>(
         `/api/trainer/schemas/${assignTarget.id}/assignments`,
@@ -473,9 +478,13 @@ export function TrainerSchemasPage() {
         `/api/trainer/schemas/${target.id}/assignments`
       );
       setAssignClientsList(res.clients);
-      const nextMap: Record<string, { assigned: boolean; scheduleDays: number[] }> = {};
+      const nextMap: Record<string, { assigned: boolean; scheduleDays: number[]; scheduleWeeks: number[] }> = {};
       for (const c of res.clients) {
-        nextMap[c.id] = { assigned: c.assigned, scheduleDays: c.scheduleDays ?? [] };
+        nextMap[c.id] = {
+          assigned: c.assigned,
+          scheduleDays: c.scheduleDays ?? [],
+          scheduleWeeks: c.scheduleWeeks ?? [],
+        };
       }
       setAssignMap(nextMap);
     } catch (err) {
@@ -2095,7 +2104,7 @@ export function TrainerSchemasPage() {
       >
         <div className="flex flex-col gap-4">
           <p className="text-xs text-on-surface-secondary">
-            Toggle clients who should receive this workout plan and optionally pick their weekly schedule days (Mon–Sun). Other plans assigned to these clients remain untouched.
+            Toggle clients who should receive this workout plan and optionally pick their weekly schedule days (Mon–Sun) and program weeks (Week 1, 2, 3…). Other plans assigned to these clients remain untouched.
           </p>
 
           <div className="relative">
@@ -2123,7 +2132,12 @@ export function TrainerSchemasPage() {
           ) : (
             <div className="flex flex-col gap-2 max-h-[50dvh] overflow-y-auto pr-0.5">
               {filteredAssignClients.map((client) => {
-                const st = assignMap[client.id] ?? { assigned: false, scheduleDays: [] };
+                const st = assignMap[client.id] ?? { assigned: false, scheduleDays: [], scheduleWeeks: [] };
+                const clientTotalWeeks = Math.max(
+                  client.programTotalWeeks ?? 4,
+                  ...(st.scheduleWeeks.length ? st.scheduleWeeks : [1])
+                );
+                const clientWeekNums = Array.from({ length: clientTotalWeeks }, (_, idx) => idx + 1);
                 return (
                   <div
                     key={client.id}
@@ -2148,6 +2162,7 @@ export function TrainerSchemasPage() {
                             [client.id]: {
                               assigned: checked,
                               scheduleDays: prev[client.id]?.scheduleDays ?? [],
+                              scheduleWeeks: prev[client.id]?.scheduleWeeks ?? [],
                             },
                           }));
                         }}
@@ -2156,40 +2171,109 @@ export function TrainerSchemasPage() {
                     </label>
 
                     {st.assigned && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-outline-subtle/70">
-                        <span className="text-[11px] text-on-surface-secondary font-medium">
-                          Schedule Days
-                        </span>
-                        <div className="flex items-center gap-1">
-                          {WEEK_DAYS.map((d) => {
-                            const active = st.scheduleDays.includes(d.num);
-                            return (
-                              <button
-                                key={d.num}
-                                type="button"
-                                title={d.label}
-                                onClick={() => {
-                                  setAssignMap((prev) => {
-                                    const cur = prev[client.id] ?? { assigned: true, scheduleDays: [] };
-                                    const nextDays = active
-                                      ? cur.scheduleDays.filter((x) => x !== d.num)
-                                      : [...cur.scheduleDays, d.num].sort((a, b) => a - b);
-                                    return {
-                                      ...prev,
-                                      [client.id]: { ...cur, scheduleDays: nextDays },
-                                    };
-                                  });
-                                }}
-                                className={`w-7 h-7 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
-                                  active
-                                    ? "bg-primary text-on-primary"
-                                    : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
-                                }`}
-                              >
-                                {d.short}
-                              </button>
-                            );
-                          })}
+                      <div className="flex flex-col gap-2 pt-1.5 border-t border-outline-subtle/70">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-on-surface-secondary font-medium">
+                            Schedule Days
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {WEEK_DAYS.map((d) => {
+                              const active = st.scheduleDays.includes(d.num);
+                              return (
+                                <button
+                                  key={d.num}
+                                  type="button"
+                                  title={d.label}
+                                  onClick={() => {
+                                    setAssignMap((prev) => {
+                                      const cur = prev[client.id] ?? {
+                                        assigned: true,
+                                        scheduleDays: [],
+                                        scheduleWeeks: [],
+                                      };
+                                      const nextDays = active
+                                        ? cur.scheduleDays.filter((x) => x !== d.num)
+                                        : [...cur.scheduleDays, d.num].sort((a, b) => a - b);
+                                      return {
+                                        ...prev,
+                                        [client.id]: { ...cur, scheduleDays: nextDays },
+                                      };
+                                    });
+                                  }}
+                                  className={`w-7 h-7 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                                    active
+                                      ? "bg-primary text-on-primary"
+                                      : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
+                                  }`}
+                                >
+                                  {d.short}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-on-surface-secondary font-medium">
+                            Week Schedule
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAssignMap((prev) => {
+                                  const cur = prev[client.id] ?? {
+                                    assigned: true,
+                                    scheduleDays: [],
+                                    scheduleWeeks: [],
+                                  };
+                                  return {
+                                    ...prev,
+                                    [client.id]: { ...cur, scheduleWeeks: [] },
+                                  };
+                                });
+                              }}
+                              className={`h-6 px-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                                st.scheduleWeeks.length === 0
+                                  ? "bg-primary text-on-primary"
+                                  : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
+                              }`}
+                            >
+                              Every
+                            </button>
+                            {clientWeekNums.map((w) => {
+                              const active = st.scheduleWeeks.includes(w);
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  onClick={() => {
+                                    setAssignMap((prev) => {
+                                      const cur = prev[client.id] ?? {
+                                        assigned: true,
+                                        scheduleDays: [],
+                                        scheduleWeeks: [],
+                                      };
+                                      const nextWeeks = active
+                                        ? cur.scheduleWeeks.filter((x) => x !== w)
+                                        : [...cur.scheduleWeeks, w].sort((a, b) => a - b);
+                                      return {
+                                        ...prev,
+                                        [client.id]: { ...cur, scheduleWeeks: nextWeeks },
+                                      };
+                                    });
+                                  }}
+                                  className={`h-6 px-2 rounded-full text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+                                    active
+                                      ? "bg-primary text-on-primary"
+                                      : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
+                                  }`}
+                                >
+                                  W{w}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
                     )}

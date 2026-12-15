@@ -22,12 +22,16 @@ interface Client360Response {
     email: string;
     avatar_url?: string | null;
     goal_summary: string | null;
+    program_current_week?: number;
+    program_total_weeks?: number;
+    program_start_date?: string | null;
   };
   assignments: Array<{
     id: string;
     schema_id: string;
     title: string;
     schedule_days: number[] | null;
+    schedule_weeks?: number[] | null;
     is_active: boolean;
   }>;
   checkinAssignments?: Array<{ id: string; template_id: string; cadence: string; title: string }>;
@@ -64,6 +68,8 @@ export function TrainerClient360Page() {
   const [habitUnit, setHabitUnit] = useState("min");
   const [selectedSchemaId, setSelectedSchemaId] = useState("");
   const [newAssignDays, setNewAssignDays] = useState<number[]>([]);
+  const [newAssignWeeks, setNewAssignWeeks] = useState<number[]>([]);
+  const [viewingWeek, setViewingWeek] = useState<number | "all">("all");
   const [selectedCheckinId, setSelectedCheckinId] = useState("");
   const [checkinCadence, setCheckinCadence] = useState<"post_workout" | "weekly" | "daily">("post_workout");
 
@@ -114,7 +120,7 @@ export function TrainerClient360Page() {
 
   const saveAssignments = useMutation({
     mutationFn: (
-      nextList: Array<{ schemaId: string; scheduleDays?: number[]; sortOrder: number }>
+      nextList: Array<{ schemaId: string; scheduleDays?: number[]; scheduleWeeks?: number[]; sortOrder: number }>
     ) =>
       apiFetch(`/api/trainer/clients/${clientId}/assignments`, {
         method: "PUT",
@@ -123,6 +129,19 @@ export function TrainerClient360Page() {
     onSuccess: () => {
       setSelectedSchemaId("");
       setNewAssignDays([]);
+      setNewAssignWeeks([]);
+      qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
+      qc.invalidateQueries({ queryKey: ["trainer-schemas"] });
+    },
+  });
+
+  const saveProgramSchedule = useMutation({
+    mutationFn: (patch: { currentWeek?: number; totalWeeks?: number }) =>
+      apiFetch(`/api/trainer/clients/${clientId}/program-schedule`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
     },
   });
@@ -131,26 +150,46 @@ export function TrainerClient360Page() {
     return (data?.assignments ?? []).filter((a) => a.is_active);
   }
 
+  function planAppliesToWeek(a: { schedule_weeks?: number[] | null }, week: number | "all") {
+    if (week === "all") return true;
+    const wks = a.schedule_weeks ?? [];
+    return wks.length === 0 || wks.includes(week);
+  }
+
   function handleAssignSchema() {
     if (!selectedSchemaId) return;
     const current = activeAssignments();
     const existingIdx = current.findIndex((a) => a.schema_id === selectedSchemaId);
+    const effectiveWeeks =
+      newAssignWeeks.length > 0
+        ? newAssignWeeks
+        : typeof viewingWeek === "number"
+          ? [viewingWeek]
+          : [];
     const next = current.map((a, idx) => ({
       schemaId: a.schema_id,
-      scheduleDays: a.schedule_days ?? undefined,
+      scheduleDays: a.schedule_days?.length ? a.schedule_days : undefined,
+      scheduleWeeks: a.schedule_weeks?.length ? a.schedule_weeks : undefined,
       sortOrder: idx,
     }));
     if (existingIdx >= 0) {
       if (newAssignDays.length > 0) {
-        const merged = Array.from(new Set([...(next[existingIdx].scheduleDays ?? []), ...newAssignDays])).sort(
+        const mergedDays = Array.from(new Set([...(next[existingIdx].scheduleDays ?? []), ...newAssignDays])).sort(
           (a, b) => a - b
         );
-        next[existingIdx].scheduleDays = merged;
+        next[existingIdx].scheduleDays = mergedDays;
+      }
+      if (effectiveWeeks.length > 0) {
+        const mergedWeeks = Array.from(
+          new Set([...(next[existingIdx].scheduleWeeks ?? []), ...effectiveWeeks])
+        ).sort((a, b) => a - b);
+        next[existingIdx].scheduleWeeks = mergedWeeks;
       }
     } else {
       next.push({
         schemaId: selectedSchemaId,
         scheduleDays: newAssignDays.length > 0 ? [...newAssignDays].sort((a, b) => a - b) : undefined,
+        scheduleWeeks: effectiveWeeks.length > 0 ? [...effectiveWeeks].sort((a, b) => a - b) : undefined,
         sortOrder: next.length,
       });
     }
@@ -161,12 +200,56 @@ export function TrainerClient360Page() {
     const current = activeAssignments();
     const next = current.map((a, idx) => {
       const days = [...(a.schedule_days ?? [])];
+      const weeks = [...(a.schedule_weeks ?? [])];
       if (a.schema_id === schemaId) {
         const has = days.includes(dayNum);
         const updated = has ? days.filter((d) => d !== dayNum) : [...days, dayNum].sort((x, y) => x - y);
-        return { schemaId: a.schema_id, scheduleDays: updated.length ? updated : undefined, sortOrder: idx };
+        return {
+          schemaId: a.schema_id,
+          scheduleDays: updated.length ? updated : undefined,
+          scheduleWeeks: weeks.length ? weeks : undefined,
+          sortOrder: idx,
+        };
       }
-      return { schemaId: a.schema_id, scheduleDays: days.length ? days : undefined, sortOrder: idx };
+      return {
+        schemaId: a.schema_id,
+        scheduleDays: days.length ? days : undefined,
+        scheduleWeeks: weeks.length ? weeks : undefined,
+        sortOrder: idx,
+      };
+    });
+    saveAssignments.mutate(next);
+  }
+
+  function toggleAssignmentWeek(schemaId: string, weekNum: number | "all") {
+    const current = activeAssignments();
+    const next = current.map((a, idx) => {
+      const days = [...(a.schedule_days ?? [])];
+      const weeks = [...(a.schedule_weeks ?? [])];
+      if (a.schema_id === schemaId) {
+        if (weekNum === "all") {
+          return {
+            schemaId: a.schema_id,
+            scheduleDays: days.length ? days : undefined,
+            scheduleWeeks: undefined,
+            sortOrder: idx,
+          };
+        }
+        const has = weeks.includes(weekNum);
+        const updated = has ? weeks.filter((w) => w !== weekNum) : [...weeks, weekNum].sort((x, y) => x - y);
+        return {
+          schemaId: a.schema_id,
+          scheduleDays: days.length ? days : undefined,
+          scheduleWeeks: updated.length ? updated : undefined,
+          sortOrder: idx,
+        };
+      }
+      return {
+        schemaId: a.schema_id,
+        scheduleDays: days.length ? days : undefined,
+        scheduleWeeks: weeks.length ? weeks : undefined,
+        sortOrder: idx,
+      };
     });
     saveAssignments.mutate(next);
   }
@@ -177,6 +260,7 @@ export function TrainerClient360Page() {
       .map((a, idx) => ({
         schemaId: a.schema_id,
         scheduleDays: a.schedule_days?.length ? a.schedule_days : undefined,
+        scheduleWeeks: a.schedule_weeks?.length ? a.schedule_weeks : undefined,
         sortOrder: idx,
       }));
     saveAssignments.mutate(remaining);
@@ -235,158 +319,330 @@ export function TrainerClient360Page() {
         {/* Left 8 cols: Assigned Programs, Habits & Sessions */}
         <div className="lg:col-span-8 flex flex-col gap-5">
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-semibold">Weekly Workout Planner</h2>
-                <p className="text-xs text-on-surface-secondary">
-                  Assign workout plans and toggle Mon–Sun schedule days for {data.client.full_name}.
-                </p>
-              </div>
-              <span className="text-xs text-on-surface-muted tabular-nums">
-                {activeAssignments().length} plans
-              </span>
-            </div>
+            {(() => {
+              const totalWeeks = Math.max(
+                data.client.program_total_weeks ?? 4,
+                ...activeAssignments().flatMap((a) => a.schedule_weeks ?? [1])
+              );
+              const currentWeek = data.client.program_current_week ?? 1;
+              const weekNums = Array.from({ length: totalWeeks }, (_, idx) => idx + 1);
+              const visibleAssignments = activeAssignments().filter((a) => planAppliesToWeek(a, viewingWeek));
 
-            {/* Mon–Sun Visual Weekly Schedule Strip */}
-            <div className="grid grid-cols-7 gap-1.5">
-              {WEEK_DAYS.map((day) => {
-                const dayPlans = activeAssignments().filter((a) => (a.schedule_days ?? []).includes(day.num));
-                return (
-                  <div
-                    key={day.num}
-                    className={`rounded-xl p-2 border flex flex-col gap-1 min-h-[76px] ${
-                      dayPlans.length > 0
-                        ? "bg-primary-tint/35 border-primary-border"
-                        : "bg-surface-card-elevated/60 border-outline-subtle"
-                    }`}
-                  >
-                    <span
-                      className={`text-[10px] font-bold uppercase tracking-wider ${
-                        dayPlans.length > 0 ? "text-primary" : "text-on-surface-muted"
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-semibold">Weekly &amp; Multi-Week Workout Planner</h2>
+                      <p className="text-xs text-on-surface-secondary">
+                        Schedule plans by day of week (Mon–Sun) and program week (Week 1, 2, 3…) for {data.client.full_name}.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-xs text-on-surface-secondary bg-surface-card-elevated border border-outline-subtle rounded-full pl-3 pr-2 py-1">
+                        <span className="font-medium">Active:</span>
+                        <select
+                          aria-label="Client's active program week"
+                          value={currentWeek}
+                          disabled={saveProgramSchedule.isPending}
+                          onChange={(e) =>
+                            saveProgramSchedule.mutate({ currentWeek: Number(e.target.value) })
+                          }
+                          className="bg-transparent text-primary font-bold text-xs focus:outline-none cursor-pointer"
+                        >
+                          {weekNums.map((w) => (
+                            <option key={w} value={w} className="bg-surface-card text-on-surface">
+                              Week {w}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <span className="text-xs text-on-surface-muted tabular-nums">
+                        {activeAssignments().length} plans
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Week Schedule Tabs (All Weeks | Week 1 | Week 2 | Week 3 | ... + Add Week) */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted mr-1">
+                      Week Schedule:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setViewingWeek("all")}
+                      className={`h-7 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors border ${
+                        viewingWeek === "all"
+                          ? "bg-primary border-primary text-on-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
                       }`}
                     >
-                      {day.label}
-                    </span>
-                    {dayPlans.length === 0 ? (
-                      <span className="text-[10px] text-on-surface-muted mt-auto">Rest</span>
-                    ) : (
-                      <div className="flex flex-col gap-1">
-                        {dayPlans.map((p) => (
+                      All Weeks
+                    </button>
+                    {weekNums.map((w) => {
+                      const active = viewingWeek === w;
+                      const isCurrent = currentWeek === w;
+                      return (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setViewingWeek(w)}
+                          className={`h-7 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors border inline-flex items-center gap-1.5 ${
+                            active
+                              ? "bg-primary border-primary text-on-primary"
+                              : isCurrent
+                                ? "bg-primary-tint/60 border-primary-border text-primary"
+                                : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                          }`}
+                        >
+                          <span>Week {w}</span>
+                          {isCurrent && (
+                            <span
+                              title="Client's current active week"
+                              className={`w-1.5 h-1.5 rounded-full ${active ? "bg-on-primary" : "bg-primary"}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    {totalWeeks < 16 && (
+                      <button
+                        type="button"
+                        disabled={saveProgramSchedule.isPending}
+                        onClick={() => saveProgramSchedule.mutate({ totalWeeks: totalWeeks + 1 })}
+                        className="h-7 px-2.5 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-dashed border-outline text-xs font-semibold text-primary inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Icon name="add" size={14} />
+                        <span>Week {totalWeeks + 1}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Mon–Sun Visual Weekly Schedule Strip (Filtered by selected Week) */}
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {WEEK_DAYS.map((day) => {
+                      const dayPlans = visibleAssignments.filter((a) => (a.schedule_days ?? []).includes(day.num));
+                      return (
+                        <div
+                          key={day.num}
+                          className={`rounded-xl p-2 border flex flex-col gap-1 min-h-[76px] ${
+                            dayPlans.length > 0
+                              ? "bg-primary-tint/35 border-primary-border"
+                              : "bg-surface-card-elevated/60 border-outline-subtle"
+                          }`}
+                        >
                           <span
-                            key={p.id}
-                            title={p.title}
-                            className="text-[10px] leading-tight font-semibold text-on-surface bg-surface-card/90 rounded-md px-1.5 py-1 line-clamp-2"
+                            className={`text-[10px] font-bold uppercase tracking-wider ${
+                              dayPlans.length > 0 ? "text-primary" : "text-on-surface-muted"
+                            }`}
                           >
-                            {p.title.replace(/^Session \d+\s*[—-]\s*/i, "")}
+                            {day.label}
                           </span>
+                          {dayPlans.length === 0 ? (
+                            <span className="text-[10px] text-on-surface-muted mt-auto">Rest</span>
+                          ) : (
+                            <div className="flex flex-col gap-1">
+                              {dayPlans.map((p) => (
+                                <span
+                                  key={p.id}
+                                  title={p.title}
+                                  className="text-[10px] leading-tight font-semibold text-on-surface bg-surface-card/90 rounded-md px-1.5 py-1 line-clamp-2"
+                                >
+                                  {p.title.replace(/^Session \d+\s*[—-]\s*/i, "")}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Assigned Plans with Per-Plan Mon-Sun Day Toggles + Week 1..N Toggles */}
+                  <div className="flex flex-col gap-2">
+                    {visibleAssignments.map((a) => {
+                      const wks = a.schedule_weeks ?? [];
+                      return (
+                        <div
+                          key={a.id}
+                          className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3 flex flex-col gap-2.5"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <span className="text-sm font-semibold truncate">{a.title}</span>
+                            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                              <div className="flex items-center gap-1">
+                                {WEEK_DAYS.map((day) => {
+                                  const scheduled = (a.schedule_days ?? []).includes(day.num);
+                                  return (
+                                    <button
+                                      key={day.num}
+                                      type="button"
+                                      disabled={saveAssignments.isPending}
+                                      onClick={() => toggleAssignmentDay(a.schema_id, day.num)}
+                                      title={`${scheduled ? "Remove from" : "Schedule on"} ${day.label}`}
+                                      className={`w-7 h-7 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                                        scheduled
+                                          ? "bg-primary text-on-primary"
+                                          : "bg-surface-card border border-outline-subtle text-on-surface-muted hover:border-primary hover:text-on-surface"
+                                      }`}
+                                    >
+                                      {day.short}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={saveAssignments.isPending}
+                                onClick={() => removeAssignment(a.schema_id)}
+                                aria-label={`Unassign ${a.title}`}
+                                className="w-7 h-7 rounded-full hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer"
+                              >
+                                <Icon name="close" size={15} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Per-Plan Program Week Schedule Toggles */}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-outline-subtle/70">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted mr-1">
+                              Weeks:
+                            </span>
+                            <button
+                              type="button"
+                              disabled={saveAssignments.isPending}
+                              onClick={() => toggleAssignmentWeek(a.schema_id, "all")}
+                              className={`h-6 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                                wks.length === 0
+                                  ? "bg-primary text-on-primary"
+                                  : "bg-surface-card border border-outline-subtle text-on-surface-muted hover:border-primary hover:text-on-surface"
+                              }`}
+                            >
+                              Every Week
+                            </button>
+                            {weekNums.map((w) => {
+                              const scheduled = wks.includes(w);
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  disabled={saveAssignments.isPending}
+                                  onClick={() => toggleAssignmentWeek(a.schema_id, w)}
+                                  className={`h-6 px-2.5 rounded-full text-[11px] font-bold tabular-nums cursor-pointer transition-colors ${
+                                    scheduled
+                                      ? "bg-primary text-on-primary"
+                                      : "bg-surface-card border border-outline-subtle text-on-surface-muted hover:border-primary hover:text-on-surface"
+                                  }`}
+                                >
+                                  W{w}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {visibleAssignments.length === 0 && (
+                      <p className="text-xs text-on-surface-muted">
+                        {activeAssignments().length === 0
+                          ? "No workout plans assigned yet. Pick a plan below to schedule it."
+                          : `No plans scheduled specifically for Week ${viewingWeek} yet. Pick a plan below or assign an existing plan to W${viewingWeek}.`}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Assign New Plan + Optional Day & Week Picker */}
+                  <div className="flex flex-col gap-2.5 pt-2 border-t border-outline-subtle">
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        value={selectedSchemaId}
+                        onChange={(e) => setSelectedSchemaId(e.target.value)}
+                        className="flex-1 min-w-[200px] h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      >
+                        <option value="">Select a workout plan to assign…</option>
+                        {(schemasData?.schemas ?? []).map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.title}
+                          </option>
                         ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!selectedSchemaId || saveAssignments.isPending}
+                        onClick={handleAssignSchema}
+                        className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
+                      >
+                        {typeof viewingWeek === "number" && newAssignWeeks.length === 0
+                          ? `Assign to Week ${viewingWeek}`
+                          : "Assign to Schedule"}
+                      </button>
+                    </div>
+                    {selectedSchemaId && (
+                      <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-on-surface-muted mr-1">Schedule days (optional):</span>
+                          {WEEK_DAYS.map((day) => {
+                            const active = newAssignDays.includes(day.num);
+                            return (
+                              <button
+                                key={day.num}
+                                type="button"
+                                onClick={() =>
+                                  setNewAssignDays((prev) =>
+                                    active ? prev.filter((d) => d !== day.num) : [...prev, day.num]
+                                  )
+                                }
+                                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                                  active
+                                    ? "bg-primary text-on-primary"
+                                    : "bg-surface-input border border-outline-subtle text-on-surface-secondary"
+                                }`}
+                              >
+                                {day.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-on-surface-muted mr-1">Program weeks:</span>
+                          <button
+                            type="button"
+                            onClick={() => setNewAssignWeeks([])}
+                            className={`h-7 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              newAssignWeeks.length === 0
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface-input border border-outline-subtle text-on-surface-secondary"
+                            }`}
+                          >
+                            {typeof viewingWeek === "number" ? `Week ${viewingWeek} (Default)` : "Every Week"}
+                          </button>
+                          {weekNums.map((w) => {
+                            const active = newAssignWeeks.includes(w);
+                            return (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() =>
+                                  setNewAssignWeeks((prev) =>
+                                    active ? prev.filter((x) => x !== w) : [...prev, w].sort((a, b) => a - b)
+                                  )
+                                }
+                                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer ${
+                                  active
+                                    ? "bg-primary text-on-primary"
+                                    : "bg-surface-input border border-outline-subtle text-on-surface-secondary"
+                                }`}
+                              >
+                                Week {w}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>
-                );
-              })}
-            </div>
-
-            {/* Assigned Plans with Per-Plan Mon-Sun Day Toggles */}
-            <div className="flex flex-col gap-2">
-              {activeAssignments().map((a) => (
-                <div
-                  key={a.id}
-                  className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                >
-                  <span className="text-sm font-semibold truncate">{a.title}</span>
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                    <div className="flex items-center gap-1">
-                      {WEEK_DAYS.map((day) => {
-                        const scheduled = (a.schedule_days ?? []).includes(day.num);
-                        return (
-                          <button
-                            key={day.num}
-                            type="button"
-                            disabled={saveAssignments.isPending}
-                            onClick={() => toggleAssignmentDay(a.schema_id, day.num)}
-                            title={`${scheduled ? "Remove from" : "Schedule on"} ${day.label}`}
-                            className={`w-7 h-7 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
-                              scheduled
-                                ? "bg-primary text-on-primary"
-                                : "bg-surface-card border border-outline-subtle text-on-surface-muted hover:border-primary hover:text-on-surface"
-                            }`}
-                          >
-                            {day.short}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={saveAssignments.isPending}
-                      onClick={() => removeAssignment(a.schema_id)}
-                      aria-label={`Unassign ${a.title}`}
-                      className="w-7 h-7 rounded-full hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer"
-                    >
-                      <Icon name="close" size={15} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {activeAssignments().length === 0 && (
-                <p className="text-xs text-on-surface-muted">
-                  No workout plans assigned yet. Pick a plan below to schedule it.
-                </p>
-              )}
-            </div>
-
-            {/* Assign New Plan + Optional Day Picker */}
-            <div className="flex flex-col gap-2 pt-2 border-t border-outline-subtle">
-              <div className="flex flex-wrap gap-2">
-                <select
-                  value={selectedSchemaId}
-                  onChange={(e) => setSelectedSchemaId(e.target.value)}
-                  className="flex-1 min-w-[200px] h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
-                >
-                  <option value="">Select a workout plan to assign…</option>
-                  {(schemasData?.schemas ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!selectedSchemaId || saveAssignments.isPending}
-                  onClick={handleAssignSchema}
-                  className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
-                >
-                  Assign to Week
-                </button>
-              </div>
-              {selectedSchemaId && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-on-surface-muted mr-1">Schedule days (optional):</span>
-                  {WEEK_DAYS.map((day) => {
-                    const active = newAssignDays.includes(day.num);
-                    return (
-                      <button
-                        key={day.num}
-                        type="button"
-                        onClick={() =>
-                          setNewAssignDays((prev) =>
-                            active ? prev.filter((d) => d !== day.num) : [...prev, day.num]
-                          )
-                        }
-                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer ${
-                          active
-                            ? "bg-primary text-on-primary"
-                            : "bg-surface-input border border-outline-subtle text-on-surface-secondary"
-                        }`}
-                      >
-                        {day.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                </>
+              );
+            })()}
           </section>
 
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
