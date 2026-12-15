@@ -47,11 +47,13 @@ interface ExerciseDetailResponse {
       session_max_one_rm_kg: number;
       avg_reps: number | null;
       avg_weight_kg: number | null;
+      avg_time_seconds?: number | null;
       sets: Array<{
         setNumber: number;
         reps: number | null;
         weightKg: number | null;
         timeSeconds: number | null;
+        rir?: number | null;
         estOneRmKg: number | null;
         volumeKg: number | null;
       }>;
@@ -61,21 +63,49 @@ interface ExerciseDetailResponse {
 
 interface Props {
   exerciseId: string | null;
+  initialTab?: "how-to" | "history";
   routineTechniqueVideo?: ExerciseDetailResponse["howTo"]["techniqueVideo"];
   onClose: () => void;
 }
 
-export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose }: Props) {
-  const [tab, setTab] = useState<"how-to" | "history">("how-to");
+export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routineTechniqueVideo, onClose }: Props) {
+  const [tab, setTab] = useState<"how-to" | "history">(initialTab);
   const [mediaMode, setMediaMode] = useState<"animation" | "coach">("animation");
   const [genderOverride, setGenderOverride] = useState<"male" | "female" | null>(null);
-  const [metric, setMetric] = useState<"volume" | "1rm" | "reps" | "weight">("1rm");
+  const [metric, setMetric] = useState<"weight" | "reps" | "time" | "1rm" | "volume">("volume");
+
+  React.useEffect(() => {
+    if (exerciseId) {
+      setTab(initialTab);
+      setMediaMode("animation");
+      setGenderOverride(null);
+    }
+  }, [exerciseId, initialTab]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["exercise-detail", exerciseId],
     queryFn: () => apiFetch<ExerciseDetailResponse>(`/api/client/exercises/${exerciseId}/detail`),
     enabled: Boolean(exerciseId),
   });
+
+  const sessions = data?.history.sessions ?? [];
+
+  // Auto-select "time" if sessions only contain timed sets (e.g. Stationary Bike Run)
+  const hasAnyWeight = sessions.some((s) => Number(s.avg_weight_kg || 0) > 0);
+  const hasAnyReps = sessions.some((s) => Number(s.avg_reps || 0) > 0);
+  const hasAnyTime = sessions.some((s) => Number(s.avg_time_seconds || 0) > 0);
+  const isTimeOnly = hasAnyTime && !hasAnyWeight && !hasAnyReps;
+
+  React.useEffect(() => {
+    if (!data) return;
+    if (isTimeOnly) {
+      setMetric("time");
+    } else if (!hasAnyWeight && hasAnyReps) {
+      setMetric("reps");
+    } else {
+      setMetric("volume");
+    }
+  }, [data?.howTo.id, isTimeOnly, hasAnyWeight, hasAnyReps]);
 
   const hasFemale = Boolean(data?.howTo.femaleMedia?.demoVideoUrl);
   const activeGender =
@@ -92,14 +122,31 @@ export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose
       : (data?.howTo.maleMedia?.posterUrl ?? data?.howTo.posterUrl ?? null);
 
   const techniqueVideo = routineTechniqueVideo ?? data?.howTo.techniqueVideo ?? null;
-  const sessions = data?.history.sessions ?? [];
-  const chartPoints = [...sessions].reverse().map((s) => {
+  const chronological = [...sessions].reverse();
+  const chartPoints = chronological.map((s) => {
     if (metric === "volume") return Number(s.session_volume_kg || 0);
     if (metric === "1rm") return Number(s.session_max_one_rm_kg || 0);
     if (metric === "reps") return Number(s.avg_reps || 0);
+    if (metric === "time") return Number(s.avg_time_seconds || 0);
     return Number(s.avg_weight_kg || 0);
   });
-  const maxVal = Math.max(...chartPoints, 1);
+  const avgVal =
+    chartPoints.length > 0
+      ? Math.round((chartPoints.reduce((a, b) => a + b, 0) / chartPoints.length) * 10) / 10
+      : 0;
+  const rawMax = Math.max(...chartPoints, 1);
+  const rawMin = chartPoints.length > 1 ? Math.min(...chartPoints) : 0;
+  const span = rawMax - rawMin;
+  const yMin = span > 0 ? Math.max(0, Math.floor(rawMin - span * 0.1)) : 0;
+  const yMax = span > 0 ? Math.ceil(rawMax + span * 0.08) : Math.max(1, Math.ceil(rawMax));
+  const yRange = Math.max(1, yMax - yMin);
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.round((yMax - t * yRange) * 10) / 10);
+  const metricUnit =
+    metric === "weight" || metric === "1rm" || metric === "volume"
+      ? "kg"
+      : metric === "time"
+        ? "sec"
+        : "reps";
 
   return (
     <ModalDialog
@@ -239,53 +286,114 @@ export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          {/* Metric Selector + Area Chart */}
+          {/* Metric Selector + AVERAGE Callout + Gridlined Area Chart */}
           <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-4 flex flex-col gap-3">
-            <div className="flex gap-1 bg-surface-card p-1 rounded-full">
-              {(["weight", "reps", "1rm", "volume"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMetric(m)}
-                  className={`flex-1 py-1 rounded-full text-xs font-semibold uppercase cursor-pointer ${
-                    metric === m ? "bg-surface-card-header text-on-surface" : "text-on-surface-muted"
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
+            {!isTimeOnly && (
+              <div className="flex gap-1 bg-surface-card p-1 rounded-full">
+                {(
+                  [
+                    { id: "weight", label: "Weight" },
+                    { id: "reps", label: "Reps" },
+                    { id: "time", label: "Time" },
+                    { id: "1rm", label: "1RM" },
+                    { id: "volume", label: "Volume" },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMetric(m.id)}
+                    className={`flex-1 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                      metric === m.id ? "bg-surface-card-header text-on-surface" : "text-on-surface-muted hover:text-on-surface"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {chartPoints.length > 0 && (
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                  AVERAGE
+                </div>
+                <div className="flex items-baseline gap-1.5 mt-0.5">
+                  <span className="text-2xl font-bold tabular-nums">{avgVal}</span>
+                  <span className="text-sm text-on-surface-muted">{metricUnit}</span>
+                </div>
+              </div>
+            )}
 
             {chartPoints.length === 0 ? (
-              <div className="h-36 flex items-center justify-center text-sm text-on-surface-muted">
+              <div className="h-40 flex items-center justify-center text-sm text-on-surface-muted">
                 No metric to show yet
               </div>
             ) : (
-              <svg viewBox="0 0 320 120" className="w-full h-36 overflow-visible">
+              <svg viewBox="0 0 340 144" className="w-full h-40 overflow-visible">
                 <defs>
                   <linearGradient id="te-chart-grad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--brand-primary)" stopOpacity="0.35" />
-                    <stop offset="100%" stopColor="var(--brand-primary)" stopOpacity="0" />
+                    <stop offset="100%" stopColor="var(--brand-primary)" stopOpacity="0.02" />
                   </linearGradient>
                 </defs>
+                {/* Horizontal gridlines + right-side Y-axis ticks */}
+                {yTicks.map((tick, idx) => {
+                  const y = 12 + (idx / (yTicks.length - 1)) * 116;
+                  return (
+                    <g key={idx}>
+                      <line
+                        x1="6"
+                        y1={y}
+                        x2="294"
+                        y2={y}
+                        stroke="currentColor"
+                        className="text-outline-subtle"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x="336"
+                        y={y + 3.5}
+                        textAnchor="end"
+                        className="fill-on-surface-muted text-[10px] tabular-nums"
+                      >
+                        {tick}
+                      </text>
+                    </g>
+                  );
+                })}
                 {(() => {
-                  const pts = chartPoints.map((v, i) => {
-                    const x = chartPoints.length === 1 ? 160 : (i / (chartPoints.length - 1)) * 300 + 10;
-                    const y = 105 - (v / maxVal) * 85;
-                    return `${x},${y}`;
+                  const coords = chartPoints.map((v, i) => {
+                    const x = chartPoints.length === 1 ? 150 : 6 + (i / (chartPoints.length - 1)) * 288;
+                    const y = 128 - ((v - yMin) / yRange) * 116;
+                    return { x, y, v };
                   });
-                  const area = `10,105 ${pts.join(" ")} ${chartPoints.length === 1 ? 160 : 310},105`;
+                  const pts = coords.map((c) => `${c.x},${c.y}`);
+                  const firstX = coords[0].x;
+                  const lastX = coords[coords.length - 1].x;
+                  const area = `${firstX},128 ${pts.join(" ")} ${lastX},128`;
                   return (
                     <>
-                      <polygon points={area} fill="url(#te-chart-grad)" />
-                      <polyline
-                        points={pts.join(" ")}
-                        fill="none"
-                        stroke="var(--brand-primary)"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
+                      {coords.length > 1 && <polygon points={area} fill="url(#te-chart-grad)" />}
+                      {coords.length > 1 && (
+                        <polyline
+                          points={pts.join(" ")}
+                          fill="none"
+                          stroke="var(--brand-primary)"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                      {coords.map((c, idx) => (
+                        <circle
+                          key={idx}
+                          cx={c.x}
+                          cy={c.y}
+                          r={coords.length === 1 ? 5 : 3}
+                          fill="var(--brand-primary)"
+                        />
+                      ))}
                     </>
                   );
                 })()}
@@ -293,56 +401,85 @@ export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose
             )}
           </div>
 
-          {/* 2x2 Personal Record Stat Grid */}
-          <div className="grid grid-cols-2 gap-2.5">
-            {[
-              { icon: "fitness_center", label: "Max Weight", value: `${data.history.personalRecords.max_weight_kg} kg` },
-              { icon: "emoji_events", label: "Max 1RM", value: `${data.history.personalRecords.max_one_rm_kg} kg` },
-              { icon: "trending_up", label: "Best Volume", value: `${data.history.personalRecords.best_set_volume_kg} kg` },
-              { icon: "timer", label: "Sessions", value: String(data.history.personalRecords.sessions_count) },
-            ].map((s) => (
-              <div
-                key={s.label}
-                className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex items-center gap-3"
-              >
-                <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
-                  <Icon name={s.icon} size={18} />
-                </div>
-                <div>
-                  <div className="text-[11px] text-on-surface-secondary">{s.label}</div>
-                  <div className="text-base font-bold tabular-nums">{s.value}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Session Log Cards */}
-          {sessions.map((s) => (
-            <div key={s.session_id} className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5">
-              <div className="flex items-center justify-between text-sm font-semibold mb-2">
-                <span>{s.routine_title}</span>
-                <span className="text-xs font-normal text-on-surface-muted">
-                  {new Date(s.completed_at ?? s.started_at).toLocaleDateString()}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 text-[11px] text-on-surface-muted uppercase pb-1 border-b border-outline-subtle">
-                <span>Set</span>
-                <span>Weight</span>
-                <span>Reps</span>
-                <span>1RM</span>
-                <span>Vol</span>
-              </div>
-              {s.sets.map((st) => (
-                <div key={st.setNumber} className="grid grid-cols-5 text-xs py-1.5 tabular-nums">
-                  <span>{st.setNumber}</span>
-                  <span>{st.weightKg ?? 0} kg</span>
-                  <span>{st.reps ?? "-"}</span>
-                  <span>{st.estOneRmKg ? `${st.estOneRmKg}` : "-"}</span>
-                  <span>{st.volumeKg ? `${st.volumeKg}` : "-"}</span>
+          {/* 2x2 Personal Record Stat Grid (shown when weight/strength records exist) */}
+          {!isTimeOnly && (
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { icon: "fitness_center", label: "Max Weight", value: `${data.history.personalRecords.max_weight_kg} kg` },
+                { icon: "emoji_events", label: "Max 1RM", value: `${data.history.personalRecords.max_one_rm_kg} kg` },
+                { icon: "trending_up", label: "Best Volume", value: `${data.history.personalRecords.best_set_volume_kg} kg` },
+                { icon: "timer", label: "Sessions", value: String(data.history.personalRecords.sessions_count) },
+              ].map((s) => (
+                <div
+                  key={s.label}
+                  className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex items-center gap-3"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                    <Icon name={s.icon} size={18} />
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-on-surface-secondary">{s.label}</div>
+                    <div className="text-base font-bold tabular-nums">{s.value}</div>
+                  </div>
                 </div>
               ))}
             </div>
-          ))}
+          )}
+
+          {/* Session Log Cards */}
+          {sessions.map((s) => {
+            const showWeight = s.sets.some((st) => st.weightKg !== null && Number(st.weightKg) > 0);
+            const showReps = s.sets.some((st) => st.reps !== null && Number(st.reps) > 0);
+            const showTime = s.sets.some((st) => st.timeSeconds !== null && Number(st.timeSeconds) > 0);
+            const cols: Array<{ key: string; label: string; render: (st: (typeof s.sets)[number]) => string }> = [
+              { key: "set", label: "Set", render: (st) => String(st.setNumber) },
+            ];
+            if (showWeight) cols.push({ key: "weight", label: "Weight", render: (st) => `${st.weightKg ?? 0} kg` });
+            if (showReps) cols.push({ key: "reps", label: "Reps", render: (st) => `${st.reps ?? "-"}` });
+            if (showTime) cols.push({ key: "time", label: "Time", render: (st) => `${st.timeSeconds ?? "-"}s` });
+            if (showWeight && showReps) {
+              cols.push({ key: "1rm", label: "1RM", render: (st) => (st.estOneRmKg ? `${st.estOneRmKg}` : "-") });
+              cols.push({ key: "vol", label: "Vol", render: (st) => (st.volumeKg ? `${st.volumeKg}` : "-") });
+            }
+            if (cols.length === 1) {
+              cols.push({ key: "reps", label: "Reps", render: (st) => `${st.reps ?? "-"}` });
+            }
+            return (
+              <div key={s.session_id} className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5">
+                <div className="flex items-center justify-between gap-2 text-sm font-semibold mb-2">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-3.5 h-3.5 rounded bg-primary shrink-0" />
+                    <span className="truncate">{s.routine_title}</span>
+                  </span>
+                  <span className="text-xs font-normal text-on-surface-muted shrink-0">
+                    {new Date(s.completed_at ?? s.started_at).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "2-digit",
+                    })}
+                  </span>
+                </div>
+                <div
+                  className="grid text-[11px] text-on-surface-muted pb-1 border-b border-outline-subtle"
+                  style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}
+                >
+                  {cols.map((c) => (
+                    <span key={c.key}>{c.label}</span>
+                  ))}
+                </div>
+                {s.sets.map((st) => (
+                  <div
+                    key={st.setNumber}
+                    className="grid text-xs py-1.5 tabular-nums"
+                    style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}
+                  >
+                    {cols.map((c) => (
+                      <span key={c.key}>{c.render(st)}</span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
         </div>
       )}
     </ModalDialog>

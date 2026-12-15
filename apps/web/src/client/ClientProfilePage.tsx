@@ -2,18 +2,69 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icon } from "../components/Icon";
+import { ModalDialog } from "../components/ModalDialog";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+
+interface BodyWeightEntry {
+  id: string;
+  logged_date: string;
+  weight_kg: number;
+  body_fat_pct: number | null;
+  notes: string | null;
+  source: string;
+}
+
+interface HealthSyncStatus {
+  enabled: boolean;
+  webhookUrl: string;
+  tokenPrefix: string | null;
+  label: string | null;
+  lastSyncedAt: string | null;
+  lastSyncSummary: {
+    stepsSynced?: number;
+    latestSteps?: number | null;
+    weightsSynced?: number;
+    latestWeightKg?: number | null;
+    activitiesSynced?: number;
+  } | null;
+}
+
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 export function ClientProfilePage() {
   const { user, logout } = useApp();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [stepInput, setStepInput] = useState("");
 
-  const { data } = useQuery({
+  const [stepInput, setStepInput] = useState("");
+  const [weightInput, setWeightInput] = useState("");
+  const [weightDate, setWeightDate] = useState(todayIso());
+  const [weightNote, setWeightNote] = useState("");
+  const [showWeightHistory, setShowWeightHistory] = useState(false);
+
+  // Health Sync (Option 2) UI state
+  const [healthModalOpen, setHealthModalOpen] = useState(false);
+  const [freshToken, setFreshToken] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [testSyncMsg, setTestSyncMsg] = useState<string | null>(null);
+
+  const { data: stepsData } = useQuery({
     queryKey: ["client-steps"],
     queryFn: () => apiFetch<{ steps: Array<{ logged_date: string; steps: number }> }>("/api/client/steps"),
+  });
+
+  const { data: weightData } = useQuery({
+    queryKey: ["client-body-weight"],
+    queryFn: () => apiFetch<{ entries: BodyWeightEntry[] }>("/api/client/body-weight"),
+  });
+
+  const { data: syncStatus } = useQuery({
+    queryKey: ["client-health-sync-status"],
+    queryFn: () => apiFetch<HealthSyncStatus>("/api/client/health-sync/status"),
   });
 
   const saveSteps = useMutation({
@@ -25,12 +76,128 @@ export function ClientProfilePage() {
     },
   });
 
-  const stepRows = data?.steps ?? [];
+  const saveWeight = useMutation({
+    mutationFn: () =>
+      apiFetch("/api/client/body-weight", {
+        method: "POST",
+        body: JSON.stringify({
+          weightKg: Number(weightInput),
+          loggedDate: weightDate || undefined,
+          notes: weightNote.trim() || null,
+        }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client-body-weight"] });
+      setWeightInput("");
+      setWeightNote("");
+      setWeightDate(todayIso());
+    },
+  });
+
+  const deleteWeight = useMutation({
+    mutationFn: (id: string) => apiFetch(`/api/client/body-weight/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["client-body-weight"] }),
+  });
+
+  const generateSyncToken = useMutation({
+    mutationFn: () =>
+      apiFetch<{ token: string; tokenPrefix: string; webhookUrl: string }>("/api/client/health-sync/token", {
+        method: "POST",
+      }),
+    onSuccess: (res) => {
+      setFreshToken(res.token);
+      setTestSyncMsg(null);
+      qc.invalidateQueries({ queryKey: ["client-health-sync-status"] });
+    },
+  });
+
+  const revokeSyncToken = useMutation({
+    mutationFn: () => apiFetch("/api/client/health-sync/token", { method: "DELETE" }),
+    onSuccess: () => {
+      setFreshToken(null);
+      setTestSyncMsg(null);
+      qc.invalidateQueries({ queryKey: ["client-health-sync-status"] });
+    },
+  });
+
+  async function copyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Clipboard best-effort
+    }
+  }
+
+  async function runTestSync() {
+    if (!freshToken) return;
+    setTestSyncMsg("Sending test sync…");
+    try {
+      const res = await fetch("/api/health-sync/ingest", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${freshToken}`,
+        },
+        body: JSON.stringify({
+          date: todayIso(),
+          steps: todaySteps || 6500,
+          ...(latestWeight ? { weightKg: latestWeight.weight_kg } : {}),
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(json.error || "Sync failed");
+      setTestSyncMsg("Test sync succeeded! Your Profile stats updated immediately.");
+      qc.invalidateQueries({ queryKey: ["client-health-sync-status"] });
+      qc.invalidateQueries({ queryKey: ["client-steps"] });
+      qc.invalidateQueries({ queryKey: ["client-body-weight"] });
+    } catch (err) {
+      setTestSyncMsg(err instanceof Error ? err.message : "Test sync failed");
+    }
+  }
+
+  const stepRows = stepsData?.steps ?? [];
   const maxSteps = Math.max(...stepRows.map((s) => s.steps), 10000);
   const todaySteps = stepRows[0]?.steps ?? 0;
 
+  const weightEntries = weightData?.entries ?? [];
+  const latestWeight = weightEntries[0] ?? null;
+  const oldestWeight = weightEntries.length > 1 ? weightEntries[weightEntries.length - 1] : null;
+  const weightDelta =
+    latestWeight && oldestWeight
+      ? Math.round((latestWeight.weight_kg - oldestWeight.weight_kg) * 10) / 10
+      : null;
+
+  const weightChrono = [...weightEntries].reverse().slice(-30);
+  const wValues = weightChrono.map((e) => e.weight_kg);
+  const wMaxRaw = wValues.length ? Math.max(...wValues) : 100;
+  const wMinRaw = wValues.length ? Math.min(...wValues) : 0;
+  const wSpan = Math.max(2, wMaxRaw - wMinRaw);
+  const wMin = Math.max(0, Math.floor((wMinRaw - wSpan * 0.2) * 10) / 10);
+  const wMax = Math.ceil((wMaxRaw + wSpan * 0.2) * 10) / 10;
+  const wRange = Math.max(1, wMax - wMin);
+  const wTicks = [0, 0.33, 0.66, 1].map((t) => Math.round((wMax - t * wRange) * 10) / 10);
+
+  const sampleShortcutPayload = JSON.stringify(
+    {
+      date: todayIso(),
+      steps: 8500,
+      weightKg: latestWeight?.weight_kg ?? 75.5,
+      activities: [
+        {
+          title: "Outdoor Walk",
+          durationMinutes: 30,
+          distanceKm: 2.8,
+        },
+      ],
+    },
+    null,
+    2
+  );
+
   return (
-    <div className="w-full max-w-xl mx-auto px-4 pt-5 flex flex-col gap-4">
+    <div className="w-full max-w-xl mx-auto px-4 pt-5 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight">Profile</h1>
         <button
@@ -76,6 +243,178 @@ export function ClientProfilePage() {
         <Icon name="chevron_right" size={20} className="text-on-surface-muted" />
       </Link>
 
+      {/* Body Weight Tracker + Trend Chart */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-xs uppercase tracking-wider text-on-surface-secondary font-semibold">
+              Body Weight
+            </div>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-2xl font-bold tabular-nums">
+                {latestWeight ? `${latestWeight.weight_kg}` : "—"}
+              </span>
+              <span className="text-sm text-on-surface-secondary">kg</span>
+              {weightDelta !== null && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                    weightDelta <= 0
+                      ? "bg-success-tint text-success"
+                      : "bg-surface-card-elevated text-on-surface-secondary"
+                  }`}
+                >
+                  {weightDelta > 0 ? `+${weightDelta}` : weightDelta} kg
+                </span>
+              )}
+            </div>
+          </div>
+          {weightEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowWeightHistory((v) => !v)}
+              className="h-8 px-3 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+            >
+              {showWeightHistory ? "Hide Log" : `History (${weightEntries.length})`}
+            </button>
+          )}
+        </div>
+
+        {/* Weigh-In Form */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (weightInput && Number(weightInput) > 0) saveWeight.mutate();
+          }}
+          className="grid grid-cols-12 gap-2"
+        >
+          <input
+            type="number"
+            step="0.1"
+            min="20"
+            max="400"
+            placeholder="Weight (kg)"
+            value={weightInput}
+            onChange={(e) => setWeightInput(e.target.value)}
+            required
+            className="col-span-4 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+          />
+          <input
+            type="date"
+            value={weightDate}
+            onChange={(e) => setWeightDate(e.target.value)}
+            className="col-span-5 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+          />
+          <button
+            type="submit"
+            disabled={saveWeight.isPending}
+            className="col-span-3 h-9 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Log
+          </button>
+          <input
+            placeholder="Optional note (e.g. Morning weigh-in)"
+            value={weightNote}
+            onChange={(e) => setWeightNote(e.target.value)}
+            className="col-span-12 h-8 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs"
+          />
+        </form>
+
+        {/* Body Weight SVG Trend Graph */}
+        {weightChrono.length > 0 ? (
+          <svg viewBox="0 0 340 128" className="w-full h-32 overflow-visible">
+            <defs>
+              <linearGradient id="te-bw-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--brand-primary)" stopOpacity="0.32" />
+                <stop offset="100%" stopColor="var(--brand-primary)" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            {wTicks.map((tick, idx) => {
+              const y = 12 + (idx / (wTicks.length - 1)) * 96;
+              return (
+                <g key={idx}>
+                  <line
+                    x1="6"
+                    y1={y}
+                    x2="294"
+                    y2={y}
+                    stroke="currentColor"
+                    className="text-outline-subtle"
+                    strokeWidth="1"
+                  />
+                  <text x="336" y={y + 3.5} textAnchor="end" className="fill-on-surface-muted text-[10px] tabular-nums">
+                    {tick}
+                  </text>
+                </g>
+              );
+            })}
+            {(() => {
+              const coords = weightChrono.map((entry, idx) => {
+                const x = weightChrono.length === 1 ? 150 : 6 + (idx / (weightChrono.length - 1)) * 288;
+                const y = 108 - ((entry.weight_kg - wMin) / wRange) * 96;
+                return { x, y };
+              });
+              const pts = coords.map((c) => `${c.x},${c.y}`);
+              const area = `${coords[0].x},108 ${pts.join(" ")} ${coords[coords.length - 1].x},108`;
+              return (
+                <>
+                  {coords.length > 1 && <polygon points={area} fill="url(#te-bw-grad)" />}
+                  {coords.length > 1 && (
+                    <polyline
+                      points={pts.join(" ")}
+                      fill="none"
+                      stroke="var(--brand-primary)"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {coords.map((c, idx) => (
+                    <circle
+                      key={idx}
+                      cx={c.x}
+                      cy={c.y}
+                      r={coords.length === 1 ? 4.5 : 3}
+                      fill="var(--brand-primary)"
+                    />
+                  ))}
+                </>
+              );
+            })()}
+          </svg>
+        ) : (
+          <div className="text-center text-xs text-on-surface-muted py-4">
+            Log your weight above (or sync from Apple Health) to track your trend.
+          </div>
+        )}
+
+        {showWeightHistory && weightEntries.length > 0 && (
+          <ul className="divide-y divide-outline-subtle border-t border-outline-subtle pt-2 text-xs">
+            {weightEntries.slice(0, 15).map((entry) => (
+              <li key={entry.id} className="py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-semibold tabular-nums">{entry.weight_kg} kg</span>
+                  <span className="text-on-surface-muted tabular-nums">{entry.logged_date}</span>
+                  {entry.source === "health_sync" && (
+                    <span className="px-1.5 py-0.5 rounded bg-primary-tint text-primary text-[10px] font-semibold">
+                      Synced
+                    </span>
+                  )}
+                  {entry.notes && <span className="text-on-surface-secondary truncate">· {entry.notes}</span>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteWeight.mutate(entry.id)}
+                  aria-label="Delete weigh-in"
+                  className="text-on-surface-muted hover:text-destructive cursor-pointer shrink-0"
+                >
+                  <Icon name="delete_outline" size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       {/* Daily Steps Bar Chart + Quick Log */}
       <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between">
@@ -84,7 +423,8 @@ export function ClientProfilePage() {
               Daily Steps
             </div>
             <div className="text-2xl font-bold tabular-nums mt-0.5">
-              {todaySteps.toLocaleString()} <span className="text-sm font-normal text-on-surface-secondary">steps</span>
+              {todaySteps.toLocaleString()}{" "}
+              <span className="text-sm font-normal text-on-surface-secondary">steps</span>
             </div>
           </div>
           <form
@@ -130,6 +470,212 @@ export function ClientProfilePage() {
           )}
         </div>
       </section>
+
+      {/* Option 2: Apple Health / Shortcuts & Health Sync Card */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+              <Icon name="favorite" size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold truncate">Apple Health &amp; Health Sync</h2>
+              <p className="text-xs text-on-surface-secondary">
+                Auto-sync Steps, Body Weight &amp; Workouts via iOS Shortcuts or Health Auto Export
+              </p>
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+              syncStatus?.enabled
+                ? "bg-success-tint text-success"
+                : "bg-surface-card-elevated text-on-surface-muted"
+            }`}
+          >
+            {syncStatus?.enabled ? "Connected" : "Off"}
+          </span>
+        </div>
+
+        {syncStatus?.lastSyncedAt && (
+          <div className="rounded-xl bg-surface-card-elevated border border-outline-subtle px-3.5 py-2.5 text-xs text-on-surface-secondary flex flex-wrap items-center justify-between gap-2">
+            <span>Last synced {new Date(syncStatus.lastSyncedAt).toLocaleString()}</span>
+            <span className="text-primary font-semibold tabular-nums">
+              {[
+                syncStatus.lastSyncSummary?.latestSteps
+                  ? `${syncStatus.lastSyncSummary.latestSteps.toLocaleString()} steps`
+                  : null,
+                syncStatus.lastSyncSummary?.latestWeightKg
+                  ? `${syncStatus.lastSyncSummary.latestWeightKg} kg`
+                  : null,
+                syncStatus.lastSyncSummary?.activitiesSynced
+                  ? `+${syncStatus.lastSyncSummary.activitiesSynced} activities`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Synced"}
+            </span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setHealthModalOpen(true)}
+          className="h-10 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-sm font-semibold text-on-surface cursor-pointer transition-colors"
+        >
+          {syncStatus?.enabled ? "Manage Health Sync & Setup Guide" : "Set Up Apple Health / Shortcut Sync"}
+        </button>
+      </section>
+
+      {/* Health Sync Setup Modal */}
+      <ModalDialog
+        open={healthModalOpen}
+        onClose={() => setHealthModalOpen(false)}
+        title="Apple Health & Health Sync"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-xs text-on-surface-secondary leading-relaxed">
+            Sync your <strong>Steps</strong>, <strong>Body Weight</strong>, and <strong>Cardio / Walks</strong> automatically using a free <strong>iOS Apple Shortcut</strong> automation, <strong>Health Auto Export</strong> (iOS), or any Android webhook sync app.
+          </p>
+
+          {/* Webhook URL */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+              1. Your Personal Sync Endpoint (POST)
+            </span>
+            <div className="flex gap-2">
+              <input
+                readOnly
+                value={syncStatus?.webhookUrl ?? `${window.location.origin}/api/health-sync/ingest`}
+                className="flex-1 h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono text-on-surface-secondary"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText(
+                    "url",
+                    syncStatus?.webhookUrl ?? `${window.location.origin}/api/health-sync/ingest`
+                  )
+                }
+                className="h-9 px-3 rounded-xl bg-surface-card-elevated border border-outline-subtle text-xs font-semibold cursor-pointer"
+              >
+                {copiedKey === "url" ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </div>
+
+          {/* Secret Sync Token */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+              2. Personal Sync Token (Authorization: Bearer …)
+            </span>
+            {freshToken ? (
+              <div className="rounded-xl bg-primary-tint/40 border border-primary-border p-3 flex flex-col gap-2">
+                <div className="text-[11px] text-primary font-semibold">
+                  Copy this secret token now — it won&apos;t be shown in full again.
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    readOnly
+                    value={freshToken}
+                    className="flex-1 h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void copyText("token", `Bearer ${freshToken}`)}
+                    className="h-9 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  >
+                    {copiedKey === "token" ? "Copied!" : "Copy Bearer"}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void runTestSync()}
+                    className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface hover:border-primary cursor-pointer"
+                  >
+                    Test Sync Now
+                  </button>
+                  {testSyncMsg && <span className="text-[11px] text-primary">{testSyncMsg}</span>}
+                </div>
+              </div>
+            ) : syncStatus?.enabled ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-card-elevated border border-outline-subtle px-3 py-2.5">
+                <span className="text-xs font-mono text-on-surface-secondary">
+                  {syncStatus.tokenPrefix}••••••••••••
+                </span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => generateSyncToken.mutate()}
+                    disabled={generateSyncToken.isPending}
+                    className="h-8 px-3 rounded-full bg-primary-tint text-primary text-xs font-semibold cursor-pointer"
+                  >
+                    Rotate Key
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => revokeSyncToken.mutate()}
+                    disabled={revokeSyncToken.isPending}
+                    className="h-8 px-3 rounded-full bg-destructive-tint text-destructive text-xs font-semibold cursor-pointer"
+                  >
+                    Revoke
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => generateSyncToken.mutate()}
+                disabled={generateSyncToken.isPending}
+                className="h-10 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
+              >
+                {generateSyncToken.isPending ? "Generating…" : "Generate Personal Sync Token"}
+              </button>
+            )}
+          </div>
+
+          {/* 4-Step iOS Shortcuts Guide */}
+          <div className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3.5 flex flex-col gap-2">
+            <div className="text-xs font-semibold text-on-surface">
+              Quick Setup: iOS Apple Shortcuts (Daily Automation)
+            </div>
+            <ol className="list-decimal list-inside text-xs text-on-surface-secondary space-y-1.5 leading-relaxed">
+              <li>
+                Open the <strong>Shortcuts</strong> app on iPhone → <strong>Automation</strong> → <strong>+</strong> → <strong>Time of Day</strong> (e.g. 9:00 PM, Run Immediately).
+              </li>
+              <li>
+                Add <strong>Find Health Samples</strong> for <em>Steps</em> (Today) and <em>Weight</em> (Latest).
+              </li>
+              <li>
+                Add <strong>Get Contents of URL</strong> → paste the Endpoint above, set Method to <strong>POST</strong>, add Header <code className="text-primary">Authorization</code> = <code className="text-primary">Bearer &lt;token&gt;</code>.
+              </li>
+              <li>
+                Set Request Body to <strong>JSON</strong> with <code className="text-on-surface">steps</code> and <code className="text-on-surface">weightKg</code> — or point the <strong>Health Auto Export</strong> app directly at this same URL &amp; Bearer header!
+              </li>
+            </ol>
+          </div>
+
+          {/* Copyable Sample JSON */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                Example JSON Body
+              </span>
+              <button
+                type="button"
+                onClick={() => void copyText("json", sampleShortcutPayload)}
+                className="text-xs text-primary font-semibold cursor-pointer"
+              >
+                {copiedKey === "json" ? "Copied JSON" : "Copy JSON"}
+              </button>
+            </div>
+            <pre className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-[11px] font-mono text-on-surface-secondary overflow-x-auto">
+              {sampleShortcutPayload}
+            </pre>
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

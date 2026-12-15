@@ -1,10 +1,53 @@
+import { createHash, randomBytes } from "node:crypto";
 import { buildYouTubeEmbedUrl, buildYouTubeThumbnailUrl } from "@trainengine/shared";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withRlsTx } from "../db/pool.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { resolveCdnUrl } from "../lib/s3.js";
 import { requireRole } from "../middleware/auth.js";
+
+function sha256Hex(raw: string): string {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+function getWebhookOrigin(req: FastifyRequest): string {
+  const fwdProto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0]?.trim();
+  const proto = fwdProto === "https" ? "https" : req.protocol === "https" ? "https" : "https";
+  const host =
+    (req.headers["x-dev-host"] as string | undefined) ||
+    (req.headers["x-forwarded-host"] as string | undefined)?.split(",")[0]?.trim() ||
+    req.headers.host ||
+    "trainengine.app";
+  return `${proto}://${host}`;
+}
+
+function normalizeIsoDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (m) return m[1];
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return null;
+  const d = new Date(parsed);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+function mapHealthActivityType(name: string): { activityType: string; iconKey: string } {
+  const n = name.toLowerCase();
+  if (n.includes("walk") || n.includes("hike")) return { activityType: "walking", iconKey: "directions_walk" };
+  if (n.includes("swim")) return { activityType: "swimming", iconKey: "pool" };
+  if (n.includes("cycl") || n.includes("bike")) return { activityType: "cycling", iconKey: "directions_bike" };
+  if (n.includes("run") || n.includes("cardio") || n.includes("ellip") || n.includes("row") || n.includes("hiit")) {
+    return { activityType: "cardio", iconKey: "directions_run" };
+  }
+  if (n.includes("yoga") || n.includes("stretch") || n.includes("pilates") || n.includes("mind")) {
+    return { activityType: "yoga", iconKey: "self_improvement" };
+  }
+  if (n.includes("yard") || n.includes("garden")) return { activityType: "yardwork", iconKey: "yard" };
+  if (n.includes("house") || n.includes("clean")) return { activityType: "housework", iconKey: "cleaning_services" };
+  return { activityType: "custom", iconKey: "bolt" };
+}
 
 function formatYouTubePayload(videoId: string | null | undefined, startSec: number | null | undefined) {
   if (!videoId) return null;
@@ -158,6 +201,47 @@ export async function registerClientRoutes(app: FastifyInstance) {
 
       const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
 
+      // Fetch the client's most recent completed session set logs per exercise so the workout pre-fills last weights/reps
+      const exerciseIds = Array.from(new Set(exRes.rows.map((e) => e.exercise_id as string)));
+      const lastSetsByExercise = new Map<
+        string,
+        Array<{ setNumber: number; reps: number | null; weightKg: number | null; timeSeconds: number | null; rir: number | null }>
+      >();
+      if (exerciseIds.length > 0) {
+        const prevRes = await db.query<{
+          exercise_id: string;
+          set_number: number;
+          reps: number | null;
+          weight_kg: string | null;
+          time_seconds: number | null;
+          rir: string | null;
+        }>(
+          `WITH latest_sessions AS (
+             SELECT DISTINCT ON (exercise_id) exercise_id, session_id
+             FROM workout_set_logs
+             WHERE client_id = $1 AND exercise_id = ANY($2::uuid[]) AND is_completed = TRUE
+             ORDER BY exercise_id, logged_at DESC
+           )
+           SELECT l.exercise_id, l.set_number, l.reps, l.weight_kg, l.time_seconds, l.rir
+           FROM workout_set_logs l
+           JOIN latest_sessions ls ON ls.exercise_id = l.exercise_id AND ls.session_id = l.session_id
+           WHERE l.client_id = $1 AND l.is_completed = TRUE
+           ORDER BY l.exercise_id, l.set_number ASC`,
+          [clientId, exerciseIds]
+        );
+        for (const r of prevRes.rows) {
+          const arr = lastSetsByExercise.get(r.exercise_id) ?? [];
+          arr.push({
+            setNumber: r.set_number,
+            reps: r.reps,
+            weightKg: r.weight_kg !== null ? Number(r.weight_kg) : null,
+            timeSeconds: r.time_seconds,
+            rir: r.rir !== null ? Number(r.rir) : null,
+          });
+          lastSetsByExercise.set(r.exercise_id, arr);
+        }
+      }
+
       const sections = secRes.rows.map((sec) => ({
         ...sec,
         exercises: exRes.rows
@@ -184,6 +268,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
               demoVideoUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_key ?? e.demo_video_key) : e.demo_video_key),
               demoVideoWebmUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_webm_key ?? e.demo_video_webm_key) : e.demo_video_webm_key),
               techniqueVideo: formatYouTubePayload(ytId, ytStart),
+              lastSets: lastSetsByExercise.get(e.exercise_id) ?? [],
             };
           }),
       }));
@@ -596,6 +681,314 @@ export async function registerClientRoutes(app: FastifyInstance) {
     }
   );
 
+  // Habits list with real 7-day Mon-Sun completion map
+  app.get("/api/client/habits", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const habitsRes = await db.query(
+        `SELECT h.id, h.title, h.icon_key, h.target_value, h.unit, h.frequency, h.coach_note, h.created_at,
+                COALESCE(hl.value, 0) AS logged_value,
+                COALESCE(hl.completed, FALSE) AS completed
+         FROM client_habits h
+         LEFT JOIN habit_logs hl ON hl.habit_id = h.id AND hl.logged_date = CURRENT_DATE
+         WHERE h.client_id = $1 AND h.is_active = TRUE
+         ORDER BY h.created_at ASC`,
+        [clientId]
+      );
+      const weekRes = await db.query<{ habit_id: string; logged_date: string; completed: boolean; value: string }>(
+        `SELECT habit_id, to_char(logged_date, 'YYYY-MM-DD') AS logged_date, completed, value
+         FROM habit_logs
+         WHERE client_id = $1 AND logged_date >= CURRENT_DATE - 13`,
+        [clientId]
+      );
+      const logsByHabit = new Map<string, Record<string, { completed: boolean; value: number }>>();
+      for (const row of weekRes.rows) {
+        const map = logsByHabit.get(row.habit_id) ?? {};
+        map[row.logged_date] = { completed: row.completed, value: Number(row.value) };
+        logsByHabit.set(row.habit_id, map);
+      }
+      return {
+        habits: habitsRes.rows.map((h) => ({
+          ...h,
+          recentLogs: logsByHabit.get(h.id) ?? {},
+        })),
+      };
+    });
+    return reply.send(data);
+  });
+
+  // Client creates a personal daily/weekly habit
+  app.post("/api/client/habits", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        title: z.string().trim().min(2).max(120),
+        iconKey: z.string().trim().min(1).max(40).default("check_circle"),
+        targetValue: z.number().positive(),
+        unit: z.string().trim().min(1).max(32),
+        frequency: z.string().trim().min(1).max(40).default("daily"),
+        coachNote: z.string().trim().max(1000).nullable().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid habit payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const habit = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO client_habits (trainer_id, client_id, title, icon_key, target_value, unit, frequency, coach_note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING *`,
+        [
+          trainerId,
+          clientId,
+          parsed.data.title,
+          parsed.data.iconKey,
+          parsed.data.targetValue,
+          parsed.data.unit,
+          parsed.data.frequency,
+          parsed.data.coachNote ?? null,
+        ]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ habit });
+  });
+
+  app.delete<{ Params: { habitId: string } }>("/api/client/habits/:habitId", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const updated = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `UPDATE client_habits SET is_active = FALSE WHERE id = $1 AND client_id = $2 RETURNING id`,
+        [req.params.habitId, clientId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!updated) return reply.code(404).send({ error: "Habit not found" });
+    return reply.send({ ok: true });
+  });
+
+  // Habit Detail: Monthly calendar + 6 analytics tiles (Total Completed, Rate %, Current/Best Streak, Vol. Total, Average)
+  app.get<{ Params: { habitId: string }; Querystring: { month?: string } }>(
+    "/api/client/habits/:habitId/detail",
+    clientOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const clientId = req.authUser!.id;
+      const monthParam = req.query.month && /^\d{4}-\d{2}$/.test(req.query.month)
+        ? req.query.month
+        : new Date().toISOString().slice(0, 7);
+
+      const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+        const hRes = await db.query<{
+          id: string;
+          title: string;
+          icon_key: string;
+          target_value: string;
+          unit: string;
+          frequency: string;
+          coach_note: string | null;
+          created_at: string;
+        }>(
+          `SELECT id, title, icon_key, target_value, unit, frequency, coach_note, created_at
+           FROM client_habits
+           WHERE id = $1 AND client_id = $2 AND is_active = TRUE
+           LIMIT 1`,
+          [req.params.habitId, clientId]
+        );
+        const habit = hRes.rows[0];
+        if (!habit) return null;
+
+        const logsRes = await db.query<{ logged_date: string; value: string; completed: boolean }>(
+          `SELECT to_char(logged_date, 'YYYY-MM-DD') AS logged_date, value, completed
+           FROM habit_logs
+           WHERE habit_id = $1 AND client_id = $2
+           ORDER BY logged_date ASC`,
+          [habit.id, clientId]
+        );
+
+        const logs = logsRes.rows;
+        const completedDates = logs.filter((l) => l.completed).map((l) => l.logged_date);
+        const completedSet = new Set(completedDates);
+
+        // Compute Best Streak across all completed dates
+        let bestStreak = 0;
+        let run = 0;
+        let prevEpochDay: number | null = null;
+        for (const dStr of completedDates) {
+          const epochDay = Math.floor(Date.parse(`${dStr}T00:00:00Z`) / 86_400_000);
+          if (prevEpochDay !== null && epochDay === prevEpochDay + 1) {
+            run += 1;
+          } else {
+            run = 1;
+          }
+          if (run > bestStreak) bestStreak = run;
+          prevEpochDay = epochDay;
+        }
+
+        // Compute Current Streak (ending today or yesterday)
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayEpoch = Math.floor(Date.parse(`${todayStr}T00:00:00Z`) / 86_400_000);
+        let currentStreak = 0;
+        let cursor = completedSet.has(todayStr) ? todayEpoch : todayEpoch - 1;
+        while (true) {
+          const iso = new Date(cursor * 86_400_000).toISOString().slice(0, 10);
+          if (completedSet.has(iso)) {
+            currentStreak += 1;
+            cursor -= 1;
+          } else {
+            break;
+          }
+        }
+
+        // Compute completion rate since habit creation (or first log, whichever is earlier)
+        const createdDayStr = new Date(habit.created_at).toISOString().slice(0, 10);
+        const earliestStr =
+          logs.length > 0 && logs[0].logged_date < createdDayStr ? logs[0].logged_date : createdDayStr;
+        const earliestEpoch = Math.floor(Date.parse(`${earliestStr}T00:00:00Z`) / 86_400_000);
+        const totalDaysTracked = Math.max(1, todayEpoch - earliestEpoch + 1);
+        const totalCompletedDays = completedDates.length;
+        const completionRatePct = Math.min(100, Math.round((totalCompletedDays / totalDaysTracked) * 100));
+
+        const positiveLogs = logs.filter((l) => Number(l.value) > 0);
+        const volumeTotal = positiveLogs.reduce((acc, l) => acc + Number(l.value), 0);
+        const averageValue =
+          positiveLogs.length > 0 ? Math.round((volumeTotal / positiveLogs.length) * 10) / 10 : 0;
+
+        const monthPrefix = `${monthParam}-`;
+        const monthLogs: Record<string, { value: number; completed: boolean }> = {};
+        for (const l of logs) {
+          if (l.logged_date.startsWith(monthPrefix)) {
+            monthLogs[l.logged_date] = { value: Number(l.value), completed: l.completed };
+          }
+        }
+
+        return {
+          habit,
+          month: monthParam,
+          monthLogs,
+          stats: {
+            totalCompletedDays,
+            completionRatePct,
+            currentStreakDays: currentStreak,
+            bestStreakDays: bestStreak,
+            volumeTotal: Math.round(volumeTotal * 10) / 10,
+            averageValue,
+          },
+        };
+      });
+
+      if (!data) return reply.code(404).send({ error: "Habit not found" });
+      return reply.send(data);
+    }
+  );
+
+  // ============================================================
+  // 5. NON-PLANNED GOALS / FREEFORM ACTIVITIES
+  //    (Walking, Swimming, Cardio, Housework, Yardwork, Custom)
+  // ============================================================
+  app.get("/api/client/activities", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const activities = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `SELECT id, activity_type, title, icon_key, duration_minutes, distance_km, intensity, notes,
+                to_char(logged_date, 'YYYY-MM-DD') AS logged_date, created_at
+         FROM client_activity_logs
+         WHERE client_id = $1
+         ORDER BY logged_date DESC, created_at DESC
+         LIMIT 40`,
+        [clientId]
+      );
+      return res.rows;
+    });
+    return reply.send({ activities });
+  });
+
+  app.post("/api/client/activities", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        activityType: z.string().trim().min(1).max(40).default("custom"),
+        title: z.string().trim().min(2).max(120),
+        iconKey: z.string().trim().min(1).max(40).default("directions_walk"),
+        durationMinutes: z.number().int().min(1).max(1440),
+        distanceKm: z.number().nonnegative().max(500).nullable().optional(),
+        intensity: z.enum(["light", "moderate", "vigorous"]).default("moderate"),
+        notes: z.string().trim().max(1000).nullable().optional(),
+        loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid activity payload", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const activity = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO client_activity_logs (
+           trainer_id, client_id, activity_type, title, icon_key, duration_minutes, distance_km, intensity, notes, logged_date
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::date, CURRENT_DATE))
+         RETURNING id, activity_type, title, icon_key, duration_minutes, distance_km, intensity, notes,
+                   to_char(logged_date, 'YYYY-MM-DD') AS logged_date, created_at`,
+        [
+          trainerId,
+          clientId,
+          parsed.data.activityType,
+          parsed.data.title,
+          parsed.data.iconKey,
+          parsed.data.durationMinutes,
+          parsed.data.distanceKm ?? null,
+          parsed.data.intensity,
+          parsed.data.notes ?? null,
+          parsed.data.loggedDate ?? null,
+        ]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ activity });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/client/activities/:id", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const deleted = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM client_activity_logs WHERE id = $1 AND client_id = $2 RETURNING id`,
+        [req.params.id, clientId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Activity not found" });
+    return reply.send({ ok: true });
+  });
+
+  // Read-only exercise catalog for clients adding an ad-hoc section/exercise during a live workout
+  app.get("/api/client/exercises", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const exercises = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `SELECT id, name, category, equipment, thumbnail_key, default_metrics
+         FROM exercises
+         WHERE (trainer_id IS NULL AND is_published = TRUE) OR trainer_id = $1
+         ORDER BY name ASC
+         LIMIT 200`,
+        [trainerId]
+      );
+      return res.rows.map((e) => ({
+        id: e.id,
+        name: e.name,
+        category: e.category,
+        equipment: e.equipment,
+        thumbnailUrl: resolveCdnUrl(e.thumbnail_key),
+        defaultMetrics: e.default_metrics,
+      }));
+    });
+    return reply.send({ exercises });
+  });
+
   app.post<{ Params: { templateId: string } }>(
     "/api/client/checkins/:templateId/submit",
     clientOnly,
@@ -710,5 +1103,364 @@ export async function registerClientRoutes(app: FastifyInstance) {
       return res.rows[0];
     });
     return reply.send({ stepLog: row });
+  });
+
+  // ============================================================
+  // 5. BODY WEIGHT TRACKING (Weigh-ins + Trend History)
+  // ============================================================
+  app.get("/api/client/body-weight", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const entries = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `SELECT id, to_char(logged_date, 'YYYY-MM-DD') AS logged_date,
+                weight_kg::float AS weight_kg,
+                body_fat_pct::float AS body_fat_pct,
+                notes, source, created_at
+         FROM body_weight_logs
+         WHERE client_id = $1
+         ORDER BY logged_date DESC
+         LIMIT 90`,
+        [clientId]
+      );
+      return res.rows;
+    });
+    return reply.send({ entries });
+  });
+
+  app.post("/api/client/body-weight", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        weightKg: z.number().positive().max(499),
+        bodyFatPct: z.number().min(1).max(80).nullable().optional(),
+        notes: z.string().trim().max(500).nullable().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid body weight entry", details: parsed.error.flatten() });
+    }
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+
+    const entry = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO body_weight_logs (trainer_id, client_id, logged_date, weight_kg, body_fat_pct, notes, source, updated_at)
+         VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, 'manual', now())
+         ON CONFLICT (client_id, logged_date) DO UPDATE
+         SET weight_kg = EXCLUDED.weight_kg,
+             body_fat_pct = COALESCE(EXCLUDED.body_fat_pct, body_weight_logs.body_fat_pct),
+             notes = COALESCE(EXCLUDED.notes, body_weight_logs.notes),
+             source = 'manual',
+             updated_at = now()
+         RETURNING id, to_char(logged_date, 'YYYY-MM-DD') AS logged_date,
+                   weight_kg::float AS weight_kg, body_fat_pct::float AS body_fat_pct, notes, source`,
+        [trainerId, clientId, d.loggedDate ?? null, d.weightKg, d.bodyFatPct ?? null, d.notes ?? null]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ entry });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/client/body-weight/:id", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const deleted = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM body_weight_logs WHERE id = $1 AND client_id = $2 RETURNING id`,
+        [req.params.id, clientId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Body weight entry not found" });
+    return reply.send({ ok: true });
+  });
+
+  // ============================================================
+  // 6. OPTION 2 HEALTH SYNC (Apple Shortcuts / Health Auto Export / Android Webhook)
+  // ============================================================
+  app.get("/api/client/health-sync/status", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const row = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `SELECT token_prefix, label, last_synced_at, last_sync_summary, created_at
+         FROM client_health_sync_tokens
+         WHERE client_id = $1
+         LIMIT 1`,
+        [clientId]
+      );
+      return res.rows[0] ?? null;
+    });
+    return reply.send({
+      enabled: Boolean(row),
+      webhookUrl: `${getWebhookOrigin(req)}/api/health-sync/ingest`,
+      tokenPrefix: row?.token_prefix ?? null,
+      label: row?.label ?? null,
+      lastSyncedAt: row?.last_synced_at ?? null,
+      lastSyncSummary: row?.last_sync_summary ?? null,
+      createdAt: row?.created_at ?? null,
+    });
+  });
+
+  app.post("/api/client/health-sync/token", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const rawToken = `te_hs_${randomBytes(24).toString("base64url")}`;
+    const tokenHash = sha256Hex(rawToken);
+    const tokenPrefix = rawToken.slice(0, 14);
+
+    await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      await db.query(
+        `INSERT INTO client_health_sync_tokens (trainer_id, client_id, token_hash, token_prefix, updated_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (client_id) DO UPDATE
+         SET token_hash = EXCLUDED.token_hash,
+             token_prefix = EXCLUDED.token_prefix,
+             updated_at = now()`,
+        [trainerId, clientId, tokenHash, tokenPrefix]
+      );
+    });
+
+    return reply.code(201).send({
+      token: rawToken,
+      tokenPrefix,
+      webhookUrl: `${getWebhookOrigin(req)}/api/health-sync/ingest`,
+    });
+  });
+
+  app.delete("/api/client/health-sync/token", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      await db.query(`DELETE FROM client_health_sync_tokens WHERE client_id = $1`, [clientId]);
+    });
+    return reply.send({ ok: true });
+  });
+
+  // Token-authenticated ingest endpoint called by iOS Apple Shortcuts, Health Auto Export, or Android Health Sync
+  app.post("/api/health-sync/ingest", async (req, reply) => {
+    const authHeader = (req.headers.authorization || "").trim();
+    const headerToken =
+      (authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "") ||
+      String(req.headers["x-health-sync-token"] || "").trim();
+
+    if (!headerToken || !headerToken.startsWith("te_hs_")) {
+      return reply.code(401).send({ error: "Missing or invalid health sync token" });
+    }
+
+    const tokenHash = sha256Hex(headerToken);
+    const owner = await withRlsTx({ role: "platform_admin" }, async (db) => {
+      const res = await db.query<{ id: string; trainer_id: string; client_id: string }>(
+        `SELECT id, trainer_id, client_id FROM client_health_sync_tokens WHERE token_hash = $1 LIMIT 1`,
+        [tokenHash]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!owner) {
+      return reply.code(401).send({ error: "Invalid or revoked health sync token" });
+    }
+
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const defaultDate = normalizeIsoDate(body.date);
+
+    // Collect normalized records from either Simple Shortcut JSON or Health Auto Export JSON
+    const stepsMap = new Map<string, number>();
+    const weightMap = new Map<string, { weightKg: number; bodyFatPct?: number | null }>();
+    const activitiesToInsert: Array<{
+      date: string | null;
+      title: string;
+      activityType: string;
+      iconKey: string;
+      durationMinutes: number;
+      distanceKm: number | null;
+      notes: string | null;
+    }> = [];
+
+    const todayStr = (() => {
+      const d = new Date();
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+    })();
+
+    // 1. Simple Apple Shortcut format: { date?, steps?, weightKg?/weight_kg?/weightLbs?, bodyFatPct?, activities?/workouts? }
+    const directSteps = Number(body.steps ?? body.stepCount);
+    if (Number.isFinite(directSteps) && directSteps >= 0 && directSteps <= 200_000 && (body.steps !== undefined || body.stepCount !== undefined)) {
+      stepsMap.set(defaultDate ?? todayStr, Math.round(directSteps));
+    }
+    if (Array.isArray(body.stepsHistory)) {
+      for (const item of body.stepsHistory as Array<Record<string, unknown>>) {
+        const dt = normalizeIsoDate(item?.date);
+        const val = Number(item?.steps ?? item?.qty);
+        if (dt && Number.isFinite(val) && val >= 0 && val <= 200_000) {
+          stepsMap.set(dt, Math.round(val));
+        }
+      }
+    }
+
+    const rawKg = body.weightKg ?? body.weight_kg;
+    const rawLbs = body.weightLbs ?? body.weight_lbs;
+    const rawBf = body.bodyFatPct ?? body.body_fat_pct;
+    const bfVal = rawBf !== undefined && rawBf !== null && Number.isFinite(Number(rawBf)) ? Number(rawBf) : null;
+    if (rawKg !== undefined && rawKg !== null && Number.isFinite(Number(rawKg)) && Number(rawKg) > 0 && Number(rawKg) < 500) {
+      weightMap.set(defaultDate ?? todayStr, {
+        weightKg: Math.round(Number(rawKg) * 100) / 100,
+        bodyFatPct: bfVal,
+      });
+    } else if (rawLbs !== undefined && rawLbs !== null && Number.isFinite(Number(rawLbs)) && Number(rawLbs) > 0) {
+      const kg = Math.round(Number(rawLbs) * 0.45359237 * 100) / 100;
+      if (kg > 0 && kg < 500) {
+        weightMap.set(defaultDate ?? todayStr, { weightKg: kg, bodyFatPct: bfVal });
+      }
+    }
+
+    const rawActivities = Array.isArray(body.activities)
+      ? body.activities
+      : Array.isArray(body.workouts)
+        ? body.workouts
+        : [];
+    for (const act of rawActivities as Array<Record<string, unknown>>) {
+      const title = String(act?.title || act?.name || act?.type || "Synced Activity").trim().slice(0, 120);
+      const mins = Math.round(Number(act?.durationMinutes ?? act?.duration_minutes ?? (Number(act?.durationSeconds || 0) / 60)));
+      if (!Number.isFinite(mins) || mins < 1 || mins > 1440) continue;
+      const dist = act?.distanceKm ?? act?.distance_km;
+      const distNum = dist !== undefined && dist !== null && Number.isFinite(Number(dist)) ? Math.round(Number(dist) * 100) / 100 : null;
+      const mapped = mapHealthActivityType(String(act?.activityType || title));
+      activitiesToInsert.push({
+        date: normalizeIsoDate(act?.date ?? act?.start) ?? defaultDate ?? todayStr,
+        title,
+        activityType: mapped.activityType,
+        iconKey: mapped.iconKey,
+        durationMinutes: mins,
+        distanceKm: distNum,
+        notes: act?.notes ? String(act.notes).slice(0, 400) : "Synced from Health",
+      });
+    }
+
+    // 2. Health Auto Export app JSON format: { data: { metrics: [{ name, units, data: [{ date, qty }] }], workouts: [...] } }
+    const haeData = body.data && typeof body.data === "object" ? (body.data as Record<string, unknown>) : null;
+    if (haeData && Array.isArray(haeData.metrics)) {
+      for (const m of haeData.metrics as Array<Record<string, unknown>>) {
+        const mName = String(m?.name || "").toLowerCase();
+        const units = String(m?.units || "").toLowerCase();
+        const rows = Array.isArray(m?.data) ? (m.data as Array<Record<string, unknown>>) : [];
+        for (const row of rows) {
+          const dt = normalizeIsoDate(row?.date) ?? todayStr;
+          const qty = Number(row?.qty ?? row?.value);
+          if (!Number.isFinite(qty) || qty < 0) continue;
+          if (mName.includes("step")) {
+            stepsMap.set(dt, Math.round((stepsMap.get(dt) ?? 0) + qty));
+          } else if (mName.includes("weight") || mName.includes("body_mass")) {
+            const kg = units.includes("lb") ? Math.round(qty * 0.45359237 * 100) / 100 : Math.round(qty * 100) / 100;
+            if (kg > 0 && kg < 500) {
+              const prev = weightMap.get(dt);
+              weightMap.set(dt, { weightKg: kg, bodyFatPct: prev?.bodyFatPct ?? null });
+            }
+          }
+        }
+      }
+    }
+    if (haeData && Array.isArray(haeData.workouts)) {
+      for (const w of haeData.workouts as Array<Record<string, unknown>>) {
+        const title = String(w?.name || "Apple Health Workout").trim().slice(0, 120);
+        const rawDur = Number(w?.duration ?? 0);
+        const mins = rawDur > 180 ? Math.round(rawDur / 60) : Math.round(rawDur);
+        if (!Number.isFinite(mins) || mins < 1 || mins > 1440) continue;
+        const mapped = mapHealthActivityType(title);
+        activitiesToInsert.push({
+          date: normalizeIsoDate(w?.start ?? w?.date) ?? todayStr,
+          title,
+          activityType: mapped.activityType,
+          iconKey: mapped.iconKey,
+          durationMinutes: mins,
+          distanceKm: null,
+          notes: "Synced via Health Auto Export",
+        });
+      }
+    }
+
+    const summary = await withRlsTx(
+      { role: "client", trainerId: owner.trainer_id, userId: owner.client_id },
+      async (db) => {
+        let stepsSynced = 0;
+        let latestSteps: number | null = null;
+        for (const [dt, steps] of stepsMap.entries()) {
+          await db.query(
+            `INSERT INTO step_logs (trainer_id, client_id, logged_date, steps)
+             VALUES ($1, $2, $3::date, $4)
+             ON CONFLICT (client_id, logged_date) DO UPDATE SET steps = EXCLUDED.steps`,
+            [owner.trainer_id, owner.client_id, dt, steps]
+          );
+          stepsSynced++;
+          latestSteps = steps;
+        }
+
+        let weightsSynced = 0;
+        let latestWeightKg: number | null = null;
+        for (const [dt, w] of weightMap.entries()) {
+          await db.query(
+            `INSERT INTO body_weight_logs (trainer_id, client_id, logged_date, weight_kg, body_fat_pct, source, updated_at)
+             VALUES ($1, $2, $3::date, $4, $5, 'health_sync', now())
+             ON CONFLICT (client_id, logged_date) DO UPDATE
+             SET weight_kg = EXCLUDED.weight_kg,
+                 body_fat_pct = COALESCE(EXCLUDED.body_fat_pct, body_weight_logs.body_fat_pct),
+                 source = 'health_sync',
+                 updated_at = now()`,
+            [owner.trainer_id, owner.client_id, dt, w.weightKg, w.bodyFatPct ?? null]
+          );
+          weightsSynced++;
+          latestWeightKg = w.weightKg;
+        }
+
+        let activitiesSynced = 0;
+        for (const act of activitiesToInsert) {
+          // Deduplicate repeated shortcut runs on the same day with identical title & duration
+          const dup = await db.query(
+            `SELECT id FROM client_activity_logs
+             WHERE client_id = $1 AND logged_date = $2::date AND title = $3 AND duration_minutes = $4
+             LIMIT 1`,
+            [owner.client_id, act.date, act.title, act.durationMinutes]
+          );
+          if (dup.rowCount && dup.rowCount > 0) continue;
+          await db.query(
+            `INSERT INTO client_activity_logs (
+               trainer_id, client_id, activity_type, title, icon_key, duration_minutes, distance_km, intensity, notes, logged_date
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'moderate', $8, $9::date)`,
+            [
+              owner.trainer_id,
+              owner.client_id,
+              act.activityType,
+              act.title,
+              act.iconKey,
+              act.durationMinutes,
+              act.distanceKm,
+              act.notes,
+              act.date,
+            ]
+          );
+          activitiesSynced++;
+        }
+
+        const syncSummary = {
+          stepsSynced,
+          latestSteps,
+          weightsSynced,
+          latestWeightKg,
+          activitiesSynced,
+        };
+
+        await db.query(
+          `UPDATE client_health_sync_tokens
+           SET last_synced_at = now(), last_sync_summary = $2::jsonb, updated_at = now()
+           WHERE id = $1`,
+          [owner.id, JSON.stringify(syncSummary)]
+        );
+
+        return syncSummary;
+      }
+    );
+
+    return reply.send({ ok: true, synced: summary });
   });
 }

@@ -115,9 +115,18 @@ export function ClientHomePage() {
               </div>
               <h2 className="text-lg font-semibold">Tasks</h2>
             </div>
-            <span className="px-3 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-medium text-on-surface-secondary tabular-nums">
-              {data ? `${data.tasksSummary.completed}/${data.tasksSummary.total} Completed` : "…"}
-            </span>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/app/habits"
+                className="px-3 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold hover:bg-primary hover:text-on-primary transition-colors inline-flex items-center gap-1"
+              >
+                <Icon name="add" size={14} />
+                <span>Log Activity</span>
+              </Link>
+              <span className="px-3 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-medium text-on-surface-secondary tabular-nums">
+                {data ? `${data.tasksSummary.completed}/${data.tasksSummary.total} Completed` : "…"}
+              </span>
+            </div>
           </div>
 
           {isLoading ? (

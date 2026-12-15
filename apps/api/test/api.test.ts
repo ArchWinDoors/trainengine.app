@@ -575,4 +575,288 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(catDelete.statusCode, 200);
   });
+
+  it("supports client non-planned activities, personal habits with calendar/streak analytics, and trainer 360 visibility", async () => {
+    const clientLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    assert.equal(clientLogin.statusCode, 200);
+    const clientCookie = clientLogin.headers["set-cookie"] as string;
+    const clientId = clientLogin.json().user.id;
+
+    // 1. Log a non-planned activity (Yardwork)
+    const createAct = await app.inject({
+      method: "POST",
+      url: "/api/client/activities",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: {
+        activityType: "yardwork",
+        title: "Mowing & Gardening",
+        iconKey: "yard",
+        durationMinutes: 45,
+        intensity: "moderate",
+        notes: "Backyard cleanup",
+      },
+    });
+    assert.equal(createAct.statusCode, 201);
+    const actId = createAct.json().activity.id;
+
+    const listAct = await app.inject({
+      method: "GET",
+      url: "/api/client/activities",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(listAct.statusCode, 200);
+    assert.ok(listAct.json().activities.some((a: { id: string }) => a.id === actId));
+
+    // Verify trainer sees the logged non-planned activity in Client 360°
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    assert.equal(trainerLogin.statusCode, 200);
+    const trainerCookie = trainerLogin.headers["set-cookie"] as string;
+
+    const client360 = await app.inject({
+      method: "GET",
+      url: `/api/trainer/clients/${clientId}/360`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(client360.statusCode, 200);
+    assert.ok(
+      client360.json().activities.some((a: { id: string; title: string }) => a.id === actId && a.title === "Mowing & Gardening"),
+      "Trainer Client 360 should include client's non-planned activities"
+    );
+
+    // 2. Client creates a personal habit, logs 2 consecutive days, and fetches Habit Detail analytics
+    const createHabit = await app.inject({
+      method: "POST",
+      url: "/api/client/habits",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: {
+        title: "15 Minutes Cardio",
+        iconKey: "directions_run",
+        targetValue: 15,
+        unit: "min",
+        frequency: "daily",
+      },
+    });
+    assert.equal(createHabit.statusCode, 201);
+    const habitId = createHabit.json().habit.id;
+
+    const today = new Date();
+    const yesterday = new Date(today.getTime() - 86_400_000);
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+    const logYesterday = await app.inject({
+      method: "POST",
+      url: `/api/client/habits/${habitId}/log`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { loggedDate: fmt(yesterday), value: 20 },
+    });
+    assert.equal(logYesterday.statusCode, 200);
+
+    const logToday = await app.inject({
+      method: "POST",
+      url: `/api/client/habits/${habitId}/log`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { loggedDate: fmt(today), value: 15 },
+    });
+    assert.equal(logToday.statusCode, 200);
+
+    const detailRes = await app.inject({
+      method: "GET",
+      url: `/api/client/habits/${habitId}/detail`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(detailRes.statusCode, 200);
+    const detail = detailRes.json();
+    assert.equal(detail.stats.totalCompletedDays, 2);
+    assert.equal(detail.stats.currentStreakDays, 2);
+    assert.equal(detail.stats.bestStreakDays, 2);
+    assert.equal(detail.stats.volumeTotal, 35);
+    assert.equal(detail.stats.averageValue, 17.5);
+
+    // 3. Read-only client exercise catalog works for live ad-hoc section editing
+    const exCat = await app.inject({
+      method: "GET",
+      url: "/api/client/exercises",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(exCat.statusCode, 200);
+    assert.ok(exCat.json().exercises.length > 0);
+
+    // Clean up personal habit & activity
+    const delAct = await app.inject({
+      method: "DELETE",
+      url: `/api/client/activities/${actId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(delAct.statusCode, 200);
+
+    const delHabit = await app.inject({
+      method: "DELETE",
+      url: `/api/client/habits/${habitId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(delHabit.statusCode, 200);
+  });
+
+  it("supports body weight tracking, last-set workout prefill, and Option 2 Apple Health / Shortcut webhook sync", async () => {
+    const clientLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    assert.equal(clientLogin.statusCode, 200);
+    const clientCookie = clientLogin.headers["set-cookie"] as string;
+    const clientId = clientLogin.json().user.id;
+
+    // 1. Verify routine detail returns lastSets from earlier completed workout
+    const workoutsRes = await app.inject({
+      method: "GET",
+      url: "/api/client/workouts",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    const schemaId = workoutsRes.json().workouts[0].schema_id;
+    const detailRes = await app.inject({
+      method: "GET",
+      url: `/api/client/workouts/${schemaId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(detailRes.statusCode, 200);
+    const crunchEx = detailRes.json().routine.sections[0].exercises[0];
+    assert.ok(Array.isArray(crunchEx.lastSets) && crunchEx.lastSets.length >= 1);
+    assert.equal(crunchEx.lastSets[0].weightKg, 15);
+
+    // 2. Manual Body Weight weigh-in + Trainer 360 visibility
+    const bwCreate = await app.inject({
+      method: "POST",
+      url: "/api/client/body-weight",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { loggedDate: "2026-12-10", weightKg: 64.5, notes: "Morning weigh-in" },
+    });
+    assert.equal(bwCreate.statusCode, 201);
+    const bwId = bwCreate.json().entry.id;
+
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    const trainerCookie = trainerLogin.headers["set-cookie"] as string;
+    const c360 = await app.inject({
+      method: "GET",
+      url: `/api/trainer/clients/${clientId}/360`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(c360.statusCode, 200);
+    assert.ok(c360.json().bodyWeights.some((w: { id: string; weight_kg: number }) => w.id === bwId && w.weight_kg === 64.5));
+
+    // 3. Option 2 Health Sync: generate personal token, reject bad token, ingest Apple Shortcut + Health Auto Export payloads, then revoke
+    const genToken = await app.inject({
+      method: "POST",
+      url: "/api/client/health-sync/token",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(genToken.statusCode, 201);
+    const syncToken = genToken.json().token as string;
+    assert.match(syncToken, /^te_hs_/);
+
+    const badIngest = await app.inject({
+      method: "POST",
+      url: "/api/health-sync/ingest",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: "Bearer te_hs_invalidtoken" },
+      payload: { steps: 5000 },
+    });
+    assert.equal(badIngest.statusCode, 401);
+
+    const shortcutIngest = await app.inject({
+      method: "POST",
+      url: "/api/health-sync/ingest",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${syncToken}` },
+      payload: {
+        date: "2026-12-11",
+        steps: 9420,
+        weightKg: 64.1,
+        activities: [{ title: "Apple Watch Walk", durationMinutes: 35, distanceKm: 3.1 }],
+      },
+    });
+    assert.equal(shortcutIngest.statusCode, 200);
+    assert.equal(shortcutIngest.json().synced.stepsSynced, 1);
+    assert.equal(shortcutIngest.json().synced.weightsSynced, 1);
+    assert.equal(shortcutIngest.json().synced.activitiesSynced, 1);
+
+    // Repeat same-day activity sync should deduplicate
+    const repeatIngest = await app.inject({
+      method: "POST",
+      url: "/api/health-sync/ingest",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${syncToken}` },
+      payload: {
+        date: "2026-12-11",
+        activities: [{ title: "Apple Watch Walk", durationMinutes: 35, distanceKm: 3.1 }],
+      },
+    });
+    assert.equal(repeatIngest.statusCode, 200);
+    assert.equal(repeatIngest.json().synced.activitiesSynced, 0);
+
+    // Health Auto Export JSON format
+    const haeIngest = await app.inject({
+      method: "POST",
+      url: "/api/health-sync/ingest",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${syncToken}` },
+      payload: {
+        data: {
+          metrics: [
+            { name: "step_count", units: "count", data: [{ date: "2026-12-12 20:00:00 +1000", qty: 10200 }] },
+            { name: "weight_body_mass", units: "kg", data: [{ date: "2026-12-12 07:30:00 +1000", qty: 63.9 }] },
+          ],
+        },
+      },
+    });
+    assert.equal(haeIngest.statusCode, 200);
+    assert.equal(haeIngest.json().synced.latestSteps, 10200);
+    assert.equal(haeIngest.json().synced.latestWeightKg, 63.9);
+
+    const statusRes = await app.inject({
+      method: "GET",
+      url: "/api/client/health-sync/status",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(statusRes.statusCode, 200);
+    assert.equal(statusRes.json().enabled, true);
+    assert.ok(statusRes.json().lastSyncedAt);
+
+    // Revoke token and confirm ingest is blocked
+    const revokeRes = await app.inject({
+      method: "DELETE",
+      url: "/api/client/health-sync/token",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(revokeRes.statusCode, 200);
+
+    const revokedIngest = await app.inject({
+      method: "POST",
+      url: "/api/health-sync/ingest",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${syncToken}` },
+      payload: { steps: 1000 },
+    });
+    assert.equal(revokedIngest.statusCode, 401);
+
+    // Clean up test body weight entry
+    const delBw = await app.inject({
+      method: "DELETE",
+      url: `/api/client/body-weight/${bwId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(delBw.statusCode, 200);
+  });
 });

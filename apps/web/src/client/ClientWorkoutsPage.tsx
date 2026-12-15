@@ -32,19 +32,71 @@ interface RoutineExercise {
     thumbnailUrl: string;
     embedUrl: string;
   } | null;
+  lastSets?: Array<{
+    setNumber: number;
+    reps: number | null;
+    weightKg: number | null;
+    timeSeconds: number | null;
+    rir: number | null;
+  }>;
+}
+
+interface RoutineSection {
+  id: string;
+  title: string;
+  section_type: string;
+  section_notes: string | null;
+  exercises: RoutineExercise[];
 }
 
 interface RoutineDetail {
   id: string;
   title: string;
   workout_notes: string | null;
-  sections: Array<{
-    id: string;
-    title: string;
-    section_type: string;
-    section_notes: string | null;
-    exercises: RoutineExercise[];
-  }>;
+  sections: RoutineSection[];
+}
+
+interface CatalogExercise {
+  id: string;
+  name: string;
+  category: string;
+  equipment: string | null;
+  thumbnailUrl: string | null;
+  defaultMetrics: { columns?: string[] } | string[] | null;
+}
+
+function SectionThumbMosaic({ exercises }: { exercises: RoutineExercise[] }) {
+  if (exercises.length <= 1) {
+    const thumb = exercises[0]?.thumbnailUrl;
+    return (
+      <div className="w-11 h-11 rounded-xl bg-surface-media-stage flex items-center justify-center overflow-hidden shrink-0">
+        {thumb ? (
+          <img src={thumb} alt={exercises[0].name} className="w-full h-full object-contain p-0.5" />
+        ) : (
+          <Icon name="fitness_center" size={20} className="text-surface" />
+        )}
+      </div>
+    );
+  }
+  const thumbs = exercises.slice(0, 4);
+  return (
+    <div className="w-11 h-11 rounded-xl bg-surface-media-stage p-0.5 grid grid-cols-2 grid-rows-2 gap-[1px] overflow-hidden shrink-0">
+      {thumbs.map((ex, idx) => (
+        <div key={`${ex.id}-${idx}`} className="w-full h-full bg-white flex items-center justify-center overflow-hidden rounded-[3px]">
+          {ex.thumbnailUrl ? (
+            <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
+          ) : (
+            <Icon name="fitness_center" size={11} className="text-surface/70" />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function formatSectionType(t: string): string {
+  if (!t) return "Regular";
+  return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
 }
 
 interface SetRowState {
@@ -123,12 +175,42 @@ export function ClientWorkoutsPage() {
   const [inspectEx, setInspectEx] = useState<{
     id: string;
     yt: RoutineExercise["techniqueVideo"];
+    tab?: "how-to" | "history";
   } | null>(null);
+  const [collapsedExIds, setCollapsedExIds] = useState<Record<string, boolean>>({});
   const [discardOpen, setDiscardOpen] = useState(false);
   const [finishedBanner, setFinishedBanner] = useState<string | null>(null);
+  const [liveSections, setLiveSections] = useState<RoutineSection[]>([]);
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [repositionMode, setRepositionMode] = useState(false);
+  const [addSectionOpen, setAddSectionOpen] = useState(false);
+  const [newSectionTitle, setNewSectionTitle] = useState("");
+  const [newSectionType, setNewSectionType] = useState<"regular" | "superset" | "circuit">("regular");
+  const [newSectionSelectedIds, setNewSectionSelectedIds] = useState<string[]>([]);
+  const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
+  const [exerciseSearch, setExerciseSearch] = useState("");
 
   const setsByExRef = useRef(setsByEx);
   setsByExRef.current = setsByEx;
+  const overflowRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [overflowOpen]);
+
+  const { data: catalogData } = useQuery({
+    queryKey: ["client-exercises-catalog"],
+    queryFn: () => apiFetch<{ exercises: CatalogExercise[] }>("/api/client/exercises"),
+    enabled: addSectionOpen || Boolean(editingSectionId),
+  });
 
   const { data: listData } = useQuery({
     queryKey: ["client-workouts"],
@@ -199,23 +281,165 @@ export function ClientWorkoutsPage() {
         for (const ex of sec.exercises) {
           const defaultReps = String(parseRepsFromLabel(ex.repRangeLabel, 10));
           const defaultTime = String(parseSecondsFromLabel(ex.timeTargetLabel, 30));
-          initial[ex.exerciseId] = Array.from({ length: ex.prescribedSets }, (_, i) => ({
-            setNumber: i + 1,
-            reps: defaultReps,
-            weightKg: "0",
-            timeSeconds: defaultTime,
-            rir: ex.rirTarget?.match(/\d+/)?.[0] ?? "2",
-            isCompleted: false,
-          }));
+          const defaultRir = ex.rirTarget?.match(/\d+/)?.[0] ?? "2";
+          const prevSets = ex.lastSets ?? [];
+          initial[ex.exerciseId] = Array.from({ length: ex.prescribedSets }, (_, i) => {
+            const prev = prevSets[i] ?? prevSets[prevSets.length - 1];
+            return {
+              setNumber: i + 1,
+              reps: prev?.reps !== null && prev?.reps !== undefined ? String(prev.reps) : defaultReps,
+              weightKg: prev?.weightKg !== null && prev?.weightKg !== undefined ? String(prev.weightKg) : "0",
+              timeSeconds:
+                prev?.timeSeconds !== null && prev?.timeSeconds !== undefined
+                  ? String(prev.timeSeconds)
+                  : defaultTime,
+              rir: prev?.rir !== null && prev?.rir !== undefined ? String(prev.rir) : defaultRir,
+              isCompleted: false,
+            };
+          });
         }
       }
       setSetsByEx(initial);
+      setLiveSections(routine.sections.map((s) => ({ ...s, exercises: [...s.exercises] })));
+      setActiveSectionId(null);
+      setRepositionMode(false);
+      setOverflowOpen(false);
       setElapsedSec(0);
       setExTimer(null);
       setRestSec(null);
       setActiveSessionId(sessionId);
     },
   });
+
+  function makeRoutineExerciseFromCatalog(cat: CatalogExercise): RoutineExercise {
+    let cols = ["reps", "weight"];
+    if (Array.isArray(cat.defaultMetrics) && cat.defaultMetrics.length > 0) {
+      cols = cat.defaultMetrics;
+    } else if (
+      cat.defaultMetrics &&
+      !Array.isArray(cat.defaultMetrics) &&
+      Array.isArray(cat.defaultMetrics.columns) &&
+      cat.defaultMetrics.columns.length > 0
+    ) {
+      cols = cat.defaultMetrics.columns;
+    }
+    return {
+      id: `adhoc-${cat.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      exerciseId: cat.id,
+      name: cat.name,
+      prescribedSets: 3,
+      repRangeLabel: cols.includes("time") ? null : "8-12 reps",
+      timeTargetLabel: cols.includes("time") ? "30s" : null,
+      rirTarget: "2",
+      restSeconds: 60,
+      trackingColumns: cols,
+      coachCue: null,
+      thumbnailUrl: cat.thumbnailUrl,
+      techniqueVideo: null,
+    };
+  }
+
+  function ensureSetsInitialized(ex: RoutineExercise) {
+    setSetsByEx((prev) => {
+      if (prev[ex.exerciseId]?.length) return prev;
+      const defaultReps = String(parseRepsFromLabel(ex.repRangeLabel, 10));
+      const defaultTime = String(parseSecondsFromLabel(ex.timeTargetLabel, 30));
+      return {
+        ...prev,
+        [ex.exerciseId]: Array.from({ length: ex.prescribedSets }, (_, i) => ({
+          setNumber: i + 1,
+          reps: defaultReps,
+          weightKg: "0",
+          timeSeconds: defaultTime,
+          rir: ex.rirTarget?.match(/\d+/)?.[0] ?? "2",
+          isCompleted: false,
+        })),
+      };
+    });
+  }
+
+  function moveSection(index: number, dir: -1 | 1) {
+    setLiveSections((prev) => {
+      const target = index + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+  }
+
+  function handleAddSectionSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const title = newSectionTitle.trim() || `Section ${liveSections.length + 1}`;
+    const catalogMap = new Map((catalogData?.exercises ?? []).map((c) => [c.id, c]));
+    const picked: RoutineExercise[] = [];
+    for (const id of newSectionSelectedIds) {
+      const cat = catalogMap.get(id);
+      if (cat) {
+        const re = makeRoutineExerciseFromCatalog(cat);
+        picked.push(re);
+        ensureSetsInitialized(re);
+      }
+    }
+    const newSec: RoutineSection = {
+      id: `adhoc-sec-${Date.now()}`,
+      title,
+      section_type: newSectionType,
+      section_notes: null,
+      exercises: picked,
+    };
+    setLiveSections((prev) => [...prev, newSec]);
+    setNewSectionTitle("");
+    setNewSectionType("regular");
+    setNewSectionSelectedIds([]);
+    setExerciseSearch("");
+    setAddSectionOpen(false);
+  }
+
+  function addExerciseToSection(sectionId: string, cat: CatalogExercise) {
+    const re = makeRoutineExerciseFromCatalog(cat);
+    ensureSetsInitialized(re);
+    setLiveSections((prev) =>
+      prev.map((sec) =>
+        sec.id === sectionId ? { ...sec, exercises: [...sec.exercises, re] } : sec
+      )
+    );
+  }
+
+  function removeExerciseFromSection(sectionId: string, routineExId: string) {
+    setLiveSections((prev) =>
+      prev.map((sec) =>
+        sec.id === sectionId
+          ? { ...sec, exercises: sec.exercises.filter((e) => e.id !== routineExId) }
+          : sec
+      )
+    );
+  }
+
+  function moveExerciseInSection(sectionId: string, index: number, dir: -1 | 1) {
+    setLiveSections((prev) =>
+      prev.map((sec) => {
+        if (sec.id !== sectionId) return sec;
+        const target = index + dir;
+        if (target < 0 || target >= sec.exercises.length) return sec;
+        const nextEx = [...sec.exercises];
+        const [item] = nextEx.splice(index, 1);
+        nextEx.splice(target, 0, item);
+        return { ...sec, exercises: nextEx };
+      })
+    );
+  }
+
+  function updateSectionMeta(sectionId: string, patch: Partial<Pick<RoutineSection, "title" | "section_type">>) {
+    setLiveSections((prev) => prev.map((sec) => (sec.id === sectionId ? { ...sec, ...patch } : sec)));
+  }
+
+  function deleteSection(sectionId: string) {
+    setLiveSections((prev) => prev.filter((s) => s.id !== sectionId));
+    if (activeSectionId === sectionId) setActiveSectionId(null);
+    setEditingSectionId(null);
+  }
 
   function startRestTimer(seconds: number) {
     const safeSec = Math.max(5, seconds);
@@ -329,6 +553,10 @@ export function ClientWorkoutsPage() {
       }
     );
     setActiveSessionId(null);
+    setActiveSectionId(null);
+    setLiveSections([]);
+    setRepositionMode(false);
+    setOverflowOpen(false);
     setRestSec(null);
     setExTimer(null);
     setDiscardOpen(false);
@@ -352,6 +580,32 @@ export function ClientWorkoutsPage() {
     `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
   const routine = detailData?.routine;
+  const activeSectionIdx = activeSectionId ? liveSections.findIndex((s) => s.id === activeSectionId) : -1;
+  const activeSection = activeSectionIdx >= 0 ? liveSections[activeSectionIdx] : null;
+  const nextSection = activeSectionIdx >= 0 && activeSectionIdx + 1 < liveSections.length
+    ? liveSections[activeSectionIdx + 1]
+    : null;
+  const editingSection = editingSectionId ? liveSections.find((s) => s.id === editingSectionId) ?? null : null;
+  const filteredCatalog = (catalogData?.exercises ?? []).filter((ex) => {
+    const q = exerciseSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      ex.name.toLowerCase().includes(q) ||
+      ex.category.toLowerCase().includes(q) ||
+      (ex.equipment ?? "").toLowerCase().includes(q)
+    );
+  });
+
+  function getSectionProgress(sec: RoutineSection) {
+    let total = 0;
+    let done = 0;
+    for (const ex of sec.exercises) {
+      const rows = setsByEx[ex.exerciseId] ?? [];
+      total += rows.length;
+      done += rows.filter((r) => r.isCompleted).length;
+    }
+    return { done, total };
+  }
 
   return (
     <div className="w-full max-w-2xl mx-auto px-4 pt-5 flex flex-col gap-4">
@@ -364,60 +618,369 @@ export function ClientWorkoutsPage() {
         </div>
       )}
 
-      {/* Active Workout Set Logger View */}
+      {/* Active Workout View (Section Overview + Individual Section Set Logger) */}
       {activeSessionId && routine ? (
         <div className="flex flex-col gap-4 pb-28">
           {/* Sticky Glass Top Bar */}
-          <div className="sticky top-2 z-20 flex items-center justify-between gap-2">
-            <div className="h-10 px-3.5 rounded-full bg-surface-pill-glass/85 backdrop-blur-lg border border-outline flex items-center gap-2 font-mono text-sm tabular-nums">
-              <Icon name="timer" size={16} className="text-primary" />
+          <div className="sticky top-2 z-30 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeSection) setActiveSectionId(null);
+              }}
+              aria-label={activeSection ? "Back to workout overview" : "Elapsed workout time"}
+              className="h-10 px-3.5 rounded-full bg-surface-pill-glass/90 backdrop-blur-lg border border-outline flex items-center gap-1.5 font-mono text-sm tabular-nums cursor-pointer hover:border-primary/60 transition-colors"
+            >
+              <Icon
+                name={activeSection ? "chevron_left" : "expand_more"}
+                size={18}
+                className="text-on-surface-secondary"
+              />
               <span>{fmtTime(elapsedSec)}</span>
-            </div>
-            <h1 className="text-base font-semibold truncate">{routine.title}</h1>
-            <div className="flex items-center gap-1.5">
+            </button>
+
+            <h1 className="text-base font-semibold truncate">
+              {activeSection ? activeSection.title : routine.title}
+            </h1>
+
+            <div className="flex items-center gap-1.5 relative" ref={overflowRef}>
               <button
                 type="button"
                 onClick={() => setTimerModalOpen(true)}
                 aria-label="Open exercise and rest timers"
-                className="w-10 h-10 rounded-full bg-surface-pill-glass/85 backdrop-blur-lg border border-outline flex items-center justify-center text-on-surface hover:border-primary cursor-pointer"
+                className="w-10 h-10 rounded-full bg-surface-pill-glass/90 backdrop-blur-lg border border-outline flex items-center justify-center text-on-surface hover:border-primary cursor-pointer"
               >
                 <Icon name="av_timer" size={20} />
               </button>
               <button
                 type="button"
-                onClick={() => setDiscardOpen(true)}
-                aria-label="Discard workout"
-                className="w-10 h-10 rounded-full bg-surface-pill-glass/85 backdrop-blur-lg border border-outline flex items-center justify-center text-destructive cursor-pointer"
+                onClick={() => setOverflowOpen((v) => !v)}
+                aria-label="Workout options"
+                aria-expanded={overflowOpen}
+                className={`w-10 h-10 rounded-full bg-surface-pill-glass/90 backdrop-blur-lg border flex items-center justify-center text-on-surface cursor-pointer transition-colors ${
+                  overflowOpen ? "border-primary text-primary" : "border-outline hover:border-primary"
+                }`}
               >
-                <Icon name="delete_outline" size={20} />
+                <Icon name="more_horiz" size={20} />
               </button>
+
+              {overflowOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-12 w-56 rounded-2xl bg-surface-modal-glass/95 backdrop-blur-xl border border-outline shadow-2xl py-1.5 z-40"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      setExerciseSearch("");
+                      setNewSectionTitle("");
+                      setNewSectionType("regular");
+                      setNewSectionSelectedIds([]);
+                      setAddSectionOpen(true);
+                    }}
+                    className="w-full px-4 py-3 text-left text-sm font-medium text-on-surface hover:bg-surface-card-elevated flex items-center gap-3 cursor-pointer"
+                  >
+                    <Icon name="library_add" size={20} className="text-on-surface-secondary" />
+                    <span>Add Section</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      setActiveSectionId(null);
+                      setRepositionMode((v) => !v);
+                    }}
+                    className="w-full px-4 py-3 text-left text-sm font-medium text-on-surface hover:bg-surface-card-elevated flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon name="swap_vert" size={20} className="text-on-surface-secondary" />
+                      <span>{repositionMode ? "Done Repositioning" : "Reposition"}</span>
+                    </span>
+                    {repositionMode && <Icon name="check" size={16} className="text-primary" />}
+                  </button>
+                  <div className="my-1 border-t border-outline-subtle" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      setDiscardOpen(true);
+                    }}
+                    className="w-full px-4 py-3 text-left text-sm font-semibold text-destructive hover:bg-destructive-tint/50 flex items-center gap-3 cursor-pointer"
+                  >
+                    <Icon name="delete_outline" size={20} className="text-destructive" />
+                    <span>Discard Workout</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {routine.workout_notes && (
-            <div className="bg-surface-card border border-outline-subtle rounded-[20px] p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-secondary mb-1">
-                WORKOUT NOTES
-              </div>
-              <p className="text-sm text-on-surface-secondary leading-relaxed">{routine.workout_notes}</p>
-            </div>
-          )}
+          {/* SECTION OVERVIEW (Screenshot 4) */}
+          {!activeSection ? (
+            <>
+              {repositionMode && (
+                <div className="rounded-2xl bg-primary-tint border border-primary-border px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs text-primary font-semibold">
+                    <Icon name="swap_vert" size={18} />
+                    <span>Use arrows to reorder workout sections</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRepositionMode(false)}
+                    className="h-8 px-3.5 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              )}
 
-          {routine.sections.map((sec) => (
-            <div key={sec.id} className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <span className="px-3 py-1 rounded-lg bg-primary-tint border border-primary-border text-primary text-xs font-semibold">
-                  {sec.title}
-                </span>
-                <span className="text-xs text-on-surface-muted uppercase">{sec.section_type}</span>
+              {routine.workout_notes && (
+                <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted mb-2">
+                    WORKOUT NOTES
+                  </div>
+                  <p className="text-sm text-on-surface-secondary leading-relaxed whitespace-pre-line">
+                    {routine.workout_notes}
+                  </p>
+                </section>
+              )}
+
+              {liveSections.map((sec, secIdx) => {
+                const prog = getSectionProgress(sec);
+                const isDone = prog.total > 0 && prog.done === prog.total;
+                const isStarted = prog.done > 0 && !isDone;
+                return (
+                  <section
+                    key={sec.id}
+                    className="rounded-[22px] overflow-hidden border border-outline-subtle bg-surface-card"
+                  >
+                    {/* Section Header Band */}
+                    <div className="bg-surface-card-header/70 px-4 py-3.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <SectionThumbMosaic exercises={sec.exercises} />
+                        <h2 className="text-base font-bold truncate">{sec.title}</h2>
+                      </div>
+
+                      {repositionMode ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={secIdx === 0}
+                            onClick={() => moveSection(secIdx, -1)}
+                            aria-label={`Move ${sec.title} up`}
+                            className="w-8 h-8 rounded-full bg-surface-card-elevated border border-outline-subtle disabled:opacity-35 flex items-center justify-center hover:border-primary cursor-pointer"
+                          >
+                            <Icon name="arrow_upward" size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={secIdx === liveSections.length - 1}
+                            onClick={() => moveSection(secIdx, 1)}
+                            aria-label={`Move ${sec.title} down`}
+                            className="w-8 h-8 rounded-full bg-surface-card-elevated border border-outline-subtle disabled:opacity-35 flex items-center justify-center hover:border-primary cursor-pointer"
+                          >
+                            <Icon name="arrow_downward" size={16} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2.5 py-1 rounded-full bg-surface-card-elevated/90 border border-outline-subtle text-[11px] font-medium text-on-surface-secondary tabular-nums">
+                            {sec.exercises.length} {sec.exercises.length === 1 ? "Exercise" : "Exercises"}
+                          </span>
+                          <span className="px-2.5 py-1 rounded-full bg-surface-card-elevated/90 border border-outline-subtle text-[11px] font-medium text-on-surface-secondary">
+                            {formatSectionType(sec.section_type)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Numbered Exercise List */}
+                    <div className="p-4 flex flex-col gap-3">
+                      {sec.exercises.length === 0 ? (
+                        <p className="text-xs text-on-surface-muted py-2">
+                          No exercises in this section yet. Tap Edit to add exercises.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          {sec.exercises.map((ex, exIdx) => {
+                            const exRows = setsByEx[ex.exerciseId] ?? [];
+                            const exDone = exRows.filter((r) => r.isCompleted).length;
+                            const exAllDone = exRows.length > 0 && exDone === exRows.length;
+                            const hasNext = exIdx < sec.exercises.length - 1;
+                            return (
+                              <div key={ex.id} className="relative flex items-center gap-3">
+                                {hasNext && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute left-[17px] top-9 h-3 w-[2px] bg-outline"
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo })}
+                                  className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center overflow-hidden shrink-0 cursor-pointer"
+                                  aria-label={`View How To for ${ex.name}`}
+                                >
+                                  {ex.thumbnailUrl ? (
+                                    <img
+                                      src={ex.thumbnailUrl}
+                                      alt={ex.name}
+                                      className="w-full h-full object-contain p-0.5"
+                                    />
+                                  ) : (
+                                    <Icon name="fitness_center" size={16} className="text-surface" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSectionId(sec.id)}
+                                  className="min-w-0 flex-1 text-left cursor-pointer group"
+                                >
+                                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors truncate">
+                                    {exIdx + 1}. {ex.name}
+                                  </div>
+                                  <div className="text-[11px] text-on-surface-muted tabular-nums">
+                                    {exRows.length || ex.prescribedSets} sets
+                                    {ex.repRangeLabel ? ` · ${ex.repRangeLabel}` : ""}
+                                    {ex.timeTargetLabel ? ` · ${ex.timeTargetLabel}` : ""}
+                                  </div>
+                                </button>
+                                {exAllDone ? (
+                                  <span className="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+                                    <Icon name="check" size={14} />
+                                  </span>
+                                ) : exDone > 0 ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-primary-tint text-primary text-[11px] font-semibold tabular-nums shrink-0">
+                                    {exDone}/{exRows.length}
+                                  </span>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Edit + Start Section Action Row */}
+                      <div className="flex items-center gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExerciseSearch("");
+                            setEditingSectionId(sec.id);
+                          }}
+                          className="h-10 px-4 rounded-full bg-surface-card-header hover:bg-surface-card-elevated text-on-surface-secondary hover:text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Icon name="edit" size={15} />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSectionId(sec.id)}
+                          className={`flex-1 h-10 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                            isDone
+                              ? "bg-success-tint border border-success/30 text-success hover:bg-success/20"
+                              : isStarted
+                                ? "bg-primary-tint border border-primary-border text-primary hover:bg-primary hover:text-on-primary"
+                                : "bg-surface-card-header hover:bg-primary hover:text-on-primary text-on-surface"
+                          }`}
+                        >
+                          <Icon name={isDone ? "check_circle" : "play_arrow"} size={18} />
+                          <span>
+                            {isDone
+                              ? "Section Completed"
+                              : isStarted
+                                ? `Resume Section (${prog.done}/${prog.total})`
+                                : "Start Section"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => void finishWorkout(false)}
+                className="w-full h-[52px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer mt-1"
+              >
+                Finish Workout
+              </button>
+            </>
+          ) : (
+            /* ACTIVE SECTION SET LOGGER */
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSectionId(null)}
+                    className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Icon name="chevron_left" size={16} />
+                    <span>All Sections</span>
+                  </button>
+                  <span className="px-2.5 py-1 rounded-lg bg-primary-tint border border-primary-border text-primary text-xs font-semibold">
+                    {formatSectionType(activeSection.section_type)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExerciseSearch("");
+                    setEditingSectionId(activeSection.id);
+                  }}
+                  className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Icon name="edit" size={14} />
+                  <span>Edit</span>
+                </button>
               </div>
 
-              {sec.exercises.map((ex) => {
+              {activeSection.section_notes && (
+                <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted mb-1.5">
+                    SECTION NOTES
+                  </div>
+                  <p className="text-sm text-on-surface-secondary leading-relaxed whitespace-pre-line">
+                    {activeSection.section_notes}
+                  </p>
+                </section>
+              )}
+
+              {activeSection.exercises.length === 0 && (
+                <div className="bg-surface-card border border-outline-subtle rounded-2xl p-6 text-center text-sm text-on-surface-muted">
+                  No exercises in this section yet. Tap Edit to add one.
+                </div>
+              )}
+
+              {activeSection.exercises.map((ex) => {
                 const cols = ex.trackingColumns.length ? ex.trackingColumns : ["reps", "weight"];
                 const hasTimeCol = cols.includes("time");
                 const rows = setsByEx[ex.exerciseId] ?? [];
                 const allDone = rows.length > 0 && rows.every((r) => r.isCompleted);
                 const nextTimedRow = hasTimeCol ? rows.find((r) => !r.isCompleted) ?? rows[0] : null;
+                const isCollapsed = Boolean(collapsedExIds[ex.id]);
+                const lastSummary =
+                  ex.lastSets && ex.lastSets.length > 0
+                    ? (() => {
+                        const first = ex.lastSets[0];
+                        if (first.weightKg && first.weightKg > 0) {
+                          return `Last: ${first.weightKg} kg × ${first.reps ?? "-"}`;
+                        }
+                        if (first.timeSeconds && first.timeSeconds > 0) {
+                          return `Last: ${first.timeSeconds}s`;
+                        }
+                        if (first.reps && first.reps > 0) {
+                          return `Last: ${first.reps} reps`;
+                        }
+                        return null;
+                      })()
+                    : null;
                 return (
                   <section
                     key={ex.id}
@@ -428,7 +991,7 @@ export function ClientWorkoutsPage() {
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo })}
+                          onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "how-to" })}
                           className="w-11 h-11 rounded-xl bg-surface-media-stage flex items-center justify-center overflow-hidden shrink-0 cursor-pointer"
                           aria-label={`View How To for ${ex.name}`}
                         >
@@ -454,6 +1017,11 @@ export function ClientWorkoutsPage() {
                                 {ex.timeTargetLabel}
                               </span>
                             )}
+                            {lastSummary && (
+                              <span className="px-2 py-0.5 rounded-md bg-surface-card/70 text-[11px] text-on-surface-muted tabular-nums">
+                                {lastSummary}
+                              </span>
+                            )}
                             {nextTimedRow && (
                               <button
                                 type="button"
@@ -467,7 +1035,7 @@ export function ClientWorkoutsPage() {
                             {ex.techniqueVideo && (
                               <button
                                 type="button"
-                                onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo })}
+                                onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "how-to" })}
                                 className="px-2 py-0.5 rounded-md bg-primary-tint text-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Icon name="smart_display" size={13} />
@@ -476,6 +1044,14 @@ export function ClientWorkoutsPage() {
                             )}
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setCollapsedExIds((p) => ({ ...p, [ex.id]: !p[ex.id] }))}
+                          aria-label={isCollapsed ? `Expand ${ex.name}` : `Collapse ${ex.name}`}
+                          className="w-8 h-8 rounded-full hover:bg-surface-card-elevated flex items-center justify-center text-on-surface-secondary shrink-0 cursor-pointer"
+                        >
+                          <Icon name={isCollapsed ? "expand_more" : "expand_less"} size={20} />
+                        </button>
                       </div>
                       {ex.coachCue && (
                         <p className="text-xs text-on-surface-secondary leading-relaxed whitespace-pre-line">
@@ -485,6 +1061,7 @@ export function ClientWorkoutsPage() {
                     </div>
 
                     {/* Dynamic Logging Grid (#242528) */}
+                    {!isCollapsed && (
                     <div className="p-3.5 flex flex-col gap-2">
                       <div
                         className="grid items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted text-center"
@@ -605,7 +1182,7 @@ export function ClientWorkoutsPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo })}
+                          onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "history" })}
                           className="h-9 px-4 rounded-full bg-surface-card-header hover:bg-surface-card-elevated text-xs font-semibold text-on-surface inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Icon name="show_chart" size={16} />
@@ -627,19 +1204,43 @@ export function ClientWorkoutsPage() {
                         </button>
                       </div>
                     </div>
+                    )}
                   </section>
                 );
               })}
-            </div>
-          ))}
 
-          <button
-            type="button"
-            onClick={() => void finishWorkout(false)}
-            className="w-full h-[52px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer"
-          >
-            Finish Workout
-          </button>
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveSectionId(null)}
+                  className="h-12 px-5 rounded-full bg-surface-card border border-outline-subtle text-sm font-semibold text-on-surface hover:border-primary cursor-pointer"
+                >
+                  Overview
+                </button>
+                {nextSection ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSectionId(nextSection.id);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    className="flex-1 h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Next: {nextSection.title}</span>
+                    <Icon name="arrow_forward" size={18} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void finishWorkout(false)}
+                    className="flex-1 h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer"
+                  >
+                    Finish Workout
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Floating Exercise Countdown Timer Dock */}
           {exTimer && (
@@ -952,9 +1553,228 @@ export function ClientWorkoutsPage() {
       {/* Exercise Detail Modal ("How To" with CloudFront/R2 + YouTube & "History" PRs) */}
       <ExerciseDetailModal
         exerciseId={inspectEx?.id ?? null}
+        initialTab={inspectEx?.tab ?? "how-to"}
         routineTechniqueVideo={inspectEx?.yt}
         onClose={() => setInspectEx(null)}
       />
+
+      {/* Add Section Modal (from ··· overflow menu) */}
+      <ModalDialog open={addSectionOpen} onClose={() => setAddSectionOpen(false)} title="Add Section">
+        <form onSubmit={handleAddSectionSubmit} className="flex flex-col gap-4">
+          <div className="grid grid-cols-3 gap-2">
+            <label className="col-span-2 flex flex-col gap-1">
+              <span className="text-xs text-on-surface-secondary">Section Name</span>
+              <input
+                value={newSectionTitle}
+                onChange={(e) => setNewSectionTitle(e.target.value)}
+                placeholder="e.g. Finisher, Core, Cooldown"
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-on-surface-secondary">Format</span>
+              <select
+                value={newSectionType}
+                onChange={(e) => setNewSectionType(e.target.value as "regular" | "superset" | "circuit")}
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-sm"
+              >
+                <option value="regular">Regular</option>
+                <option value="superset">Superset</option>
+                <option value="circuit">Circuit</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+                Pick Exercises ({newSectionSelectedIds.length} selected)
+              </span>
+            </div>
+            <input
+              value={exerciseSearch}
+              onChange={(e) => setExerciseSearch(e.target.value)}
+              placeholder="Search exercise library…"
+              className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+            />
+            <div className="max-h-56 overflow-y-auto divide-y divide-outline-subtle rounded-xl border border-outline-subtle bg-surface-card-elevated">
+              {filteredCatalog.slice(0, 40).map((cat) => {
+                const picked = newSectionSelectedIds.includes(cat.id);
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() =>
+                      setNewSectionSelectedIds((prev) =>
+                        picked ? prev.filter((id) => id !== cat.id) : [...prev, cat.id]
+                      )
+                    }
+                    className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-surface-card-header cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center overflow-hidden shrink-0">
+                      {cat.thumbnailUrl ? (
+                        <img src={cat.thumbnailUrl} alt={cat.name} className="w-full h-full object-contain" />
+                      ) : (
+                        <Icon name="fitness_center" size={16} className="text-surface" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium truncate">{cat.name}</div>
+                      <div className="text-[11px] text-on-surface-muted truncate">
+                        {cat.category}
+                        {cat.equipment ? ` · ${cat.equipment}` : ""}
+                      </div>
+                    </div>
+                    <span
+                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                        picked
+                          ? "bg-primary text-on-primary"
+                          : "border border-outline-strong text-transparent"
+                      }`}
+                    >
+                      <Icon name="check" size={14} />
+                    </span>
+                  </button>
+                );
+              })}
+              {filteredCatalog.length === 0 && (
+                <div className="p-4 text-center text-xs text-on-surface-muted">No matching exercises</div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
+          >
+            Add Section
+          </button>
+        </form>
+      </ModalDialog>
+
+      {/* Edit Section Modal */}
+      <ModalDialog
+        open={Boolean(editingSection)}
+        onClose={() => setEditingSectionId(null)}
+        title={editingSection ? `Edit ${editingSection.title}` : "Edit Section"}
+      >
+        {editingSection && (
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-3 gap-2">
+              <label className="col-span-2 flex flex-col gap-1">
+                <span className="text-xs text-on-surface-secondary">Section Name</span>
+                <input
+                  value={editingSection.title}
+                  onChange={(e) => updateSectionMeta(editingSection.id, { title: e.target.value })}
+                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-on-surface-secondary">Format</span>
+                <select
+                  value={editingSection.section_type}
+                  onChange={(e) => updateSectionMeta(editingSection.id, { section_type: e.target.value })}
+                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-sm"
+                >
+                  <option value="regular">Regular</option>
+                  <option value="superset">Superset</option>
+                  <option value="circuit">Circuit</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+                Exercises in Section ({editingSection.exercises.length})
+              </div>
+              {editingSection.exercises.length === 0 ? (
+                <p className="text-xs text-on-surface-muted">No exercises yet. Add from the library below.</p>
+              ) : (
+                <ul className="divide-y divide-outline-subtle rounded-xl border border-outline-subtle bg-surface-card-elevated">
+                  {editingSection.exercises.map((ex, idx) => (
+                    <li key={ex.id} className="px-3 py-2 flex items-center gap-2">
+                      <span className="text-xs text-on-surface-muted w-4 tabular-nums">{idx + 1}.</span>
+                      <span className="text-sm font-medium flex-1 truncate">{ex.name}</span>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveExerciseInSection(editingSection.id, idx, -1)}
+                        className="w-7 h-7 rounded-full hover:bg-surface-card-header disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                        aria-label={`Move ${ex.name} up`}
+                      >
+                        <Icon name="arrow_upward" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === editingSection.exercises.length - 1}
+                        onClick={() => moveExerciseInSection(editingSection.id, idx, 1)}
+                        className="w-7 h-7 rounded-full hover:bg-surface-card-header disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                        aria-label={`Move ${ex.name} down`}
+                      >
+                        <Icon name="arrow_downward" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeExerciseFromSection(editingSection.id, ex.id)}
+                        className="w-7 h-7 rounded-full text-destructive hover:bg-destructive-tint flex items-center justify-center cursor-pointer"
+                        aria-label={`Remove ${ex.name}`}
+                      >
+                        <Icon name="close" size={15} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1 border-t border-outline-subtle">
+              <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+                Add Exercise to Section
+              </div>
+              <input
+                value={exerciseSearch}
+                onChange={(e) => setExerciseSearch(e.target.value)}
+                placeholder="Search exercise library…"
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              />
+              <div className="max-h-40 overflow-y-auto divide-y divide-outline-subtle rounded-xl border border-outline-subtle bg-surface-card-elevated">
+                {filteredCatalog.slice(0, 30).map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => addExerciseToSection(editingSection.id, cat)}
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-surface-card-header cursor-pointer"
+                  >
+                    <span className="text-sm truncate">{cat.name}</span>
+                    <span className="text-xs text-primary font-semibold shrink-0">+ Add</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              {liveSections.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => deleteSection(editingSection.id)}
+                  className="h-10 px-4 rounded-full bg-destructive-tint text-destructive text-xs font-semibold cursor-pointer"
+                >
+                  Remove Section
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => setEditingSectionId(null)}
+                className="h-10 px-6 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
 
       {/* Discard Workout Confirmation Modal */}
       <ModalDialog open={discardOpen} onClose={() => setDiscardOpen(false)} title="Discard Workout">

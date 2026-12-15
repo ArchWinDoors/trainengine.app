@@ -15,6 +15,25 @@ interface Client360Response {
   checkinAssignments?: Array<{ id: string; template_id: string; cadence: string; title: string }>;
   recentSessions: Array<{ id: string; routine_title: string; status: string; started_at: string; duration_seconds: number | null }>;
   habits: Array<{ id: string; title: string; target_value: string; unit: string; completed_last_7d: number }>;
+  activities?: Array<{
+    id: string;
+    activity_type: string;
+    title: string;
+    icon_key: string;
+    duration_minutes: number;
+    distance_km: string | null;
+    intensity: string;
+    notes: string | null;
+    logged_date: string;
+  }>;
+  bodyWeights?: Array<{
+    id: string;
+    logged_date: string;
+    weight_kg: number;
+    body_fat_pct: number | null;
+    notes: string | null;
+    source: string;
+  }>;
   notes: Array<{ id: string; title: string | null; body: string; created_at: string; author_name: string }>;
 }
 
@@ -292,6 +311,117 @@ export function TrainerClient360Page() {
                 </button>
               </div>
             </form>
+          </section>
+
+          <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Body Weight Trend</h2>
+              {data.bodyWeights && data.bodyWeights.length > 0 && (
+                <span className="text-sm font-bold text-primary tabular-nums">
+                  {data.bodyWeights[0].weight_kg} kg
+                  {data.bodyWeights.length > 1 && (
+                    <span className="ml-1.5 text-xs font-medium text-on-surface-secondary">
+                      ({Math.round((data.bodyWeights[0].weight_kg - data.bodyWeights[data.bodyWeights.length - 1].weight_kg) * 10) / 10 >= 0
+                        ? "+"
+                        : ""}
+                      {Math.round((data.bodyWeights[0].weight_kg - data.bodyWeights[data.bodyWeights.length - 1].weight_kg) * 10) / 10}{" "}
+                      kg)
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            {(data.bodyWeights?.length ?? 0) === 0 ? (
+              <p className="text-xs text-on-surface-muted">
+                No weigh-ins logged yet. Clients can log body weight manually or sync from Apple Health.
+              </p>
+            ) : (
+              <>
+                {(() => {
+                  const bwChrono = [...(data.bodyWeights ?? [])].reverse();
+                  const vals = bwChrono.map((w) => w.weight_kg);
+                  const minV = Math.min(...vals);
+                  const maxV = Math.max(...vals);
+                  const span = Math.max(1, maxV - minV);
+                  const coords = bwChrono.map((w, i) => ({
+                    x: bwChrono.length === 1 ? 150 : 8 + (i / (bwChrono.length - 1)) * 284,
+                    y: 76 - ((w.weight_kg - minV) / span) * 60,
+                  }));
+                  const pts = coords.map((c) => `${c.x},${c.y}`);
+                  return (
+                    <svg viewBox="0 0 300 88" className="w-full h-24 overflow-visible">
+                      {coords.length > 1 && (
+                        <polyline
+                          points={pts.join(" ")}
+                          fill="none"
+                          stroke="var(--brand-primary)"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                      {coords.map((c, idx) => (
+                        <circle key={idx} cx={c.x} cy={c.y} r="3" fill="var(--brand-primary)" />
+                      ))}
+                    </svg>
+                  );
+                })()}
+                <ul className="divide-y divide-outline-subtle text-xs">
+                  {(data.bodyWeights ?? []).slice(0, 6).map((w) => (
+                    <li key={w.id} className="py-1.5 flex items-center justify-between gap-2">
+                      <span className="font-semibold tabular-nums">
+                        {w.weight_kg} kg
+                        {w.source === "health_sync" && (
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-primary-tint text-primary text-[10px]">
+                            Health Sync
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-on-surface-muted tabular-nums">{w.logged_date}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+
+          <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Non-Planned Activities</h2>
+              <span className="text-xs text-on-surface-muted tabular-nums">
+                {(data.activities ?? []).length} logged
+              </span>
+            </div>
+            {(data.activities?.length ?? 0) === 0 ? (
+              <p className="text-xs text-on-surface-muted">
+                No extra activities (walking, swimming, cardio, yardwork, etc.) logged by this client yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-outline-subtle text-sm">
+                {(data.activities ?? []).map((act) => (
+                  <li key={act.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                        <Icon name={act.icon_key || "directions_walk"} size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">{act.title}</div>
+                        <div className="text-xs text-on-surface-secondary tabular-nums">
+                          {act.duration_minutes} min
+                          {act.distance_km ? ` · ${Number(act.distance_km)} km` : ""}
+                          {" · "}
+                          <span className="capitalize">{act.intensity}</span>
+                          {act.notes ? ` · ${act.notes}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs text-on-surface-muted tabular-nums shrink-0">
+                      {new Date(`${act.logged_date.slice(0, 10)}T00:00:00`).toLocaleDateString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">

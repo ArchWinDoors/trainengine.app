@@ -161,53 +161,65 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       );
       if (clientRes.rowCount === 0) return null;
 
-      const [assignments, sessions, habits, checkins, checkinAssignments, notes, steps] = await Promise.all([
-        db.query(
-          `SELECT a.id, a.schema_id, a.schedule_days, a.is_active, ws.title, ws.workout_notes
-           FROM client_workout_assignments a
-           JOIN workout_schemas ws ON ws.id = a.schema_id
-           WHERE a.client_id = $1 ORDER BY a.sort_order ASC`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT id, routine_title, status, started_at, completed_at, duration_seconds
-           FROM workout_sessions WHERE client_id = $1 ORDER BY started_at DESC LIMIT 15`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT h.*, (
-             SELECT COUNT(*)::int FROM habit_logs hl
-             WHERE hl.habit_id = h.id AND hl.completed = TRUE AND hl.logged_date >= CURRENT_DATE - 6
-           ) AS completed_last_7d
-           FROM client_habits h WHERE h.client_id = $1 AND h.is_active = TRUE`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT cs.*, ct.title AS template_title
-           FROM checkin_submissions cs
-           JOIN checkin_templates ct ON ct.id = cs.template_id
-           WHERE cs.client_id = $1 ORDER BY cs.created_at DESC LIMIT 10`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT a.id, a.template_id, a.cadence, a.is_active, ct.title
-           FROM client_checkin_assignments a
-           JOIN checkin_templates ct ON ct.id = a.template_id
-           WHERE a.client_id = $1 AND a.is_active = TRUE`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT cn.*, u.full_name AS author_name
-           FROM coach_notes cn JOIN users u ON u.id = cn.author_id
-           WHERE cn.client_id = $1 ORDER BY cn.is_pinned DESC, cn.created_at DESC LIMIT 20`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT logged_date, steps FROM step_logs
-           WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
-          [clientId]
-        ),
-      ]);
+      const assignments = await db.query(
+        `SELECT a.id, a.schema_id, a.schedule_days, a.is_active, ws.title, ws.workout_notes
+         FROM client_workout_assignments a
+         JOIN workout_schemas ws ON ws.id = a.schema_id
+         WHERE a.client_id = $1 ORDER BY a.sort_order ASC`,
+        [clientId]
+      );
+      const sessions = await db.query(
+        `SELECT id, routine_title, status, started_at, completed_at, duration_seconds
+         FROM workout_sessions WHERE client_id = $1 ORDER BY started_at DESC LIMIT 15`,
+        [clientId]
+      );
+      const habits = await db.query(
+        `SELECT h.*, (
+           SELECT COUNT(*)::int FROM habit_logs hl
+           WHERE hl.habit_id = h.id AND hl.completed = TRUE AND hl.logged_date >= CURRENT_DATE - 6
+         ) AS completed_last_7d
+         FROM client_habits h WHERE h.client_id = $1 AND h.is_active = TRUE`,
+        [clientId]
+      );
+      const checkins = await db.query(
+        `SELECT cs.*, ct.title AS template_title
+         FROM checkin_submissions cs
+         JOIN checkin_templates ct ON ct.id = cs.template_id
+         WHERE cs.client_id = $1 ORDER BY cs.created_at DESC LIMIT 10`,
+        [clientId]
+      );
+      const checkinAssignments = await db.query(
+        `SELECT a.id, a.template_id, a.cadence, a.is_active, ct.title
+         FROM client_checkin_assignments a
+         JOIN checkin_templates ct ON ct.id = a.template_id
+         WHERE a.client_id = $1 AND a.is_active = TRUE`,
+        [clientId]
+      );
+      const notes = await db.query(
+        `SELECT cn.*, u.full_name AS author_name
+         FROM coach_notes cn JOIN users u ON u.id = cn.author_id
+         WHERE cn.client_id = $1 ORDER BY cn.is_pinned DESC, cn.created_at DESC LIMIT 20`,
+        [clientId]
+      );
+      const steps = await db.query(
+        `SELECT logged_date, steps FROM step_logs
+         WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
+        [clientId]
+      );
+      const activities = await db.query(
+        `SELECT id, activity_type, title, icon_key, duration_minutes, distance_km, intensity, notes,
+                to_char(logged_date, 'YYYY-MM-DD') AS logged_date, created_at
+         FROM client_activity_logs
+         WHERE client_id = $1 ORDER BY logged_date DESC, created_at DESC LIMIT 20`,
+        [clientId]
+      );
+      const bodyWeights = await db.query(
+        `SELECT id, to_char(logged_date, 'YYYY-MM-DD') AS logged_date,
+                weight_kg::float AS weight_kg, body_fat_pct::float AS body_fat_pct, notes, source
+         FROM body_weight_logs
+         WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 30`,
+        [clientId]
+      );
 
       return {
         client: clientRes.rows[0],
@@ -218,6 +230,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         checkinAssignments: checkinAssignments.rows,
         notes: notes.rows,
         steps: steps.rows,
+        activities: activities.rows,
+        bodyWeights: bodyWeights.rows,
       };
     });
 
