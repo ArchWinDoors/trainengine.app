@@ -176,6 +176,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
   const [formError, setFormError] = useState<string | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<"video" | "thumb" | "poster" | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [draggingVideo, setDraggingVideo] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["platform-exercises"],
@@ -284,9 +285,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     return presigned;
   }
 
-  async function handleS3Upload(slot: "video" | "thumb" | "poster", e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function uploadExerciseFile(slot: "video" | "thumb" | "poster", file: File) {
     setFormError(null);
     setUploadStatus(null);
 
@@ -297,7 +296,6 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
       .slice(0, 64);
     if (effectiveSlug.length < 2) {
       setFormError("Enter an Exercise Name (at least 2 characters) before uploading media.");
-      e.target.value = "";
       return;
     }
 
@@ -305,7 +303,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     const lowerName = file.name.toLowerCase();
     let assetType: string | null = null;
     if (slot === "video") {
-      if (mime === "video/mp4" || lowerName.endsWith(".mp4") || lowerName.endsWith(".m4v")) {
+      if (mime === "video/mp4" || lowerName.endsWith(".mp4") || lowerName.endsWith(".m4v") || lowerName.endsWith(".mov")) {
         assetType = "demo_mp4";
       } else if (mime === "video/webm" || lowerName.endsWith(".webm")) {
         assetType = "demo_webm";
@@ -325,10 +323,9 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     if (!assetType) {
       setFormError(
         slot === "video"
-          ? "Unsupported video format. Upload an MP4, M4V, WebM, or GIF."
-          : "Unsupported image format. Upload a WebP, PNG, or JPG."
+          ? `Unsupported video format (${file.name}). Upload an MP4, M4V, MOV, WebM, or GIF.`
+          : `Unsupported image format (${file.name}). Upload a WebP, PNG, or JPG.`
       );
-      e.target.value = "";
       return;
     }
 
@@ -424,8 +421,14 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
       setFormError((err as Error).message);
     } finally {
       setUploadingSlot(null);
-      e.target.value = "";
     }
+  }
+
+  async function handleS3Upload(slot: "video" | "thumb" | "poster", e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await uploadExerciseFile(slot, file);
   }
 
   const toggleMetric = (m: string) => {
@@ -849,8 +852,28 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
               </div>
             </div>
 
-            {/* One-Click Upload Bar for Active Gender Tab */}
-            <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-col gap-3">
+            {/* One-Click Upload + Drag-and-Drop Zone for Active Gender Tab */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDraggingVideo(true);
+              }}
+              onDragLeave={() => setDraggingVideo(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDraggingVideo(false);
+                const dropped = e.dataTransfer.files?.[0];
+                if (!dropped) return;
+                const isImage =
+                  dropped.type.startsWith("image/") && dropped.type !== "image/gif";
+                void uploadExerciseFile(isImage ? "thumb" : "video", dropped);
+              }}
+              className={`p-3.5 rounded-2xl border flex flex-col gap-3 transition-colors ${
+                draggingVideo
+                  ? "bg-primary-tint/50 border-primary border-dashed"
+                  : "bg-surface-card-elevated border-outline-subtle"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
@@ -862,7 +885,6 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                     </span>
                     <input
                       type="file"
-                      accept=".mp4,.m4v,.webm,.gif,video/mp4,video/webm,video/*,image/gif"
                       onChange={(e) => void handleS3Upload("video", e)}
                       disabled={uploadingSlot !== null}
                       className="sr-only"
@@ -873,7 +895,6 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                     <span>{uploadingSlot === "thumb" ? "Uploading…" : "Custom Thumbnail"}</span>
                     <input
                       type="file"
-                      accept=".webp,.png,.jpg,.jpeg,image/*"
                       onChange={(e) => void handleS3Upload("thumb", e)}
                       disabled={uploadingSlot !== null}
                       className="sr-only"
@@ -884,13 +905,15 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                     <span>{uploadingSlot === "poster" ? "Uploading…" : "Poster"}</span>
                     <input
                       type="file"
-                      accept=".webp,.png,.jpg,.jpeg,image/*"
                       onChange={(e) => void handleS3Upload("poster", e)}
                       disabled={uploadingSlot !== null}
                       className="sr-only"
                     />
                   </label>
                 </div>
+                <span className="text-[11px] text-on-surface-muted">
+                  or drag &amp; drop an MP4 right here
+                </span>
               </div>
 
               <label className="inline-flex items-center gap-2 text-xs text-on-surface-secondary cursor-pointer">
