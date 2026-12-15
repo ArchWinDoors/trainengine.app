@@ -368,6 +368,10 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           posterUrl: resolveCdnUrl(r.poster_key),
           demoVideoUrl: resolveCdnUrl(r.demo_video_key),
           demoVideoWebmUrl: resolveCdnUrl(r.demo_video_webm_key),
+          femaleThumbnailUrl: resolveCdnUrl(r.female_thumbnail_key),
+          femalePosterUrl: resolveCdnUrl(r.female_poster_key),
+          femaleDemoVideoUrl: resolveCdnUrl(r.female_demo_video_key),
+          submittedForGlobal: Boolean(r.submitted_for_global),
           techniqueVideo: ytId
             ? {
                 youtubeVideoId: ytId,
@@ -405,11 +409,13 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         .replace(/^-|-$/g, "")}-${Date.now().toString(36)}`;
 
     const created = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const submitGlobal = Boolean(d.submitForGlobal);
       const res = await db.query(
         `INSERT INTO exercises (
            trainer_id, slug, name, category, primary_muscles, secondary_muscles,
-           equipment, youtube_video_id, youtube_start_sec, instructions, default_metrics
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           equipment, youtube_video_id, youtube_start_sec, instructions, default_metrics,
+           submitted_for_global, submitted_at, submitted_by_trainer_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING *`,
         [
           trainerId,
@@ -423,12 +429,38 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           yt?.startSec ?? null,
           d.instructions ?? null,
           d.defaultMetrics,
+          submitGlobal,
+          submitGlobal ? new Date().toISOString() : null,
+          submitGlobal ? trainerId : null,
         ]
       );
       return res.rows[0];
     });
     return reply.code(201).send({ exercise: created });
   });
+
+  // Trainer submits an existing custom exercise to the Global TrainEngine Exercise DB for admin approval
+  app.post<{ Params: { exerciseId: string } }>(
+    "/api/trainer/exercises/:exerciseId/submit-global",
+    trainerOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query(
+          `UPDATE exercises
+           SET submitted_for_global = TRUE,
+               submitted_at = now(),
+               submitted_by_trainer_id = $2
+           WHERE id = $1 AND trainer_id = $2
+           RETURNING id, name, submitted_for_global`,
+          [req.params.exerciseId, trainerId]
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!updated) return reply.code(404).send({ error: "Custom exercise not found" });
+      return reply.send({ exercise: updated });
+    }
+  );
 
   // Trainer attaches/updates their YouTube technique video & default cue on any global library exercise
   app.put<{ Params: { exerciseId: string } }>(

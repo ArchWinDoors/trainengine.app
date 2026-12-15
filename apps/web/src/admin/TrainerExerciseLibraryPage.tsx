@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
+import { YouTubeFacade } from "../components/YouTubeFacade";
 import { apiFetch } from "../lib/api";
 
 interface TrainerExercise {
@@ -11,9 +12,18 @@ interface TrainerExercise {
   name: string;
   category: string;
   primaryMuscles: string[];
+  secondaryMuscles?: string[];
+  equipment?: string | null;
   thumbnailUrl: string | null;
+  posterUrl?: string | null;
   demoVideoUrl: string | null;
+  femaleThumbnailUrl?: string | null;
+  femalePosterUrl?: string | null;
+  femaleDemoVideoUrl?: string | null;
+  submittedForGlobal?: boolean;
+  instructions?: string | null;
   defaultCoachCue: string | null;
+  defaultMetrics?: string[];
   techniqueVideo: {
     youtubeVideoId: string;
     thumbnailUrl: string;
@@ -21,16 +31,44 @@ interface TrainerExercise {
   } | null;
 }
 
+interface AutofillSuggestion {
+  category: "strength" | "mobility" | "cardio" | "rehab" | "core";
+  equipment: string;
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  defaultMetrics: Array<"reps" | "weight" | "time" | "rir" | "distance">;
+  instructions: string;
+  defaultCoachCue: string;
+}
+
+const CATEGORIES = ["strength", "mobility", "cardio", "rehab", "core"] as const;
+
 export function TrainerExerciseLibraryPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Preview How-To modal state
+  const [previewEx, setPreviewEx] = useState<TrainerExercise | null>(null);
+  const [previewMedia, setPreviewMedia] = useState<"animation" | "youtube">("animation");
+  const [previewGender, setPreviewGender] = useState<"male" | "female">("male");
+
+  // Upload Technique Video (YT) modal state
   const [editing, setEditing] = useState<TrainerExercise | null>(null);
   const [ytUrl, setYtUrl] = useState("");
   const [cue, setCue] = useState("");
+
+  // Create Custom Exercise modal state
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
+  const [newCategory, setNewCategory] = useState<(typeof CATEGORIES)[number]>("strength");
+  const [newEquipment, setNewEquipment] = useState("");
+  const [newPrimaryMuscles, setNewPrimaryMuscles] = useState("");
+  const [newSecondaryMuscles, setNewSecondaryMuscles] = useState("");
   const [newYt, setNewYt] = useState("");
   const [newInstr, setNewInstr] = useState("");
+  const [submitForGlobal, setSubmitForGlobal] = useState(true);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const { data } = useQuery({
     queryKey: ["trainer-exercises"],
@@ -49,6 +87,30 @@ export function TrainerExerciseLibraryPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["trainer-exercises"] });
       setEditing(null);
+      setNotice("Saved technique video and coaching cue.");
+    },
+  });
+
+  const aiAutofill = useMutation({
+    mutationFn: () =>
+      apiFetch<{ suggestion: AutofillSuggestion }>("/api/ai/exercise-autofill", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newName.trim(),
+          equipment: newEquipment.trim() || null,
+          category: newCategory,
+        }),
+      }),
+    onSuccess: ({ suggestion }) => {
+      setAiError(null);
+      setNewCategory(suggestion.category);
+      if (suggestion.equipment) setNewEquipment(suggestion.equipment);
+      if (suggestion.primaryMuscles.length) setNewPrimaryMuscles(suggestion.primaryMuscles.join(", "));
+      if (suggestion.secondaryMuscles.length) setNewSecondaryMuscles(suggestion.secondaryMuscles.join(", "));
+      if (suggestion.instructions) setNewInstr(suggestion.instructions);
+    },
+    onError: (err) => {
+      setAiError(err instanceof Error ? err.message : "Gemini auto-fill failed");
     },
   });
 
@@ -57,23 +119,66 @@ export function TrainerExerciseLibraryPage() {
       apiFetch("/api/trainer/exercises", {
         method: "POST",
         body: JSON.stringify({
-          name: newName,
+          name: newName.trim(),
+          category: newCategory,
+          equipment: newEquipment.trim() || null,
+          primaryMuscles: newPrimaryMuscles
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          secondaryMuscles: newSecondaryMuscles
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
           youtubeUrl: newYt.trim() || null,
           instructions: newInstr.trim() || null,
+          submitForGlobal,
         }),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["trainer-exercises"] });
       setCreateOpen(false);
       setNewName("");
+      setNewCategory("strength");
+      setNewEquipment("");
+      setNewPrimaryMuscles("");
+      setNewSecondaryMuscles("");
       setNewYt("");
       setNewInstr("");
+      setAiError(null);
+      setNotice(
+        submitForGlobal
+          ? "Custom exercise saved and shared to TrainEngine for review!"
+          : "Custom exercise saved to your studio library."
+      );
     },
   });
 
-  const filtered = (data?.exercises ?? []).filter((e) =>
-    e.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const submitExistingGlobal = useMutation({
+    mutationFn: (exerciseId: string) =>
+      apiFetch(`/api/trainer/exercises/${exerciseId}/submit-global`, { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["trainer-exercises"] });
+      setNotice("Exercise shared to TrainEngine for review.");
+    },
+  });
+
+  const filtered = (data?.exercises ?? []).filter((e) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      e.name.toLowerCase().includes(q) ||
+      e.category.toLowerCase().includes(q) ||
+      (e.equipment ?? "").toLowerCase().includes(q) ||
+      (e.primaryMuscles ?? []).some((m) => m.toLowerCase().includes(q))
+    );
+  });
+
+  function openPreview(ex: TrainerExercise) {
+    setPreviewEx(ex);
+    setPreviewMedia(ex.demoVideoUrl || ex.femaleDemoVideoUrl ? "animation" : ex.techniqueVideo ? "youtube" : "animation");
+    setPreviewGender("male");
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -81,12 +186,15 @@ export function TrainerExerciseLibraryPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Exercise Library</h1>
           <p className="text-sm text-on-surface-secondary">
-            CloudFront anatomical animations plus your own YouTube technique videos &amp; default coaching cues.
+            Preview anatomical demo videos &amp; instructions, upload your YouTube technique videos, or contribute exercises to the global database.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setCreateOpen(true)}
+          onClick={() => {
+            setAiError(null);
+            setCreateOpen(true);
+          }}
           className="h-11 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
         >
           <Icon name="add" size={18} />
@@ -94,11 +202,20 @@ export function TrainerExerciseLibraryPage() {
         </button>
       </div>
 
+      {notice && (
+        <div className="p-3.5 rounded-2xl bg-success-tint border border-success/30 text-success text-sm flex items-center justify-between gap-2">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="cursor-pointer">
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+
       <input
         type="search"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search exercises…"
+        placeholder="Search by exercise, muscle, or equipment…"
         className="w-full max-w-md h-11 rounded-xl bg-surface-card border border-outline-subtle px-4 text-sm"
       />
 
@@ -108,7 +225,11 @@ export function TrainerExerciseLibraryPage() {
             key={ex.id}
             className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3"
           >
-            <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => openPreview(ex)}
+              className="flex items-center gap-3 text-left group cursor-pointer"
+            >
               <div className="w-12 h-12 rounded-xl bg-surface-media-stage flex items-center justify-center overflow-hidden shrink-0">
                 {ex.thumbnailUrl ? (
                   <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
@@ -117,17 +238,31 @@ export function TrainerExerciseLibraryPage() {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="text-base font-semibold truncate">{ex.name}</h2>
-                <div className="text-xs text-on-surface-secondary capitalize">
+                <h2 className="text-base font-semibold truncate group-hover:text-primary transition-colors">
+                  {ex.name}
+                </h2>
+                <div className="text-xs text-on-surface-secondary capitalize truncate">
                   {ex.isGlobal ? "TrainEngine CDN" : "Custom"} · {ex.category}
+                  {ex.equipment ? ` · ${ex.equipment}` : ""}
                 </div>
               </div>
-            </div>
+            </button>
+
+            {ex.instructions && (
+              <p className="text-xs text-on-surface-secondary line-clamp-2 leading-relaxed">
+                {ex.instructions}
+              </p>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               {ex.demoVideoUrl && (
                 <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated text-[11px] text-on-surface-secondary">
                   CDN Animation
+                </span>
+              )}
+              {ex.femaleDemoVideoUrl && (
+                <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated text-[11px] text-on-surface-secondary">
+                  Male + Female
                 </span>
               )}
               {ex.techniqueVideo && (
@@ -136,31 +271,211 @@ export function TrainerExerciseLibraryPage() {
                   <span>YouTube Linked</span>
                 </span>
               )}
+              {!ex.isGlobal && ex.submittedForGlobal && (
+                <span className="px-2.5 py-0.5 rounded-full bg-primary-tint/60 border border-primary-border text-primary text-[11px] font-semibold">
+                  Shared to TrainEngine
+                </span>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setEditing(ex);
-                setYtUrl(
-                  ex.techniqueVideo
-                    ? `https://youtu.be/${ex.techniqueVideo.youtubeVideoId}`
-                    : ""
-                );
-                setCue(ex.defaultCoachCue ?? "");
-              }}
-              className="mt-auto h-9 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-semibold cursor-pointer"
-            >
-              {ex.techniqueVideo ? "Edit YouTube Video & Cue" : "+ Attach YouTube Technique Video"}
-            </button>
+            <div className="mt-auto flex flex-col gap-2 pt-1">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => openPreview(ex)}
+                  className="flex-1 h-9 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="play_circle" size={16} className="text-primary" />
+                  <span>Preview How-To</span>
+                </button>
+                {!ex.isGlobal && !ex.submittedForGlobal && (
+                  <button
+                    type="button"
+                    onClick={() => submitExistingGlobal.mutate(ex.id)}
+                    disabled={submitExistingGlobal.isPending}
+                    title="Share to TrainEngine"
+                    className="h-9 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Icon name="public" size={15} />
+                    <span>Share</span>
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(ex);
+                  setYtUrl(
+                    ex.techniqueVideo
+                      ? `https://youtu.be/${ex.techniqueVideo.youtubeVideoId}`
+                      : ""
+                  );
+                  setCue(ex.defaultCoachCue ?? "");
+                }}
+                className="h-9 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-semibold cursor-pointer"
+              >
+                {ex.techniqueVideo ? "Edit Technique Video (YT)" : "Upload Technique Video (YT)"}
+              </button>
+            </div>
           </div>
         ))}
       </div>
 
+      {/* Preview How-To Modal (Demo Animation + YouTube + Instructions + Muscles) */}
+      <ModalDialog
+        open={Boolean(previewEx)}
+        onClose={() => setPreviewEx(null)}
+        title={previewEx ? `${previewEx.name} — How To` : "Exercise Preview"}
+        maxWidthClass="max-w-xl"
+      >
+        {previewEx && (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMedia("animation")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
+                    previewMedia === "animation"
+                      ? "bg-primary-tint border-primary-border text-primary"
+                      : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
+                  }`}
+                >
+                  Anatomical Animation
+                </button>
+                {previewEx.techniqueVideo && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMedia("youtube")}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer ${
+                      previewMedia === "youtube"
+                        ? "bg-primary-tint border-primary-border text-primary"
+                        : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
+                    }`}
+                  >
+                    <Icon name="smart_display" size={15} />
+                    <span>Coach Video (YT)</span>
+                  </button>
+                )}
+              </div>
+
+              {previewMedia === "animation" && previewEx.femaleDemoVideoUrl && (
+                <div className="inline-flex bg-surface-card-elevated p-0.5 rounded-full border border-outline-subtle">
+                  {(["male", "female"] as const).map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setPreviewGender(g)}
+                      className={`px-2.5 h-7 rounded-full text-[11px] font-semibold capitalize cursor-pointer ${
+                        previewGender === g ? "bg-primary text-on-primary" : "text-on-surface-secondary"
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {previewMedia === "youtube" && previewEx.techniqueVideo ? (
+              <YouTubeFacade
+                youtubeVideoId={previewEx.techniqueVideo.youtubeVideoId}
+                thumbnailUrl={previewEx.techniqueVideo.thumbnailUrl}
+                embedUrl={previewEx.techniqueVideo.embedUrl}
+                title={previewEx.name}
+              />
+            ) : (
+              <div className="w-full aspect-[16/10] rounded-2xl bg-surface-media-stage overflow-hidden flex items-center justify-center">
+                {(() => {
+                  const vid =
+                    previewGender === "female" && previewEx.femaleDemoVideoUrl
+                      ? previewEx.femaleDemoVideoUrl
+                      : previewEx.demoVideoUrl;
+                  const poster =
+                    previewGender === "female" && previewEx.femalePosterUrl
+                      ? previewEx.femalePosterUrl
+                      : previewEx.posterUrl;
+                  if (vid) {
+                    return (
+                      <video
+                        key={vid}
+                        src={vid}
+                        poster={poster ?? undefined}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        controls
+                        className="w-full h-full object-contain"
+                      />
+                    );
+                  }
+                  return (
+                    <div className="text-center text-surface p-6">
+                      <Icon name="fitness_center" size={40} className="text-on-surface-muted mb-2" />
+                      <p className="text-xs text-on-surface-muted">
+                        No CDN animation uploaded yet for this exercise.
+                      </p>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              <span className="px-2.5 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs capitalize">
+                {previewEx.category}
+              </span>
+              {previewEx.equipment && (
+                <span className="px-2.5 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs">
+                  {previewEx.equipment}
+                </span>
+              )}
+              {(previewEx.primaryMuscles ?? []).map((m) => (
+                <span
+                  key={m}
+                  className="px-2.5 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-medium"
+                >
+                  {m}
+                </span>
+              ))}
+              {(previewEx.secondaryMuscles ?? []).map((m) => (
+                <span
+                  key={m}
+                  className="px-2.5 py-1 rounded-full bg-surface-card-elevated text-on-surface-secondary text-xs"
+                >
+                  {m}
+                </span>
+              ))}
+            </div>
+
+            {previewEx.defaultCoachCue && (
+              <div className="bg-primary-tint/50 border border-primary-border rounded-2xl p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-primary mb-1">
+                  YOUR DEFAULT COACH CUE
+                </div>
+                <p className="text-sm text-on-surface leading-relaxed">{previewEx.defaultCoachCue}</p>
+              </div>
+            )}
+
+            <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-secondary mb-1.5">
+                HOW TO PERFORM
+              </div>
+              <p className="text-sm text-on-surface-secondary leading-relaxed whitespace-pre-line">
+                {previewEx.instructions || "No step-by-step instructions added yet."}
+              </p>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* Upload Technique Video (YT) Modal */}
       <ModalDialog
         open={Boolean(editing)}
         onClose={() => setEditing(null)}
-        title={editing ? `Coach Technique Video · ${editing.name}` : "Attach Technique Video"}
+        title={editing ? `Technique Video (YT) · ${editing.name}` : "Upload Technique Video (YT)"}
       >
         <form
           onSubmit={(e) => {
@@ -198,12 +513,18 @@ export function TrainerExerciseLibraryPage() {
             disabled={Boolean(ytUrl && !parseYouTubeInput(ytUrl)) || saveOverride.isPending}
             className="h-11 rounded-full bg-primary disabled:opacity-50 text-on-primary text-sm font-semibold cursor-pointer"
           >
-            Save Coach Video &amp; Cue
+            Save Technique Video &amp; Cue
           </button>
         </form>
       </ModalDialog>
 
-      <ModalDialog open={createOpen} onClose={() => setCreateOpen(false)} title="Create Custom Exercise">
+      {/* Create Custom Exercise Modal (with Gemini AI Auto-Fill + Global DB Contribution) */}
+      <ModalDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Create Custom Exercise"
+        maxWidthClass="max-w-lg"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -211,32 +532,118 @@ export function TrainerExerciseLibraryPage() {
           }}
           className="flex flex-col gap-3.5"
         >
-          <input
-            required
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="Exercise Name (e.g. Tempo Bulgarian Split Squat)"
-            className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
-          />
-          <input
-            value={newYt}
-            onChange={(e) => setNewYt(e.target.value)}
-            placeholder="YouTube Technique Link (optional)"
-            className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
-          />
-          <textarea
-            rows={3}
-            value={newInstr}
-            onChange={(e) => setNewInstr(e.target.value)}
-            placeholder="Step-by-step instructions…"
-            className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
-          />
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-on-surface-secondary font-medium">Exercise Name</label>
+            <div className="flex gap-2">
+              <input
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Tempo Bulgarian Split Squat"
+                className="flex-1 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+              />
+              <button
+                type="button"
+                disabled={newName.trim().length < 2 || aiAutofill.isPending}
+                onClick={() => aiAutofill.mutate()}
+                className="h-11 px-3.5 rounded-xl bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 hover:bg-primary hover:text-on-primary transition-colors"
+              >
+                <Icon name="auto_awesome" size={16} />
+                <span>{aiAutofill.isPending ? "Filling…" : "AI Auto-Fill"}</span>
+              </button>
+            </div>
+            {aiError && <span className="text-xs text-destructive mt-0.5">{aiError}</span>}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-on-surface-secondary font-medium">Category</span>
+              <select
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value as (typeof CATEGORIES)[number])}
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm capitalize"
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-on-surface-secondary font-medium">Equipment</span>
+              <input
+                value={newEquipment}
+                onChange={(e) => setNewEquipment(e.target.value)}
+                placeholder="e.g. Dumbbells, Bench"
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-on-surface-secondary font-medium">Primary Muscles</span>
+              <input
+                value={newPrimaryMuscles}
+                onChange={(e) => setNewPrimaryMuscles(e.target.value)}
+                placeholder="Quads, Glutes"
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-on-surface-secondary font-medium">Secondary Muscles</span>
+              <input
+                value={newSecondaryMuscles}
+                onChange={(e) => setNewSecondaryMuscles(e.target.value)}
+                placeholder="Core, Hamstrings"
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              />
+            </label>
+          </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-on-surface-secondary font-medium">YouTube Technique Video (optional)</span>
+            <input
+              value={newYt}
+              onChange={(e) => setNewYt(e.target.value)}
+              placeholder="https://youtube.com/watch?v=... or Shorts"
+              className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-on-surface-secondary font-medium">Step-by-Step Instructions</span>
+            <textarea
+              rows={4}
+              value={newInstr}
+              onChange={(e) => setNewInstr(e.target.value)}
+              placeholder="1. Setup…&#10;2. Movement…&#10;3. Return…"
+              className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
+            />
+          </label>
+
+          <label className="flex items-start gap-2.5 rounded-xl bg-surface-card-elevated border border-outline-subtle p-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={submitForGlobal}
+              onChange={(e) => setSubmitForGlobal(e.target.checked)}
+              className="mt-0.5 accent-primary"
+            />
+            <div className="text-xs">
+              <div className="font-semibold text-on-surface">Share to TrainEngine</div>
+              <div className="text-on-surface-secondary">
+                Share this exercise for platform review so TrainEngine can add anatomical animations and make it available in the main catalog.
+              </div>
+            </div>
+          </label>
+
           <button
             type="submit"
             disabled={createCustom.isPending}
-            className="h-11 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer"
+            className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
           >
-            Save Custom Exercise
+            {createCustom.isPending ? "Saving…" : "Save Custom Exercise"}
           </button>
         </form>
       </ModalDialog>

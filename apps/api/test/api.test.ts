@@ -928,5 +928,73 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
     });
     assert.equal(deletePlan.statusCode, 200);
+
+    // 5. Trainer submits custom exercise -> Platform Admin approves to Global DB + AI animation config
+    const customName = `Landmine Press ${Date.now().toString(36)}`;
+    const submitCustom = await app.inject({
+      method: "POST",
+      url: "/api/trainer/exercises",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        name: customName,
+        category: "strength",
+        equipment: "Barbell, Landmine",
+        primaryMuscles: ["Shoulders", "Chest"],
+        instructions: "1. Brace core.\n2. Press barbell diagonally upward.",
+        submitForGlobal: true,
+      },
+    });
+    assert.equal(submitCustom.statusCode, 201);
+    const customId = submitCustom.json().exercise.id as string;
+
+    const adminLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "trainengine.app" },
+      payload: { email: "admin@trainengine.app", password: "ChangeMe123!" },
+    });
+    assert.equal(adminLogin.statusCode, 200);
+    const adminCookie = adminLogin.headers["set-cookie"] as string;
+
+    const subsRes = await app.inject({
+      method: "GET",
+      url: "/api/platform/library/submissions",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(subsRes.statusCode, 200);
+    assert.ok(subsRes.json().submissions.some((s: { id: string }) => s.id === customId));
+
+    const approveRes = await app.inject({
+      method: "POST",
+      url: `/api/platform/library/submissions/${customId}/approve`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(approveRes.statusCode, 200);
+    assert.equal(approveRes.json().exercise.trainer_id, null);
+
+    // Clean up promoted global exercise
+    const cleanupGlobal = await app.inject({
+      method: "DELETE",
+      url: `/api/platform/library/exercises/${customId}`,
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(cleanupGlobal.statusCode, 200);
+
+    // AI Character Styles & Prompt config GET/PUT
+    const aiCfgGet = await app.inject({
+      method: "GET",
+      url: "/api/platform/ai/animation-config",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+    });
+    assert.equal(aiCfgGet.statusCode, 200);
+    assert.ok(typeof aiCfgGet.json().config.promptTemplate === "string");
+
+    const aiCfgPut = await app.inject({
+      method: "PUT",
+      url: "/api/platform/ai/animation-config",
+      headers: { "x-dev-host": "trainengine.app", cookie: adminCookie },
+      payload: { aspectRatio: "16:9", durationSeconds: 6 },
+    });
+    assert.equal(aiCfgPut.statusCode, 200);
   });
 });

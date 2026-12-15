@@ -46,9 +46,12 @@
 
   --color-success: #67CE67;
   --color-success-tint: #1F2E21;
+  --color-on-success: #111112;
   --color-destructive: #EE7573;
   --color-destructive-tint: #342223;
+  --color-on-destructive: #111112;
   --color-warning: #E9A23A;
+  --color-on-warning: #111112;
   --color-info: #5992ED;
 
   --color-macro-carbs: #62C5D6;

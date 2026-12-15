@@ -60,6 +60,10 @@ const EnvSchema = z.object({
   APPLE_KEY_ID: z.string().optional().default(""),
   APPLE_PRIVATE_KEY: z.string().optional().default(""),
 
+  GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_TEXT_MODEL: z.string().default("gemini-2.5-flash"),
+  GEMINI_VEO_MODEL: z.string().default("veo-3.0-generate-001"),
+
   SEED_PLATFORM_ADMIN_EMAIL: z.string().email().default("admin@trainengine.app"),
   SEED_PLATFORM_ADMIN_PASSWORD: z.string().min(8).default("ChangeMe123!"),
 });

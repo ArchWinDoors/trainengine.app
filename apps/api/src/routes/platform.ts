@@ -18,7 +18,20 @@ import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { hashPassword } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
-import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
+import {
+  autofillExerciseWithGemini,
+  downloadVeoVideoBuffer,
+  isGeminiConfigured,
+  pollVeoOperation,
+  renderAnimationPrompt,
+  startVeoVideoGeneration,
+} from "../lib/gemini.js";
+import {
+  createExerciseMediaUploadUrl,
+  fetchBufferFromS3,
+  resolveCdnUrl,
+  uploadBufferToS3,
+} from "../lib/s3.js";
 import { requireRole } from "../middleware/auth.js";
 import {
   getPlatformMaintenanceState,
@@ -773,6 +786,373 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
       return reply.send(presigned);
     } catch (err) {
       return reply.code(501).send({ error: (err as Error).message });
+    }
+  });
+
+  // ============================================================
+  // 3b. TRAINER CUSTOM EXERCISE SUBMISSIONS -> GLOBAL DB APPROVAL
+  // ============================================================
+  app.get("/api/platform/library/submissions", adminOnly, async (_req, reply) => {
+    const submissions = await withRlsTx({ role: "platform_admin" }, async (db) => {
+      const res = await db.query(
+        `SELECT e.*, t.business_name AS trainer_business_name, t.slug AS trainer_slug
+         FROM exercises e
+         LEFT JOIN trainers t ON t.id = COALESCE(e.submitted_by_trainer_id, e.trainer_id)
+         WHERE e.trainer_id IS NOT NULL AND e.submitted_for_global = TRUE
+         ORDER BY e.submitted_at DESC NULLS LAST, e.created_at DESC`
+      );
+      return res.rows.map((r) => ({
+        ...enrichExerciseRow(r),
+        trainerBusinessName: r.trainer_business_name ?? "Trainer",
+        trainerSlug: r.trainer_slug ?? "",
+        submittedAt: r.submitted_at ?? r.created_at,
+      }));
+    });
+    return reply.send({ submissions });
+  });
+
+  app.post<{ Params: { id: string } }>(
+    "/api/platform/library/submissions/:id/approve",
+    adminOnly,
+    async (req, reply) => {
+      const promoted = await withRlsTx({ role: "platform_admin" }, async (db) => {
+        const existing = await db.query<{ id: string; name: string; slug: string }>(
+          `SELECT id, name, slug FROM exercises WHERE id = $1 AND trainer_id IS NOT NULL`,
+          [req.params.id]
+        );
+        if (existing.rowCount === 0) return null;
+
+        // Clean slug if needed while avoiding collisions with existing global exercises
+        const baseSlug = slugify(existing.rows[0].name);
+        const dupRes = await db.query(
+          `SELECT 1 FROM exercises WHERE trainer_id IS NULL AND slug = $1 AND id <> $2`,
+          [baseSlug, req.params.id]
+        );
+        const finalSlug = dupRes.rowCount && dupRes.rowCount > 0 ? existing.rows[0].slug : baseSlug;
+
+        const res = await db.query(
+          `UPDATE exercises
+           SET trainer_id = NULL,
+               slug = $2,
+               is_published = TRUE,
+               submitted_for_global = FALSE
+           WHERE id = $1
+           RETURNING *`,
+          [req.params.id, finalSlug]
+        );
+        return res.rows[0] ? enrichExerciseRow(res.rows[0]) : null;
+      });
+      if (!promoted) return reply.code(404).send({ error: "Submitted exercise not found" });
+      return reply.send({ exercise: promoted });
+    }
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/platform/library/submissions/:id/dismiss",
+    adminOnly,
+    async (req, reply) => {
+      const updated = await withRlsTx({ role: "platform_admin" }, async (db) => {
+        const res = await db.query(
+          `UPDATE exercises
+           SET submitted_for_global = FALSE
+           WHERE id = $1 AND trainer_id IS NOT NULL
+           RETURNING id`,
+          [req.params.id]
+        );
+        return res.rowCount ?? 0;
+      });
+      if (!updated) return reply.code(404).send({ error: "Submitted exercise not found" });
+      return reply.send({ ok: true });
+    }
+  );
+
+  // ============================================================
+  // 3c. GEMINI AI EXERCISE AUTO-FILL & VEO CHARACTER ANIMATION STUDIO
+  // ============================================================
+  const trainerOrAdmin = { preHandler: [requireRole("trainer", "platform_admin")] };
+
+  app.post("/api/ai/exercise-autofill", trainerOrAdmin, async (req, reply) => {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(2).max(140),
+        equipment: z.string().trim().max(80).nullable().optional(),
+        category: z.string().trim().max(40).nullable().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Enter an exercise name first (at least 2 characters)." });
+    }
+    if (!isGeminiConfigured()) {
+      return reply.code(501).send({
+        error: "GEMINI_API_KEY is not configured yet. Add GEMINI_API_KEY=... to your server .env and restart the API.",
+      });
+    }
+    try {
+      const suggestion = await autofillExerciseWithGemini(parsed.data);
+      return reply.send({ suggestion });
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
+
+  // Platform Admin: Get/Update saved Male & Female Character Style images + Master Veo Prompt
+  app.get("/api/platform/ai/animation-config", adminOnly, async (_req, reply) => {
+    const cfg = await withRlsTx({ role: "platform_admin" }, async (db) => {
+      const res = await db.query<{ ai_animation_config: Record<string, unknown> }>(
+        `SELECT ai_animation_config FROM platform_settings WHERE id = 1`
+      );
+      return res.rows[0]?.ai_animation_config ?? {};
+    });
+    const maleKey = typeof cfg.maleCharacterKey === "string" ? cfg.maleCharacterKey : null;
+    const femaleKey = typeof cfg.femaleCharacterKey === "string" ? cfg.femaleCharacterKey : null;
+    return reply.send({
+      geminiConfigured: isGeminiConfigured(),
+      textModel: config.GEMINI_TEXT_MODEL,
+      veoModel: config.GEMINI_VEO_MODEL,
+      config: {
+        maleCharacterKey: maleKey,
+        maleCharacterUrl: resolveCdnUrl(maleKey),
+        femaleCharacterKey: femaleKey,
+        femaleCharacterUrl: resolveCdnUrl(femaleKey),
+        promptTemplate:
+          typeof cfg.promptTemplate === "string"
+            ? cfg.promptTemplate
+            : "Clean studio fitness exercise demonstration on a pure solid white #FFFFFF background. The athletic character performs {{exerciseName}} ({{equipment}}) with textbook biomechanics and smooth controlled tempo.",
+        aspectRatio: cfg.aspectRatio === "9:16" ? "9:16" : "16:9",
+        durationSeconds: typeof cfg.durationSeconds === "number" ? cfg.durationSeconds : 6,
+      },
+    });
+  });
+
+  app.put("/api/platform/ai/animation-config", adminOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        maleCharacterKey: z.string().trim().max(500).nullable().optional(),
+        femaleCharacterKey: z.string().trim().max(500).nullable().optional(),
+        promptTemplate: z.string().trim().min(10).max(2000).optional(),
+        aspectRatio: z.enum(["16:9", "9:16"]).optional(),
+        durationSeconds: z.number().int().min(4).max(8).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid AI animation config", details: parsed.error.flatten() });
+    }
+    const updated = await withRlsTx({ role: "platform_admin" }, async (db) => {
+      const curRes = await db.query<{ ai_animation_config: Record<string, unknown> }>(
+        `SELECT ai_animation_config FROM platform_settings WHERE id = 1`
+      );
+      const merged = { ...(curRes.rows[0]?.ai_animation_config ?? {}), ...parsed.data };
+      await db.query(
+        `UPDATE platform_settings SET ai_animation_config = $1::jsonb, updated_at = now() WHERE id = 1`,
+        [JSON.stringify(merged)]
+      );
+      return merged;
+    });
+    return reply.send({
+      config: {
+        ...updated,
+        maleCharacterUrl: resolveCdnUrl(typeof updated.maleCharacterKey === "string" ? updated.maleCharacterKey : null),
+        femaleCharacterUrl: resolveCdnUrl(typeof updated.femaleCharacterKey === "string" ? updated.femaleCharacterKey : null),
+      },
+    });
+  });
+
+  app.post("/api/platform/ai/character-upload-url", adminOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        gender: z.enum(["male", "female"]),
+        contentType: z.enum(["image/png", "image/jpeg", "image/webp"]).default("image/png"),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid character upload request" });
+    }
+    const ext =
+      parsed.data.contentType === "image/jpeg"
+        ? "jpg"
+        : parsed.data.contentType === "image/webp"
+          ? "webp"
+          : "png";
+    const objectKey = `ai-characters/${parsed.data.gender}-v${Math.floor(Date.now() / 1000)}.${ext}`;
+    try {
+      const presigned = await createExerciseMediaUploadUrl({
+        objectKey,
+        contentType: parsed.data.contentType,
+      });
+      return reply.send(presigned);
+    } catch (err) {
+      return reply.code(501).send({ error: (err as Error).message });
+    }
+  });
+
+  // In-memory tracker for active Veo video generation operations
+  const veoJobs = new Map<
+    string,
+    {
+      id: string;
+      operationName: string;
+      exerciseId: string | null;
+      exerciseSlug: string;
+      gender: "male" | "female";
+      prompt: string;
+      status: "running" | "completed" | "failed";
+      error?: string;
+      objectKey?: string;
+      cdnUrl?: string;
+    }
+  >();
+
+  app.post("/api/platform/ai/generate-video", adminOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        exerciseId: z.string().uuid().nullable().optional(),
+        exerciseName: z.string().trim().min(2).max(140),
+        exerciseSlug: z.string().trim().min(2).max(80).regex(/^[a-z0-9-]+$/),
+        equipment: z.string().trim().max(80).nullable().optional(),
+        instructions: z.string().trim().max(4000).nullable().optional(),
+        gender: z.enum(["male", "female"]).default("male"),
+        customPrompt: z.string().trim().max(2000).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid video generation payload", details: parsed.error.flatten() });
+    }
+    if (!isGeminiConfigured()) {
+      return reply.code(501).send({
+        error: "GEMINI_API_KEY is not configured in .env on the server.",
+      });
+    }
+
+    const aiCfg = await withRlsTx({ role: "platform_admin" }, async (db) => {
+      const res = await db.query<{ ai_animation_config: Record<string, unknown> }>(
+        `SELECT ai_animation_config FROM platform_settings WHERE id = 1`
+      );
+      return res.rows[0]?.ai_animation_config ?? {};
+    });
+
+    const template =
+      parsed.data.customPrompt ||
+      (typeof aiCfg.promptTemplate === "string"
+        ? aiCfg.promptTemplate
+        : "Clean studio fitness demonstration on solid white background of {{exerciseName}}.");
+    const prompt = renderAnimationPrompt(template, {
+      exerciseName: parsed.data.exerciseName,
+      equipment: parsed.data.equipment,
+      instructions: parsed.data.instructions,
+      gender: parsed.data.gender,
+    });
+
+    // Load saved character reference image from S3 if configured for this gender
+    const charKey =
+      parsed.data.gender === "female"
+        ? (typeof aiCfg.femaleCharacterKey === "string" ? aiCfg.femaleCharacterKey : null)
+        : (typeof aiCfg.maleCharacterKey === "string" ? aiCfg.maleCharacterKey : null);
+    let refBase64: string | null = null;
+    let refMime: string | null = null;
+    if (charKey) {
+      try {
+        const fetched = await fetchBufferFromS3(charKey);
+        refBase64 = fetched.buffer.toString("base64");
+        refMime = fetched.contentType;
+      } catch {
+        // Fallback: try fetching via public CDN URL if S3 GetObject isn't granted
+        const cdnUrl = resolveCdnUrl(charKey);
+        if (cdnUrl) {
+          const resp = await fetch(cdnUrl);
+          if (resp.ok) {
+            refBase64 = Buffer.from(await resp.arrayBuffer()).toString("base64");
+            refMime = resp.headers.get("content-type") || "image/png";
+          }
+        }
+      }
+    }
+
+    try {
+      const { operationName } = await startVeoVideoGeneration({
+        prompt,
+        referenceImageBase64: refBase64,
+        referenceImageMimeType: refMime,
+        aspectRatio: aiCfg.aspectRatio === "9:16" ? "9:16" : "16:9",
+        durationSeconds: typeof aiCfg.durationSeconds === "number" ? aiCfg.durationSeconds : 6,
+      });
+
+      const jobId = `veo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      veoJobs.set(jobId, {
+        id: jobId,
+        operationName,
+        exerciseId: parsed.data.exerciseId ?? null,
+        exerciseSlug: parsed.data.exerciseSlug,
+        gender: parsed.data.gender,
+        prompt,
+        status: "running",
+      });
+
+      return reply.code(202).send({
+        jobId,
+        status: "running",
+        usedCharacterReference: Boolean(refBase64),
+        prompt,
+      });
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
+
+  app.get<{ Params: { jobId: string } }>("/api/platform/ai/video-jobs/:jobId", adminOnly, async (req, reply) => {
+    const job = veoJobs.get(req.params.jobId);
+    if (!job) return reply.code(404).send({ error: "Video generation job not found" });
+    if (job.status !== "running") {
+      return reply.send(job);
+    }
+
+    try {
+      const poll = await pollVeoOperation(job.operationName);
+      if (!poll.done) {
+        return reply.send(job);
+      }
+      if (poll.error) {
+        job.status = "failed";
+        job.error = poll.error;
+        return reply.send(job);
+      }
+
+      const mp4Buffer = await downloadVeoVideoBuffer(poll);
+      const version = `v${Math.floor(Date.now() / 1000)}`;
+      const objectKey =
+        job.gender === "female"
+          ? `exercises/${job.exerciseSlug}/female/${version}/demo.mp4`
+          : `exercises/${job.exerciseSlug}/${version}/demo.mp4`;
+
+      const uploaded = await uploadBufferToS3({
+        objectKey,
+        body: mp4Buffer,
+        contentType: "video/mp4",
+      });
+
+      if (job.exerciseId) {
+        await withRlsTx({ role: "platform_admin" }, async (db) => {
+          if (job.gender === "female") {
+            await db.query(
+              `UPDATE exercises SET female_demo_video_key = $2 WHERE id = $1 AND trainer_id IS NULL`,
+              [job.exerciseId, uploaded.objectKey]
+            );
+          } else {
+            await db.query(
+              `UPDATE exercises SET demo_video_key = $2 WHERE id = $1 AND trainer_id IS NULL`,
+              [job.exerciseId, uploaded.objectKey]
+            );
+          }
+        });
+      }
+
+      job.status = "completed";
+      job.objectKey = uploaded.objectKey;
+      job.cdnUrl = uploaded.cdnUrl;
+      return reply.send(job);
+    } catch (err) {
+      job.status = "failed";
+      job.error = (err as Error).message;
+      return reply.send(job);
     }
   });
 

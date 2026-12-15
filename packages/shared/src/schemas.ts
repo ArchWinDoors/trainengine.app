@@ -192,6 +192,7 @@ export const CreateExerciseSchema = z.object({
   instructions: z.string().trim().max(4000).nullable().optional(),
   defaultMetrics: z.array(TrackingMetricSchema).min(1).default(["reps", "weight"]),
   isPublished: z.boolean().default(true),
+  submitForGlobal: z.boolean().optional(),
 });
 
 export const UpdateExerciseSchema = CreateExerciseSchema.partial();

@@ -32,6 +32,37 @@ interface GlobalExerciseRow {
   youtubeThumbUrl: string | null;
 }
 
+interface TrainerSubmissionRow extends GlobalExerciseRow {
+  trainerBusinessName: string;
+  trainerSlug: string;
+  submittedAt: string;
+}
+
+interface AiAnimationConfigResponse {
+  geminiConfigured: boolean;
+  textModel: string;
+  veoModel: string;
+  config: {
+    maleCharacterKey: string | null;
+    maleCharacterUrl: string | null;
+    femaleCharacterKey: string | null;
+    femaleCharacterUrl: string | null;
+    promptTemplate: string;
+    aspectRatio: "16:9" | "9:16";
+    durationSeconds: number;
+  };
+}
+
+interface AutofillSuggestion {
+  category: GlobalExerciseRow["category"];
+  equipment: string;
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  defaultMetrics: Array<"reps" | "weight" | "time" | "rir" | "distance">;
+  instructions: string;
+  defaultCoachCue: string;
+}
+
 type MediaGender = "male" | "female";
 
 const CATEGORIES = ["all", "strength", "mobility", "cardio", "rehab", "core"] as const;
@@ -183,10 +214,37 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [draggingVideo, setDraggingVideo] = useState(false);
 
+  // AI Character Studio & Veo state
+  const [aiStudioOpen, setAiStudioOpen] = useState(false);
+  const [aiPromptTemplate, setAiPromptTemplate] = useState("");
+  const [aiAspectRatio, setAiAspectRatio] = useState<"16:9" | "9:16">("16:9");
+  const [aiDurationSec, setAiDurationSec] = useState(6);
+  const [uploadingChar, setUploadingChar] = useState<MediaGender | null>(null);
+  const [veoStatus, setVeoStatus] = useState<string | null>(null);
+  const [veoRunning, setVeoRunning] = useState(false);
+
   const { data, isLoading } = useQuery({
     queryKey: ["platform-exercises"],
     queryFn: () => apiFetch<{ exercises: GlobalExerciseRow[] }>("/api/platform/library/exercises"),
   });
+
+  const { data: submissionsData } = useQuery({
+    queryKey: ["platform-exercise-submissions"],
+    queryFn: () => apiFetch<{ submissions: TrainerSubmissionRow[] }>("/api/platform/library/submissions"),
+  });
+
+  const { data: aiConfigData } = useQuery({
+    queryKey: ["platform-ai-animation-config"],
+    queryFn: () => apiFetch<AiAnimationConfigResponse>("/api/platform/ai/animation-config"),
+  });
+
+  React.useEffect(() => {
+    if (aiConfigData?.config) {
+      setAiPromptTemplate(aiConfigData.config.promptTemplate);
+      setAiAspectRatio(aiConfigData.config.aspectRatio);
+      setAiDurationSec(aiConfigData.config.durationSeconds);
+    }
+  }, [aiConfigData?.config.promptTemplate, aiConfigData?.config.aspectRatio, aiConfigData?.config.durationSeconds]);
 
   const openNew = () => {
     setEditingId(null);
@@ -523,6 +581,167 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     },
   });
 
+  const approveSubmission = useMutation({
+    mutationFn: (sub: TrainerSubmissionRow) =>
+      apiFetch(`/api/platform/library/submissions/${sub.id}/approve`, { method: "POST" }),
+    onSuccess: (_res, sub) => {
+      qc.invalidateQueries({ queryKey: ["platform-exercises"] });
+      qc.invalidateQueries({ queryKey: ["platform-exercise-submissions"] });
+      onNotice(`Approved "${sub.name}" and promoted it to the Global Exercise DB!`);
+    },
+  });
+
+  const dismissSubmission = useMutation({
+    mutationFn: (sub: TrainerSubmissionRow) =>
+      apiFetch(`/api/platform/library/submissions/${sub.id}/dismiss`, { method: "POST" }),
+    onSuccess: (_res, sub) => {
+      qc.invalidateQueries({ queryKey: ["platform-exercise-submissions"] });
+      onNotice(`Dismissed submission "${sub.name}" (remains private in the trainer's studio).`);
+    },
+  });
+
+  const aiAutofill = useMutation({
+    mutationFn: () =>
+      apiFetch<{ suggestion: AutofillSuggestion }>("/api/ai/exercise-autofill", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          equipment: equipment.trim() || null,
+          category,
+        }),
+      }),
+    onSuccess: ({ suggestion }) => {
+      setFormError(null);
+      setCategory(suggestion.category);
+      if (suggestion.equipment) setEquipment(suggestion.equipment);
+      if (suggestion.primaryMuscles.length) setPrimaryMuscles(suggestion.primaryMuscles.join(", "));
+      if (suggestion.secondaryMuscles.length) setSecondaryMuscles(suggestion.secondaryMuscles.join(", "));
+      if (suggestion.defaultMetrics.length) setDefaultMetrics(suggestion.defaultMetrics);
+      if (suggestion.instructions) setInstructions(suggestion.instructions);
+      setUploadStatus("Gemini AI pre-filled muscles, equipment, metrics, and step-by-step instructions.");
+    },
+    onError: (err: Error) => setFormError(err.message),
+  });
+
+  const saveAiConfig = useMutation({
+    mutationFn: (patch: Record<string, unknown>) =>
+      apiFetch("/api/platform/ai/animation-config", {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["platform-ai-animation-config"] });
+      onNotice("Saved AI Character Styles & Veo prompt configuration.");
+    },
+  });
+
+  async function handleCharacterUpload(gender: MediaGender, e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingChar(gender);
+    try {
+      const contentType =
+        file.type === "image/jpeg" || file.type === "image/webp" ? file.type : "image/png";
+      const presigned = await apiFetch<{ uploadUrl: string; objectKey: string; cdnUrl: string }>(
+        "/api/platform/ai/character-upload-url",
+        {
+          method: "POST",
+          body: JSON.stringify({ gender, contentType }),
+        }
+      );
+      const putRes = await fetch(presigned.uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": contentType },
+        body: file,
+      });
+      if (!putRes.ok) throw new Error(`S3 upload failed (${putRes.status})`);
+      await saveAiConfig.mutateAsync(
+        gender === "female"
+          ? { femaleCharacterKey: presigned.objectKey }
+          : { maleCharacterKey: presigned.objectKey }
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Character upload failed");
+    } finally {
+      setUploadingChar(null);
+    }
+  }
+
+  async function handleGenerateVeoVideo() {
+    if (!name.trim()) {
+      setFormError("Enter an Exercise Name before generating a demo video.");
+      return;
+    }
+    const effectiveSlug =
+      (slug.trim() ||
+        name
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")) ||
+      "exercise";
+
+    setFormError(null);
+    setVeoRunning(true);
+    setVeoStatus(`Starting Gemini Veo generation (${mediaGender} character style)…`);
+
+    try {
+      const started = await apiFetch<{ jobId: string; usedCharacterReference: boolean }>(
+        "/api/platform/ai/generate-video",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            exerciseId: editingId,
+            exerciseName: name.trim(),
+            exerciseSlug: effectiveSlug,
+            equipment: equipment.trim() || null,
+            instructions: instructions.trim() || null,
+            gender: mediaGender,
+          }),
+        }
+      );
+
+      setVeoStatus(
+        started.usedCharacterReference
+          ? `Generating ${mediaGender} animation with your saved character style (typically 45–90s)…`
+          : `Generating ${mediaGender} animation from prompt (upload a character style in AI Studio for consistent characters)…`
+      );
+
+      for (let attempt = 0; attempt < 40; attempt++) {
+        await new Promise((r) => setTimeout(r, 4000));
+        const job = await apiFetch<{
+          status: "running" | "completed" | "failed";
+          error?: string;
+          objectKey?: string;
+          cdnUrl?: string;
+        }>(`/api/platform/ai/video-jobs/${started.jobId}`);
+
+        if (job.status === "failed") {
+          throw new Error(job.error || "Veo video generation failed");
+        }
+        if (job.status === "completed" && job.objectKey && job.cdnUrl) {
+          if (mediaGender === "female") {
+            setFemaleDemoVideoKey(job.objectKey);
+            setPreviewFemaleVideo(job.cdnUrl);
+          } else {
+            setDemoVideoKey(job.objectKey);
+            setPreviewMaleVideo(job.cdnUrl);
+          }
+          setVeoStatus(`Generated & uploaded ${mediaGender} demo video to CloudFront CDN!`);
+          qc.invalidateQueries({ queryKey: ["platform-exercises"] });
+          return;
+        }
+      }
+      throw new Error("Video generation timed out. Check Veo quota/billing and try again.");
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Veo video generation failed");
+      setVeoStatus(null);
+    } finally {
+      setVeoRunning(false);
+    }
+  }
+
   const exercises = data?.exercises ?? [];
   const filtered = exercises.filter((ex) => {
     if (catFilter !== "all" && ex.category !== catFilter) return false;
@@ -557,15 +776,81 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
             Shared exercises, Male/Female CloudFront animations, auto-captured thumbnails, and YouTube technique demos.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer self-start md:self-auto"
-        >
-          <Icon name="add" size={18} />
-          <span>Add Global Exercise</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={() => setAiStudioOpen(true)}
+            className="h-10 px-4 rounded-full bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Icon name="auto_awesome" size={17} className="text-primary" />
+            <span>AI Character Styles</span>
+          </button>
+          <button
+            type="button"
+            onClick={openNew}
+            className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Icon name="add" size={18} />
+            <span>Add Global Exercise</span>
+          </button>
+        </div>
       </div>
+
+      {/* Trainer Custom Exercise Submissions Queue */}
+      {(submissionsData?.submissions.length ?? 0) > 0 && (
+        <section className="bg-primary-tint/30 border border-primary-border rounded-[20px] p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Icon name="public" size={18} className="text-primary" />
+              <h3 className="text-sm font-bold">
+                Trainer Exercise DB Submissions ({submissionsData!.submissions.length})
+              </h3>
+            </div>
+            <span className="text-[11px] text-on-surface-secondary">
+              Approve to promote into the global library for all studios
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {submissionsData!.submissions.map((sub) => (
+              <div
+                key={sub.id}
+                className="bg-surface-card border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm truncate">{sub.name}</div>
+                    <div className="text-[11px] text-on-surface-muted capitalize">
+                      Submitted by {sub.trainerBusinessName} · {sub.category}
+                      {sub.equipment ? ` · ${sub.equipment}` : ""}
+                    </div>
+                  </div>
+                </div>
+                {sub.instructions && (
+                  <p className="text-xs text-on-surface-secondary line-clamp-2">{sub.instructions}</p>
+                )}
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={approveSubmission.isPending}
+                    onClick={() => approveSubmission.mutate(sub)}
+                    className="h-8 px-3.5 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  >
+                    Approve &amp; Add to Global DB
+                  </button>
+                  <button
+                    type="button"
+                    disabled={dismissSubmission.isPending}
+                    onClick={() => dismissSubmission.mutate(sub)}
+                    className="h-8 px-3 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-destructive cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -722,16 +1007,28 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-on-surface-secondary">Exercise Name</span>
-              <input
-                required
-                placeholder="e.g. Barbell Back Squat"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
-              />
-            </label>
+              <div className="flex gap-1.5">
+                <input
+                  required
+                  placeholder="e.g. Barbell Back Squat"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="flex-1 min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={name.trim().length < 2 || aiAutofill.isPending}
+                  onClick={() => aiAutofill.mutate()}
+                  title="Pre-fill muscles, equipment, metrics & instructions with Gemini"
+                  className="h-10 px-3 rounded-xl bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-45 hover:bg-primary hover:text-on-primary transition-colors"
+                >
+                  <Icon name="auto_awesome" size={15} />
+                  <span>{aiAutofill.isPending ? "…" : "AI Fill"}</span>
+                </button>
+              </div>
+            </div>
             <label className="flex flex-col gap-1">
               <span className="text-xs font-medium text-on-surface-secondary">Slug (optional)</span>
               <input
@@ -915,11 +1212,30 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                       className="sr-only"
                     />
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateVeoVideo()}
+                    disabled={veoRunning || uploadingSlot !== null || name.trim().length < 2}
+                    className="h-9 px-3.5 rounded-full bg-primary-tint hover:bg-primary hover:text-on-primary border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 transition-colors"
+                  >
+                    <Icon name="auto_awesome" size={15} />
+                    <span>
+                      {veoRunning
+                        ? "Generating (Veo)…"
+                        : `Auto-Generate ${mediaGender === "female" ? "Female" : "Male"} (Veo)`}
+                    </span>
+                  </button>
                 </div>
                 <span className="text-[11px] text-on-surface-muted">
                   or drag &amp; drop an MP4 right here
                 </span>
               </div>
+
+              {veoStatus && (
+                <div className="p-2.5 rounded-xl bg-primary-tint/50 border border-primary-border text-primary text-xs">
+                  {veoStatus}
+                </div>
+              )}
 
               <label className="inline-flex items-center gap-2 text-xs text-on-surface-secondary cursor-pointer">
                 <input
@@ -1100,6 +1416,143 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* AI Character Styles & Veo Video Prompt Studio Modal */}
+      <ModalDialog
+        open={aiStudioOpen}
+        onClose={() => setAiStudioOpen(false)}
+        title="AI Character Styles & Veo Video Studio"
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="flex flex-col gap-4">
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              aiConfigData?.geminiConfigured
+                ? "bg-success-tint border-success/30 text-success"
+                : "bg-warning/15 border-warning/40 text-warning"
+            }`}
+          >
+            <span>
+              {aiConfigData?.geminiConfigured
+                ? `Gemini API connected · Text: ${aiConfigData.textModel} · Video: ${aiConfigData.veoModel}`
+                : "GEMINI_API_KEY is not set in your server .env yet. Add GEMINI_API_KEY=... and restart trainengine-api."}
+            </span>
+          </div>
+
+          <p className="text-xs text-on-surface-secondary leading-relaxed">
+            Upload your <strong>2 reference character style images</strong> (Male &amp; Female) once. Whenever you click{" "}
+            <strong>Auto-Generate (Veo)</strong> on any exercise, TrainEngine sends the matching character style + your prompt template below to Gemini Veo and uploads the finished MP4 directly to CloudFront CDN.
+          </p>
+
+          {/* 2 Character Reference Upload Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(
+              [
+                {
+                  gender: "male" as const,
+                  label: "Male Character Style (Default)",
+                  url: aiConfigData?.config.maleCharacterUrl ?? null,
+                },
+                {
+                  gender: "female" as const,
+                  label: "Female Character Style",
+                  url: aiConfigData?.config.femaleCharacterUrl ?? null,
+                },
+              ]
+            ).map((slot) => (
+              <div
+                key={slot.gender}
+                className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3.5 flex flex-col gap-2.5"
+              >
+                <div className="text-xs font-semibold">{slot.label}</div>
+                <div className="aspect-[16/10] rounded-xl bg-surface-media-stage overflow-hidden flex items-center justify-center border border-outline-subtle">
+                  {slot.url ? (
+                    <img src={slot.url} alt={slot.label} className="w-full h-full object-contain" />
+                  ) : (
+                    <span className="text-xs text-on-surface-muted px-3 text-center">
+                      Upload your saved {slot.gender} character PNG/JPG
+                    </span>
+                  )}
+                </div>
+                <label className="h-9 px-3 rounded-full bg-surface-card hover:bg-primary hover:text-on-primary border border-outline text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                  <Icon name="upload" size={15} />
+                  <span>
+                    {uploadingChar === slot.gender
+                      ? "Uploading…"
+                      : slot.url
+                        ? `Replace ${slot.gender === "male" ? "Male" : "Female"} Style`
+                        : `Upload ${slot.gender === "male" ? "Male" : "Female"} Style`}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleCharacterUpload(slot.gender, e)}
+                    disabled={uploadingChar !== null}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-on-surface-secondary">
+              Master Animation Prompt Template
+            </span>
+            <textarea
+              rows={4}
+              value={aiPromptTemplate}
+              onChange={(e) => setAiPromptTemplate(e.target.value)}
+              className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-xs leading-relaxed"
+            />
+            <span className="text-[11px] text-on-surface-muted">
+              Available placeholders: <code>{"{{exerciseName}}"}</code>, <code>{"{{equipment}}"}</code>,{" "}
+              <code>{"{{instructions}}"}</code>, <code>{"{{gender}}"}</code>
+            </span>
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-on-surface-secondary">Aspect Ratio</span>
+              <select
+                value={aiAspectRatio}
+                onChange={(e) => setAiAspectRatio(e.target.value as "16:9" | "9:16")}
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              >
+                <option value="16:9">16:9 (Landscape Studio)</option>
+                <option value="9:16">9:16 (Vertical Mobile)</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-on-surface-secondary">Clip Duration</span>
+              <select
+                value={aiDurationSec}
+                onChange={(e) => setAiDurationSec(Number(e.target.value))}
+                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              >
+                <option value={4}>4 seconds</option>
+                <option value={6}>6 seconds</option>
+                <option value={8}>8 seconds</option>
+              </select>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            disabled={saveAiConfig.isPending}
+            onClick={() =>
+              saveAiConfig.mutate({
+                promptTemplate: aiPromptTemplate,
+                aspectRatio: aiAspectRatio,
+                durationSeconds: aiDurationSec,
+              })
+            }
+            className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold cursor-pointer"
+          >
+            {saveAiConfig.isPending ? "Saving…" : "Save AI Character & Prompt Settings"}
+          </button>
+        </div>
       </ModalDialog>
     </div>
   );
