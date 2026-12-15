@@ -47,24 +47,42 @@ async function captureFirstFrameBlob(file: File): Promise<{ blob: Blob; ext: "we
     const video = document.createElement("video");
     video.preload = "auto";
     video.muted = true;
+    video.defaultMuted = true;
     video.playsInline = true;
-    video.src = objectUrl;
+    video.setAttribute("muted", "");
+    video.setAttribute("playsinline", "");
+    // Briefly mount invisibly so Safari/WebKit actually decodes the video frame
+    video.style.position = "fixed";
+    video.style.left = "-9999px";
+    video.style.top = "-9999px";
+    video.style.width = "16px";
+    video.style.height = "16px";
+    video.style.opacity = "0";
+    document.body.appendChild(video);
 
-    const cleanup = () => {
-      URL.revokeObjectURL(objectUrl);
+    let finished = false;
+    const finish = (res: { blob: Blob; ext: "webp" | "png"; contentType: string } | null) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      video.pause();
       video.removeAttribute("src");
       video.load();
+      video.remove();
+      URL.revokeObjectURL(objectUrl);
+      resolve(res);
     };
 
-    const timeout = window.setTimeout(() => {
-      cleanup();
-      resolve(null);
-    }, 8000);
+    const timeout = window.setTimeout(() => finish(null), 10000);
 
     const drawFrame = () => {
       try {
-        const vw = video.videoWidth || 640;
-        const vh = video.videoHeight || 360;
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (!vw || !vh) {
+          finish(null);
+          return;
+        }
         const maxWidth = 640;
         const scale = vw > maxWidth ? maxWidth / vw : 1;
         const canvas = document.createElement("canvas");
@@ -72,9 +90,7 @@ async function captureFirstFrameBlob(file: File): Promise<{ blob: Blob; ext: "we
         canvas.height = Math.round(vh * scale);
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          window.clearTimeout(timeout);
-          cleanup();
-          resolve(null);
+          finish(null);
           return;
         }
         ctx.fillStyle = "#FFFFFF";
@@ -83,51 +99,40 @@ async function captureFirstFrameBlob(file: File): Promise<{ blob: Blob; ext: "we
 
         canvas.toBlob(
           (webpBlob) => {
-            if (webpBlob && webpBlob.type === "image/webp") {
-              window.clearTimeout(timeout);
-              cleanup();
-              resolve({ blob: webpBlob, ext: "webp", contentType: "image/webp" });
+            if (webpBlob && webpBlob.type === "image/webp" && webpBlob.size > 0) {
+              finish({ blob: webpBlob, ext: "webp", contentType: "image/webp" });
               return;
             }
             // Safari fallback to PNG
-            canvas.toBlob(
-              (pngBlob) => {
-                window.clearTimeout(timeout);
-                cleanup();
-                if (pngBlob) {
-                  resolve({ blob: pngBlob, ext: "png", contentType: "image/png" });
-                } else {
-                  resolve(null);
-                }
-              },
-              "image/png"
-            );
+            canvas.toBlob((pngBlob) => {
+              if (pngBlob && pngBlob.size > 0) {
+                finish({ blob: pngBlob, ext: "png", contentType: "image/png" });
+              } else {
+                finish(null);
+              }
+            }, "image/png");
           },
           "image/webp",
           0.86
         );
       } catch {
-        window.clearTimeout(timeout);
-        cleanup();
-        resolve(null);
+        finish(null);
       }
     };
 
     video.onloadeddata = () => {
       const targetTime = Number.isFinite(video.duration) && video.duration > 0.2 ? 0.1 : 0;
       if (targetTime === 0) {
-        drawFrame();
+        requestAnimationFrame(drawFrame);
       } else {
-        video.onseeked = () => drawFrame();
+        video.onseeked = () => requestAnimationFrame(drawFrame);
         video.currentTime = targetTime;
       }
     };
 
-    video.onerror = () => {
-      window.clearTimeout(timeout);
-      cleanup();
-      resolve(null);
-    };
+    video.onerror = () => finish(null);
+    video.src = objectUrl;
+    video.load();
   });
 }
 
