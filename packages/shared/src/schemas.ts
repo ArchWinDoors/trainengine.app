@@ -188,6 +188,7 @@ export const CreateExerciseSchema = z.object({
   femalePosterKey: z.string().trim().max(500).nullable().optional(),
   femaleDemoVideoKey: z.string().trim().max(500).nullable().optional(),
   femaleDemoVideoWebmKey: z.string().trim().max(500).nullable().optional(),
+  techniqueVideoKey: z.string().trim().max(500).nullable().optional(),
   youtubeUrl: z.string().trim().max(500).nullable().optional(),
   instructions: z.string().trim().max(4000).nullable().optional(),
   defaultMetrics: z.array(TrackingMetricSchema).min(1).default(["reps", "weight"]),
@@ -199,6 +200,7 @@ export const UpdateExerciseSchema = CreateExerciseSchema.partial();
 
 export const UpsertTrainerExerciseOverrideSchema = z.object({
   youtubeUrl: z.string().trim().max(500).nullable().optional(),
+  techniqueVideoKey: z.string().trim().max(500).nullable().optional(),
   defaultCoachCue: z.string().trim().max(2000).nullable().optional(),
 });
 
@@ -214,6 +216,7 @@ export const WorkoutSchemaExerciseInputSchema = z.object({
   trackingColumns: z.array(TrackingMetricSchema).min(1).default(["reps", "weight"]),
   coachCue: z.string().trim().max(2000).nullable().optional(),
   techniqueYoutubeUrl: z.string().trim().max(500).nullable().optional(),
+  techniqueVideoKey: z.string().trim().max(500).nullable().optional(),
 });
 
 export const WorkoutSchemaSectionInputSchema = z.object({

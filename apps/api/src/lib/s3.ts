@@ -45,6 +45,7 @@ export interface PresignedUploadResult {
 export async function createExerciseMediaUploadUrl(params: {
   objectKey: string;
   contentType: string;
+  contentLength?: number;
   expiresInSeconds?: number;
 }): Promise<PresignedUploadResult> {
   const client = getS3Client();
@@ -58,6 +59,7 @@ export async function createExerciseMediaUploadUrl(params: {
     Bucket: config.S3_MEDIA_BUCKET,
     Key: params.objectKey,
     ContentType: params.contentType,
+    ...(params.contentLength !== undefined ? { ContentLength: params.contentLength } : {}),
     CacheControl: "public, max-age=31536000, immutable",
   });
   const uploadUrl = await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
