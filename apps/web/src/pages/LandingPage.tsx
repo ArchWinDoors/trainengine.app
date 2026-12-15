@@ -135,22 +135,19 @@ export function LandingPage() {
               </header>
 
               {/* Crisp White Anatomical Media Stage Preview */}
-              <div className="bg-surface-media-stage rounded-2xl h-44 flex flex-col items-center justify-center p-4 relative overflow-hidden">
-                <div className="flex items-center gap-3 text-surface">
-                  <div className="w-14 h-14 rounded-2xl bg-[#111112]/5 flex items-center justify-center">
-                    <Icon name="fitness_center" size={34} className="text-[#111112]" />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
-                      Anatomical Demo + Coach Video
-                    </div>
-                    <div className="text-lg font-bold text-[#111112]">Goblet Squat</div>
-                    <div className="text-xs text-[#52525B]">Quads · Glutes · Core</div>
-                  </div>
-                </div>
-                <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-pill-active/90 text-on-surface text-xs font-medium">
+              <div className="bg-surface-media-stage rounded-2xl aspect-[16/10] flex items-center justify-center relative overflow-hidden">
+                <video
+                  src="https://cdn.trainengine.app/exercises/benchpress-bar/v1797304204/demo.mp4"
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  aria-label="Barbell Bench Press exercise demonstration"
+                  className="w-full h-full object-contain"
+                />
+                <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-pill-active/90 backdrop-blur text-on-surface text-xs font-medium">
                   <Icon name="play_circle" size={16} className="text-primary" />
-                  Goblet Squat · 4 × 10 · RIR 2
+                  Barbell Bench Press · 4 × 8 · RIR 2
                 </span>
               </div>
 
