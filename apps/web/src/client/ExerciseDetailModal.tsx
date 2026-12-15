@@ -5,15 +5,25 @@ import { ModalDialog } from "../components/ModalDialog";
 import { YouTubeFacade } from "../components/YouTubeFacade";
 import { apiFetch } from "../lib/api";
 
+interface MediaVariant {
+  thumbnailUrl: string | null;
+  posterUrl: string | null;
+  demoVideoUrl: string | null;
+  demoVideoWebmUrl: string | null;
+}
+
 interface ExerciseDetailResponse {
   howTo: {
     id: string;
     name: string;
     instructions: string | null;
     coachCue: string | null;
+    preferredGender?: "male" | "female";
     thumbnailUrl: string | null;
     posterUrl: string | null;
     demoVideoUrl: string | null;
+    maleMedia?: MediaVariant;
+    femaleMedia?: MediaVariant | null;
     techniqueVideo: {
       youtubeVideoId: string;
       startSec: number | null;
@@ -58,6 +68,7 @@ interface Props {
 export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose }: Props) {
   const [tab, setTab] = useState<"how-to" | "history">("how-to");
   const [mediaMode, setMediaMode] = useState<"animation" | "coach">("animation");
+  const [genderOverride, setGenderOverride] = useState<"male" | "female" | null>(null);
   const [metric, setMetric] = useState<"volume" | "1rm" | "reps" | "weight">("1rm");
 
   const { data, isLoading } = useQuery({
@@ -65,6 +76,20 @@ export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose
     queryFn: () => apiFetch<ExerciseDetailResponse>(`/api/client/exercises/${exerciseId}/detail`),
     enabled: Boolean(exerciseId),
   });
+
+  const hasFemale = Boolean(data?.howTo.femaleMedia?.demoVideoUrl);
+  const activeGender =
+    genderOverride && (genderOverride === "male" || hasFemale)
+      ? genderOverride
+      : (data?.howTo.preferredGender ?? "male");
+  const activeVideoUrl =
+    activeGender === "female" && data?.howTo.femaleMedia?.demoVideoUrl
+      ? data.howTo.femaleMedia.demoVideoUrl
+      : (data?.howTo.maleMedia?.demoVideoUrl ?? data?.howTo.demoVideoUrl ?? null);
+  const activePosterUrl =
+    activeGender === "female" && data?.howTo.femaleMedia?.posterUrl
+      ? data.howTo.femaleMedia.posterUrl
+      : (data?.howTo.maleMedia?.posterUrl ?? data?.howTo.posterUrl ?? null);
 
   const techniqueVideo = routineTechniqueVideo ?? data?.howTo.techniqueVideo ?? null;
   const sessions = data?.history.sessions ?? [];
@@ -109,32 +134,57 @@ export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose
         <div className="py-10 text-center text-sm text-on-surface-muted">Loading exercise…</div>
       ) : tab === "how-to" ? (
         <div className="flex flex-col gap-4">
-          {/* Switcher if Trainer attached a YouTube technique video */}
-          {techniqueVideo && (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setMediaMode("animation")}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                  mediaMode === "animation"
-                    ? "bg-primary-tint border-primary-border text-primary"
-                    : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
-                }`}
-              >
-                Anatomical Animation
-              </button>
-              <button
-                type="button"
-                onClick={() => setMediaMode("coach")}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                  mediaMode === "coach"
-                    ? "bg-primary-tint border-primary-border text-primary"
-                    : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
-                }`}
-              >
-                <Icon name="smart_display" size={16} />
-                <span>Coach Technique Video</span>
-              </button>
+          {/* Switcher if Trainer attached a YouTube technique video or both Male/Female demos exist */}
+          {(techniqueVideo || hasFemale) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-2">
+                {techniqueVideo && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setMediaMode("animation")}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                        mediaMode === "animation"
+                          ? "bg-primary-tint border-primary-border text-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
+                      }`}
+                    >
+                      Anatomical Animation
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMediaMode("coach")}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                        mediaMode === "coach"
+                          ? "bg-primary-tint border-primary-border text-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
+                      }`}
+                    >
+                      <Icon name="smart_display" size={16} />
+                      <span>Coach Technique Video</span>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {mediaMode === "animation" && hasFemale && (
+                <div className="inline-flex bg-surface-card-elevated p-0.5 rounded-full border border-outline-subtle">
+                  {(["male", "female"] as const).map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setGenderOverride(g)}
+                      className={`px-2.5 h-7 rounded-full text-[11px] font-semibold capitalize cursor-pointer ${
+                        activeGender === g
+                          ? "bg-primary text-on-primary"
+                          : "text-on-surface-secondary hover:text-on-surface"
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -147,10 +197,11 @@ export function ExerciseDetailModal({ exerciseId, routineTechniqueVideo, onClose
             />
           ) : (
             <div className="w-full aspect-[16/10] rounded-2xl bg-surface-media-stage overflow-hidden flex items-center justify-center">
-              {data.howTo.demoVideoUrl ? (
+              {activeVideoUrl ? (
                 <video
-                  src={data.howTo.demoVideoUrl}
-                  poster={data.howTo.posterUrl ?? undefined}
+                  key={activeVideoUrl}
+                  src={activeVideoUrl}
+                  poster={activePosterUrl ?? undefined}
                   autoPlay
                   loop
                   muted

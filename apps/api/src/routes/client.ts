@@ -129,13 +129,20 @@ export async function registerClientRoutes(app: FastifyInstance) {
       const schema = sRes.rows[0];
       if (!schema) return null;
 
+      const profRes = await db.query<{ sex: string | null }>(
+        `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
+        [clientId]
+      );
       const secRes = await db.query(
         `SELECT * FROM workout_schema_sections WHERE schema_id = $1 ORDER BY sort_order ASC`,
         [schema.id]
       );
       const exRes = await db.query(
         `SELECT wse.*, e.name, e.slug, e.thumbnail_key, e.poster_key, e.demo_video_key,
-                e.demo_video_webm_key, e.instructions,
+                e.demo_video_webm_key,
+                e.female_thumbnail_key, e.female_poster_key, e.female_demo_video_key,
+                e.female_demo_video_webm_key,
+                e.instructions,
                 e.youtube_video_id AS custom_yt_id, e.youtube_start_sec AS custom_yt_start,
                 o.youtube_video_id AS trainer_yt_id, o.youtube_start_sec AS trainer_yt_start,
                 o.default_coach_cue
@@ -149,6 +156,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
         [schema.id, trainerId]
       );
 
+      const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
+
       const sections = secRes.rows.map((sec) => ({
         ...sec,
         exercises: exRes.rows
@@ -157,6 +166,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
             // 3-level YouTube resolution priority: Routine override > Trainer default > Custom exercise
             const ytId = e.technique_yt_id ?? e.trainer_yt_id ?? e.custom_yt_id ?? null;
             const ytStart = e.technique_yt_start ?? e.trainer_yt_start ?? e.custom_yt_start ?? null;
+            const useFemale = preferFemale && Boolean(e.female_demo_video_key || e.female_thumbnail_key);
             return {
               id: e.id,
               exerciseId: e.exercise_id,
@@ -169,10 +179,10 @@ export async function registerClientRoutes(app: FastifyInstance) {
               trackingColumns: e.tracking_columns,
               coachCue: e.coach_cue ?? e.default_coach_cue ?? null,
               instructions: e.instructions,
-              thumbnailUrl: resolveCdnUrl(e.thumbnail_key),
-              posterUrl: resolveCdnUrl(e.poster_key),
-              demoVideoUrl: resolveCdnUrl(e.demo_video_key),
-              demoVideoWebmUrl: resolveCdnUrl(e.demo_video_webm_key),
+              thumbnailUrl: resolveCdnUrl(useFemale ? (e.female_thumbnail_key ?? e.thumbnail_key) : e.thumbnail_key),
+              posterUrl: resolveCdnUrl(useFemale ? (e.female_poster_key ?? e.poster_key) : e.poster_key),
+              demoVideoUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_key ?? e.demo_video_key) : e.demo_video_key),
+              demoVideoWebmUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_webm_key ?? e.demo_video_webm_key) : e.demo_video_webm_key),
               techniqueVideo: formatYouTubePayload(ytId, ytStart),
             };
           }),
@@ -364,7 +374,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
         const ex = exRes.rows[0];
         if (!ex) return null;
 
-        const [prsRes, logsRes] = await Promise.all([
+        const [profRes, prsRes, logsRes] = await Promise.all([
+          db.query<{ sex: string | null }>(`SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`, [clientId]),
           db.query(
             `SELECT
                COALESCE(MAX(weight_kg), 0)::float AS max_weight_kg,
@@ -401,6 +412,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
 
         const ytId = ex.trainer_yt_id ?? ex.youtube_video_id ?? null;
         const ytStart = ex.trainer_yt_start ?? ex.youtube_start_sec ?? null;
+        const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
+        const useFemale = preferFemale && Boolean(ex.female_demo_video_key || ex.female_thumbnail_key);
 
         return {
           howTo: {
@@ -408,10 +421,26 @@ export async function registerClientRoutes(app: FastifyInstance) {
             name: ex.name,
             instructions: ex.instructions,
             coachCue: ex.default_coach_cue ?? null,
-            thumbnailUrl: resolveCdnUrl(ex.thumbnail_key),
-            posterUrl: resolveCdnUrl(ex.poster_key),
-            demoVideoUrl: resolveCdnUrl(ex.demo_video_key),
-            demoVideoWebmUrl: resolveCdnUrl(ex.demo_video_webm_key),
+            preferredGender: useFemale ? "female" : "male",
+            thumbnailUrl: resolveCdnUrl(useFemale ? (ex.female_thumbnail_key ?? ex.thumbnail_key) : ex.thumbnail_key),
+            posterUrl: resolveCdnUrl(useFemale ? (ex.female_poster_key ?? ex.poster_key) : ex.poster_key),
+            demoVideoUrl: resolveCdnUrl(useFemale ? (ex.female_demo_video_key ?? ex.demo_video_key) : ex.demo_video_key),
+            demoVideoWebmUrl: resolveCdnUrl(useFemale ? (ex.female_demo_video_webm_key ?? ex.demo_video_webm_key) : ex.demo_video_webm_key),
+            maleMedia: {
+              thumbnailUrl: resolveCdnUrl(ex.thumbnail_key),
+              posterUrl: resolveCdnUrl(ex.poster_key),
+              demoVideoUrl: resolveCdnUrl(ex.demo_video_key),
+              demoVideoWebmUrl: resolveCdnUrl(ex.demo_video_webm_key),
+            },
+            femaleMedia:
+              ex.female_demo_video_key || ex.female_thumbnail_key
+                ? {
+                    thumbnailUrl: resolveCdnUrl(ex.female_thumbnail_key),
+                    posterUrl: resolveCdnUrl(ex.female_poster_key),
+                    demoVideoUrl: resolveCdnUrl(ex.female_demo_video_key),
+                    demoVideoWebmUrl: resolveCdnUrl(ex.female_demo_video_webm_key),
+                  }
+                : null,
             techniqueVideo: formatYouTubePayload(ytId, ytStart),
           },
           history: {

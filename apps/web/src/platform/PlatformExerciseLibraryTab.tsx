@@ -16,6 +16,10 @@ interface GlobalExerciseRow {
   poster_key: string | null;
   demo_video_key: string | null;
   demo_video_webm_key: string | null;
+  female_thumbnail_key: string | null;
+  female_poster_key: string | null;
+  female_demo_video_key: string | null;
+  female_demo_video_webm_key: string | null;
   youtube_video_id: string | null;
   youtube_start_sec: number | null;
   instructions: string | null;
@@ -23,11 +27,109 @@ interface GlobalExerciseRow {
   is_published: boolean;
   thumbnailUrl: string | null;
   demoVideoUrl: string | null;
+  femaleThumbnailUrl: string | null;
+  femaleDemoVideoUrl: string | null;
   youtubeThumbUrl: string | null;
 }
 
+type MediaGender = "male" | "female";
+
 const CATEGORIES = ["all", "strength", "mobility", "cardio", "rehab", "core"] as const;
 const METRIC_OPTIONS = ["reps", "weight", "time", "rir", "distance"] as const;
+
+/**
+ * Extracts the first visible frame from a local video File using an offscreen <video> + <canvas>.
+ * Returns a compressed WebP (or PNG fallback on Safari) Blob ready to upload as the exercise thumbnail.
+ */
+async function captureFirstFrameBlob(file: File): Promise<{ blob: Blob; ext: "webp" | "png"; contentType: string } | null> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "auto";
+    video.muted = true;
+    video.playsInline = true;
+    video.src = objectUrl;
+
+    const cleanup = () => {
+      URL.revokeObjectURL(objectUrl);
+      video.removeAttribute("src");
+      video.load();
+    };
+
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      resolve(null);
+    }, 8000);
+
+    const drawFrame = () => {
+      try {
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 360;
+        const maxWidth = 640;
+        const scale = vw > maxWidth ? maxWidth / vw : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(vw * scale);
+        canvas.height = Math.round(vh * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          window.clearTimeout(timeout);
+          cleanup();
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        canvas.toBlob(
+          (webpBlob) => {
+            if (webpBlob && webpBlob.type === "image/webp") {
+              window.clearTimeout(timeout);
+              cleanup();
+              resolve({ blob: webpBlob, ext: "webp", contentType: "image/webp" });
+              return;
+            }
+            // Safari fallback to PNG
+            canvas.toBlob(
+              (pngBlob) => {
+                window.clearTimeout(timeout);
+                cleanup();
+                if (pngBlob) {
+                  resolve({ blob: pngBlob, ext: "png", contentType: "image/png" });
+                } else {
+                  resolve(null);
+                }
+              },
+              "image/png"
+            );
+          },
+          "image/webp",
+          0.86
+        );
+      } catch {
+        window.clearTimeout(timeout);
+        cleanup();
+        resolve(null);
+      }
+    };
+
+    video.onloadeddata = () => {
+      const targetTime = Number.isFinite(video.duration) && video.duration > 0.2 ? 0.1 : 0;
+      if (targetTime === 0) {
+        drawFrame();
+      } else {
+        video.onseeked = () => drawFrame();
+        video.currentTime = targetTime;
+      }
+    };
+
+    video.onerror = () => {
+      window.clearTimeout(timeout);
+      cleanup();
+      resolve(null);
+    };
+  });
+}
 
 interface PlatformExerciseLibraryTabProps {
   onNotice: (msg: string) => void;
@@ -38,7 +140,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState<(typeof CATEGORIES)[number]>("all");
 
-  // Modal state (null = closed, "new" = create, exercise object = edit)
+  // Modal state
   const [modalMode, setModalMode] = useState<"closed" | "new" | "edit">("closed");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -48,17 +150,31 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
   const [primaryMuscles, setPrimaryMuscles] = useState("");
   const [secondaryMuscles, setSecondaryMuscles] = useState("");
   const [defaultMetrics, setDefaultMetrics] = useState<string[]>(["reps", "weight"]);
+
+  // Male (default) media keys + previews
   const [thumbnailKey, setThumbnailKey] = useState("");
   const [posterKey, setPosterKey] = useState("");
   const [demoVideoKey, setDemoVideoKey] = useState("");
   const [demoVideoWebmKey, setDemoVideoWebmKey] = useState("");
+  const [previewMaleVideo, setPreviewMaleVideo] = useState<string | null>(null);
+  const [previewMaleThumb, setPreviewMaleThumb] = useState<string | null>(null);
+
+  // Female media keys + previews
+  const [femaleThumbnailKey, setFemaleThumbnailKey] = useState("");
+  const [femalePosterKey, setFemalePosterKey] = useState("");
+  const [femaleDemoVideoKey, setFemaleDemoVideoKey] = useState("");
+  const [femaleDemoVideoWebmKey, setFemaleDemoVideoWebmKey] = useState("");
+  const [previewFemaleVideo, setPreviewFemaleVideo] = useState<string | null>(null);
+  const [previewFemaleThumb, setPreviewFemaleThumb] = useState<string | null>(null);
+
+  const [mediaGender, setMediaGender] = useState<MediaGender>("male");
+  const [autoCaptureThumb, setAutoCaptureThumb] = useState(true);
+
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [instructions, setInstructions] = useState("");
   const [isPublished, setIsPublished] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<"video" | "thumb" | "poster" | null>(null);
-  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
-  const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
@@ -79,12 +195,20 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     setPosterKey("");
     setDemoVideoKey("");
     setDemoVideoWebmKey("");
+    setPreviewMaleVideo(null);
+    setPreviewMaleThumb(null);
+    setFemaleThumbnailKey("");
+    setFemalePosterKey("");
+    setFemaleDemoVideoKey("");
+    setFemaleDemoVideoWebmKey("");
+    setPreviewFemaleVideo(null);
+    setPreviewFemaleThumb(null);
+    setMediaGender("male");
+    setAutoCaptureThumb(true);
     setYoutubeUrl("");
     setInstructions("");
     setIsPublished(true);
     setFormError(null);
-    setPreviewVideoUrl(null);
-    setPreviewThumbUrl(null);
     setUploadStatus(null);
     setModalMode("new");
   };
@@ -102,6 +226,16 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     setPosterKey(ex.poster_key ?? "");
     setDemoVideoKey(ex.demo_video_key ?? "");
     setDemoVideoWebmKey(ex.demo_video_webm_key ?? "");
+    setPreviewMaleVideo(ex.demoVideoUrl ?? null);
+    setPreviewMaleThumb(ex.thumbnailUrl ?? null);
+    setFemaleThumbnailKey(ex.female_thumbnail_key ?? "");
+    setFemalePosterKey(ex.female_poster_key ?? "");
+    setFemaleDemoVideoKey(ex.female_demo_video_key ?? "");
+    setFemaleDemoVideoWebmKey(ex.female_demo_video_webm_key ?? "");
+    setPreviewFemaleVideo(ex.femaleDemoVideoUrl ?? null);
+    setPreviewFemaleThumb(ex.femaleThumbnailUrl ?? null);
+    setMediaGender("male");
+    setAutoCaptureThumb(true);
     setYoutubeUrl(
       ex.youtube_video_id
         ? `https://youtu.be/${ex.youtube_video_id}${ex.youtube_start_sec ? `?t=${ex.youtube_start_sec}` : ""}`
@@ -110,11 +244,45 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     setInstructions(ex.instructions ?? "");
     setIsPublished(ex.is_published);
     setFormError(null);
-    setPreviewVideoUrl(ex.demoVideoUrl ?? null);
-    setPreviewThumbUrl(ex.thumbnailUrl ?? null);
     setUploadStatus(null);
     setModalMode("edit");
   };
+
+  async function presignAndPut(args: {
+    exerciseSlug: string;
+    version: string;
+    gender: MediaGender;
+    assetType: string;
+    contentType: string;
+    body: Blob;
+  }) {
+    const presigned = await apiFetch<{
+      uploadUrl: string;
+      objectKey: string;
+      cdnUrl: string;
+    }>("/api/platform/library/exercises/upload-url", {
+      method: "POST",
+      body: JSON.stringify({
+        exerciseSlug: args.exerciseSlug,
+        version: args.version,
+        gender: args.gender,
+        assetType: args.assetType,
+      }),
+    });
+
+    const putRes = await fetch(presigned.uploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": args.contentType,
+        "Cache-Control": "public, max-age=31536000, immutable",
+      },
+      body: args.body,
+    });
+    if (!putRes.ok) {
+      throw new Error(`S3 upload failed (HTTP ${putRes.status}). Check your S3 CORS policy & IAM PutObject permission.`);
+    }
+    return presigned;
+  }
 
   async function handleS3Upload(slot: "video" | "thumb" | "poster", e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -134,47 +302,40 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     }
 
     const mime = file.type.toLowerCase();
+    const lowerName = file.name.toLowerCase();
     let assetType: string | null = null;
     if (slot === "video") {
-      if (mime === "video/mp4" || file.name.toLowerCase().endsWith(".mp4")) assetType = "demo_mp4";
-      else if (mime === "video/webm" || file.name.toLowerCase().endsWith(".webm")) assetType = "demo_webm";
-      else if (mime === "image/gif" || file.name.toLowerCase().endsWith(".gif")) assetType = "demo_gif";
+      if (mime === "video/mp4" || lowerName.endsWith(".mp4") || lowerName.endsWith(".m4v")) {
+        assetType = "demo_mp4";
+      } else if (mime === "video/webm" || lowerName.endsWith(".webm")) {
+        assetType = "demo_webm";
+      } else if (mime === "image/gif" || lowerName.endsWith(".gif")) {
+        assetType = "demo_gif";
+      }
     } else if (slot === "thumb") {
-      if (mime === "image/webp" || file.name.toLowerCase().endsWith(".webp")) assetType = "thumb_webp";
-      else if (mime === "image/png" || file.name.toLowerCase().endsWith(".png")) assetType = "thumb_png";
-      else if (mime === "image/jpeg" || /\.(jpe?g)$/i.test(file.name)) assetType = "thumb_jpg";
+      if (mime === "image/webp" || lowerName.endsWith(".webp")) assetType = "thumb_webp";
+      else if (mime === "image/png" || lowerName.endsWith(".png")) assetType = "thumb_png";
+      else if (mime === "image/jpeg" || /\.(jpe?g)$/i.test(lowerName)) assetType = "thumb_jpg";
     } else if (slot === "poster") {
-      if (mime === "image/webp" || file.name.toLowerCase().endsWith(".webp")) assetType = "poster_webp";
-      else if (mime === "image/png" || file.name.toLowerCase().endsWith(".png")) assetType = "poster_png";
-      else if (mime === "image/jpeg" || /\.(jpe?g)$/i.test(file.name)) assetType = "poster_jpg";
+      if (mime === "image/webp" || lowerName.endsWith(".webp")) assetType = "poster_webp";
+      else if (mime === "image/png" || lowerName.endsWith(".png")) assetType = "poster_png";
+      else if (mime === "image/jpeg" || /\.(jpe?g)$/i.test(lowerName)) assetType = "poster_jpg";
     }
 
     if (!assetType) {
       setFormError(
         slot === "video"
-          ? "Unsupported video format. Upload an MP4, WebM, or GIF."
+          ? "Unsupported video format. Upload an MP4, M4V, WebM, or GIF."
           : "Unsupported image format. Upload a WebP, PNG, or JPG."
       );
       e.target.value = "";
       return;
     }
 
+    const gender = mediaGender;
     setUploadingSlot(slot);
     try {
       const version = `v${Math.floor(Date.now() / 1000)}`;
-      const presigned = await apiFetch<{
-        uploadUrl: string;
-        objectKey: string;
-        cdnUrl: string;
-      }>("/api/platform/library/exercises/upload-url", {
-        method: "POST",
-        body: JSON.stringify({
-          exerciseSlug: effectiveSlug,
-          version,
-          assetType,
-        }),
-      });
-
       const contentType =
         assetType === "demo_mp4"
           ? "video/mp4"
@@ -188,32 +349,77 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                   ? "image/jpeg"
                   : "image/webp";
 
-      const putRes = await fetch(presigned.uploadUrl, {
-        method: "PUT",
-        headers: {
-          "Content-Type": contentType,
-          "Cache-Control": "public, max-age=31536000, immutable",
-        },
+      const presigned = await presignAndPut({
+        exerciseSlug: effectiveSlug,
+        version,
+        gender,
+        assetType,
+        contentType,
         body: file,
       });
-      if (!putRes.ok) {
-        throw new Error(`S3 upload failed (HTTP ${putRes.status}). Check your S3 CORS policy & IAM PutObject permission.`);
-      }
+
+      const assignKeys = (kind: "video_mp4" | "video_webm" | "thumb" | "poster", key: string, url: string) => {
+        if (gender === "female") {
+          if (kind === "video_webm") {
+            setFemaleDemoVideoWebmKey(key);
+            if (!femaleDemoVideoKey) setPreviewFemaleVideo(url);
+          } else if (kind === "video_mp4") {
+            setFemaleDemoVideoKey(key);
+            setPreviewFemaleVideo(url);
+          } else if (kind === "thumb") {
+            setFemaleThumbnailKey(key);
+            setPreviewFemaleThumb(url);
+          } else {
+            setFemalePosterKey(key);
+          }
+        } else {
+          if (kind === "video_webm") {
+            setDemoVideoWebmKey(key);
+            if (!demoVideoKey) setPreviewMaleVideo(url);
+          } else if (kind === "video_mp4") {
+            setDemoVideoKey(key);
+            setPreviewMaleVideo(url);
+          } else if (kind === "thumb") {
+            setThumbnailKey(key);
+            setPreviewMaleThumb(url);
+          } else {
+            setPosterKey(key);
+          }
+        }
+      };
 
       if (assetType === "demo_webm") {
-        setDemoVideoWebmKey(presigned.objectKey);
-        if (!demoVideoKey) setPreviewVideoUrl(presigned.cdnUrl);
+        assignKeys("video_webm", presigned.objectKey, presigned.cdnUrl);
       } else if (slot === "video") {
-        setDemoVideoKey(presigned.objectKey);
-        setPreviewVideoUrl(presigned.cdnUrl);
+        assignKeys("video_mp4", presigned.objectKey, presigned.cdnUrl);
       } else if (slot === "thumb") {
-        setThumbnailKey(presigned.objectKey);
-        setPreviewThumbUrl(presigned.cdnUrl);
+        assignKeys("thumb", presigned.objectKey, presigned.cdnUrl);
       } else {
-        setPosterKey(presigned.objectKey);
+        assignKeys("poster", presigned.objectKey, presigned.cdnUrl);
       }
 
-      setUploadStatus(`Uploaded to S3 & live on CDN: ${presigned.objectKey} (click Save Exercise to persist).`);
+      // Auto-scrape 1st frame as Thumbnail & Poster when uploading an MP4/WebM video
+      let thumbNote = "";
+      if (slot === "video" && autoCaptureThumb && assetType !== "demo_gif") {
+        const frame = await captureFirstFrameBlob(file);
+        if (frame) {
+          const thumbRes = await presignAndPut({
+            exerciseSlug: effectiveSlug,
+            version,
+            gender,
+            assetType: frame.ext === "webp" ? "thumb_webp" : "thumb_png",
+            contentType: frame.contentType,
+            body: frame.blob,
+          });
+          assignKeys("thumb", thumbRes.objectKey, thumbRes.cdnUrl);
+          assignKeys("poster", thumbRes.objectKey, thumbRes.cdnUrl);
+          thumbNote = " + auto-captured 1st frame thumbnail!";
+        }
+      }
+
+      setUploadStatus(
+        `Uploaded ${gender === "female" ? "Female" : "Male"} asset (${presigned.objectKey})${thumbNote} Click Save Exercise to persist.`
+      );
     } catch (err) {
       setFormError((err as Error).message);
     } finally {
@@ -251,6 +457,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
         posterKey: posterKey.trim() || null,
         demoVideoKey: demoVideoKey.trim() || null,
         demoVideoWebmKey: demoVideoWebmKey.trim() || null,
+        femaleThumbnailKey: femaleThumbnailKey.trim() || null,
+        femalePosterKey: femalePosterKey.trim() || null,
+        femaleDemoVideoKey: femaleDemoVideoKey.trim() || null,
+        femaleDemoVideoWebmKey: femaleDemoVideoWebmKey.trim() || null,
         youtubeUrl: youtubeUrl.trim() || null,
         instructions: instructions.trim() || null,
         isPublished,
@@ -318,13 +528,25 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
     );
   });
 
+  // Active tab media fields
+  const activeVideoKey = mediaGender === "female" ? femaleDemoVideoKey : demoVideoKey;
+  const setActiveVideoKey = mediaGender === "female" ? setFemaleDemoVideoKey : setDemoVideoKey;
+  const activeThumbKey = mediaGender === "female" ? femaleThumbnailKey : thumbnailKey;
+  const setActiveThumbKey = mediaGender === "female" ? setFemaleThumbnailKey : setThumbnailKey;
+  const activePosterKey = mediaGender === "female" ? femalePosterKey : posterKey;
+  const setActivePosterKey = mediaGender === "female" ? setFemalePosterKey : setPosterKey;
+  const activeWebmKey = mediaGender === "female" ? femaleDemoVideoWebmKey : demoVideoWebmKey;
+  const setActiveWebmKey = mediaGender === "female" ? setFemaleDemoVideoWebmKey : setDemoVideoWebmKey;
+  const activePreviewVideo = mediaGender === "female" ? previewFemaleVideo : previewMaleVideo;
+  const activePreviewThumb = mediaGender === "female" ? previewFemaleThumb : previewMaleThumb;
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold tracking-tight">Global Exercise Library</h2>
           <p className="text-sm text-on-surface-secondary">
-            Shared exercises, CDN animation keys, and default YouTube technique demos available to every trainer.
+            Shared exercises, Male/Female CloudFront animations, auto-captured thumbnails, and YouTube technique demos.
           </p>
         </div>
         <button
@@ -387,6 +609,8 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                 <div className="w-16 h-16 rounded-2xl bg-surface-media-stage shrink-0 overflow-hidden flex items-center justify-center border border-outline-subtle">
                   {ex.thumbnailUrl ? (
                     <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain p-1" />
+                  ) : ex.femaleThumbnailUrl ? (
+                    <img src={ex.femaleThumbnailUrl} alt={ex.name} className="w-full h-full object-contain p-1" />
                   ) : ex.youtubeThumbUrl ? (
                     <img src={ex.youtubeThumbUrl} alt={ex.name} className="w-full h-full object-cover" />
                   ) : (
@@ -421,22 +645,25 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                       : "bg-surface-card-elevated text-on-surface-muted"
                   }`}
                 >
-                  <Icon name="animation" size={13} />
-                  <span>{ex.demo_video_key ? "CDN Animation" : "No CDN Anim"}</span>
+                  <Icon name="male" size={13} />
+                  <span>{ex.demo_video_key ? "Male Video" : "No Male"}</span>
                 </span>
                 <span
                   className={`px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 ${
-                    ex.youtube_video_id
-                      ? "bg-info/15 text-info"
+                    ex.female_demo_video_key
+                      ? "bg-primary-tint text-primary"
                       : "bg-surface-card-elevated text-on-surface-muted"
                   }`}
                 >
-                  <Icon name="smart_display" size={13} />
-                  <span>{ex.youtube_video_id ? "YouTube Demo" : "No YouTube"}</span>
+                  <Icon name="female" size={13} />
+                  <span>{ex.female_demo_video_key ? "Female Video" : "No Female"}</span>
                 </span>
-                <span className="ml-auto font-mono text-[10px] text-on-surface-muted">
-                  {ex.default_metrics.join(" / ")}
-                </span>
+                {ex.youtube_video_id && (
+                  <span className="px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 bg-info/15 text-info">
+                    <Icon name="smart_display" size={13} />
+                    <span>YT</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-outline-subtle">
@@ -584,91 +811,198 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
             </div>
           </div>
 
+          {/* Media Section with Male (Default) / Female Tabs */}
           <div className="border-t border-outline-subtle pt-3 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
-                Media: AWS S3 / CloudFront CDN &amp; YouTube
+                Animations (AWS S3 / CloudFront CDN)
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="h-8 px-3.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                  <Icon name="video_call" size={16} />
-                  <span>{uploadingSlot === "video" ? "Uploading Video…" : "Upload MP4 / WebM"}</span>
+
+              {/* Male / Female Segmented Switch */}
+              <div className="inline-flex rounded-full bg-surface-input p-1 border border-outline-subtle">
+                <button
+                  type="button"
+                  onClick={() => setMediaGender("male")}
+                  className={`h-7 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    mediaGender === "male"
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  <Icon name="male" size={14} />
+                  <span>Male (Default)</span>
+                  {demoVideoKey && <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMediaGender("female")}
+                  className={`h-7 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    mediaGender === "female"
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  <Icon name="female" size={14} />
+                  <span>Female</span>
+                  {femaleDemoVideoKey && <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80" />}
+                </button>
+              </div>
+            </div>
+
+            {/* One-Click Upload Bar for Active Gender Tab */}
+            <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Icon name="video_call" size={16} />
+                    <span>
+                      {uploadingSlot === "video"
+                        ? "Uploading & Capturing Frame…"
+                        : `Upload ${mediaGender === "female" ? "Female" : "Male"} MP4`}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".mp4,.m4v,.webm,.gif,video/mp4,video/webm,video/*,image/gif"
+                      onChange={(e) => void handleS3Upload("video", e)}
+                      disabled={uploadingSlot !== null}
+                      className="sr-only"
+                    />
+                  </label>
+                  <label className="h-9 px-3.5 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Icon name="image" size={15} />
+                    <span>{uploadingSlot === "thumb" ? "Uploading…" : "Custom Thumbnail"}</span>
+                    <input
+                      type="file"
+                      accept=".webp,.png,.jpg,.jpeg,image/*"
+                      onChange={(e) => void handleS3Upload("thumb", e)}
+                      disabled={uploadingSlot !== null}
+                      className="sr-only"
+                    />
+                  </label>
+                  <label className="h-9 px-3 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                    <Icon name="photo" size={15} />
+                    <span>{uploadingSlot === "poster" ? "Uploading…" : "Poster"}</span>
+                    <input
+                      type="file"
+                      accept=".webp,.png,.jpg,.jpeg,image/*"
+                      onChange={(e) => void handleS3Upload("poster", e)}
+                      disabled={uploadingSlot !== null}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-on-surface-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoCaptureThumb}
+                  onChange={(e) => setAutoCaptureThumb(e.target.checked)}
+                  className="rounded border-outline bg-surface-input"
+                />
+                <span>Automatically capture 1st frame of MP4/WebM as Thumbnail &amp; Poster</span>
+              </label>
+
+              {uploadStatus && (
+                <div className="p-2.5 rounded-xl bg-success-tint border border-success/30 text-success text-xs">
+                  {uploadStatus}
+                </div>
+              )}
+
+              {(activePreviewVideo || activePreviewThumb) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {activePreviewVideo && (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                        {mediaGender === "female" ? "Female" : "Male"} CloudFront Preview
+                      </span>
+                      <div className="rounded-xl overflow-hidden bg-surface-media-stage aspect-video flex items-center justify-center">
+                        {activePreviewVideo.endsWith(".gif") ? (
+                          <img src={activePreviewVideo} alt={name} className="w-full h-full object-contain" />
+                        ) : (
+                          <video
+                            key={activePreviewVideo}
+                            src={activePreviewVideo}
+                            autoPlay
+                            loop
+                            muted
+                            playsInline
+                            controls
+                            className="w-full h-full object-contain"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {activePreviewThumb && (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                        {mediaGender === "female" ? "Female" : "Male"} Thumbnail
+                      </span>
+                      <div className="rounded-xl overflow-hidden bg-surface-media-stage aspect-video flex items-center justify-center p-2">
+                        <img
+                          src={activePreviewThumb}
+                          alt={name}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">
+                    {mediaGender === "female" ? "Female" : "Male"} Animation Key
+                  </span>
                   <input
-                    type="file"
-                    accept="video/mp4,video/webm,image/gif"
-                    onChange={(e) => void handleS3Upload("video", e)}
-                    disabled={uploadingSlot !== null}
-                    className="sr-only"
+                    placeholder={
+                      mediaGender === "female"
+                        ? "exercises/back-squat/female/v1/demo.mp4"
+                        : "exercises/back-squat/v1/demo.mp4"
+                    }
+                    value={activeVideoKey}
+                    onChange={(e) => setActiveVideoKey(e.target.value)}
+                    className="h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
                   />
                 </label>
-                <label className="h-8 px-3.5 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                  <Icon name="image" size={15} />
-                  <span>{uploadingSlot === "thumb" ? "Uploading…" : "Upload Thumbnail"}</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">
+                    {mediaGender === "female" ? "Female" : "Male"} Thumbnail Key
+                  </span>
                   <input
-                    type="file"
-                    accept="image/webp,image/png,image/jpeg"
-                    onChange={(e) => void handleS3Upload("thumb", e)}
-                    disabled={uploadingSlot !== null}
-                    className="sr-only"
+                    placeholder={
+                      mediaGender === "female"
+                        ? "exercises/back-squat/female/v1/thumb.webp"
+                        : "exercises/back-squat/v1/thumb.webp"
+                    }
+                    value={activeThumbKey}
+                    onChange={(e) => setActiveThumbKey(e.target.value)}
+                    className="h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
                   />
                 </label>
-                <label className="h-8 px-3 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                  <Icon name="photo" size={15} />
-                  <span>{uploadingSlot === "poster" ? "Uploading…" : "Poster"}</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">Poster Key (optional)</span>
                   <input
-                    type="file"
-                    accept="image/webp,image/png,image/jpeg"
-                    onChange={(e) => void handleS3Upload("poster", e)}
-                    disabled={uploadingSlot !== null}
-                    className="sr-only"
+                    value={activePosterKey}
+                    onChange={(e) => setActivePosterKey(e.target.value)}
+                    className="h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">WebM Key (optional)</span>
+                  <input
+                    value={activeWebmKey}
+                    onChange={(e) => setActiveWebmKey(e.target.value)}
+                    className="h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
                   />
                 </label>
               </div>
             </div>
-
-            {uploadStatus && (
-              <div className="p-2.5 rounded-xl bg-success-tint border border-success/30 text-success text-xs">
-                {uploadStatus}
-              </div>
-            )}
-
-            {(previewVideoUrl || previewThumbUrl) && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-surface-card-elevated border border-outline-subtle">
-                {previewVideoUrl && (
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                      CloudFront Video Preview
-                    </span>
-                    <div className="rounded-xl overflow-hidden bg-surface-media-stage aspect-video flex items-center justify-center">
-                      {previewVideoUrl.endsWith(".gif") ? (
-                        <img src={previewVideoUrl} alt={name} className="w-full h-full object-contain" />
-                      ) : (
-                        <video
-                          key={previewVideoUrl}
-                          src={previewVideoUrl}
-                          autoPlay
-                          loop
-                          muted
-                          playsInline
-                          controls
-                          className="w-full h-full object-contain"
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
-                {previewThumbUrl && (
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                      Thumbnail Preview
-                    </span>
-                    <div className="rounded-xl overflow-hidden bg-surface-media-stage aspect-video flex items-center justify-center p-2">
-                      <img src={previewThumbUrl} alt={name} className="max-h-full max-w-full object-contain" />
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
 
             <label className="flex flex-col gap-1">
               <span className="text-xs font-medium text-on-surface-secondary">
@@ -681,52 +1015,6 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                 className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
               />
             </label>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-on-surface-secondary">
-                  CDN Animation MP4 Key
-                </span>
-                <input
-                  placeholder="exercises/back-squat/v1/demo.mp4"
-                  value={demoVideoKey}
-                  onChange={(e) => setDemoVideoKey(e.target.value)}
-                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-on-surface-secondary">
-                  CDN Thumbnail Key
-                </span>
-                <input
-                  placeholder="exercises/back-squat/v1/thumb.webp"
-                  value={thumbnailKey}
-                  onChange={(e) => setThumbnailKey(e.target.value)}
-                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-on-surface-secondary">CDN Poster Key (optional)</span>
-                <input
-                  placeholder="exercises/back-squat/v1/poster.webp"
-                  value={posterKey}
-                  onChange={(e) => setPosterKey(e.target.value)}
-                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-on-surface-secondary">CDN WebM Key (optional)</span>
-                <input
-                  placeholder="exercises/back-squat/v1/demo.webm"
-                  value={demoVideoWebmKey}
-                  onChange={(e) => setDemoVideoWebmKey(e.target.value)}
-                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 font-mono text-xs"
-                />
-              </label>
-            </div>
           </div>
 
           <label className="flex flex-col gap-1">

@@ -29,6 +29,7 @@ import { invalidateTenantCache } from "../middleware/tenant.js";
 const UploadUrlSchema = z.object({
   exerciseSlug: z.string().trim().min(2).max(80).regex(/^[a-z0-9-]+$/),
   version: z.string().trim().regex(/^v\d+$/).default("v1"),
+  gender: z.enum(["male", "female"]).default("male"),
   assetType: z.enum([
     "thumb",
     "thumb_webp",
@@ -75,6 +76,10 @@ function enrichExerciseRow(r: Record<string, unknown>) {
     posterUrl: resolveCdnUrl((r.poster_key as string | null) ?? null),
     demoVideoUrl: resolveCdnUrl((r.demo_video_key as string | null) ?? null),
     demoVideoWebmUrl: resolveCdnUrl((r.demo_video_webm_key as string | null) ?? null),
+    femaleThumbnailUrl: resolveCdnUrl((r.female_thumbnail_key as string | null) ?? null),
+    femalePosterUrl: resolveCdnUrl((r.female_poster_key as string | null) ?? null),
+    femaleDemoVideoUrl: resolveCdnUrl((r.female_demo_video_key as string | null) ?? null),
+    femaleDemoVideoWebmUrl: resolveCdnUrl((r.female_demo_video_webm_key as string | null) ?? null),
     youtubeEmbedUrl: ytId ? buildYouTubeEmbedUrl(ytId, ytStart) : null,
     youtubeThumbUrl: ytId ? buildYouTubeThumbnailUrl(ytId) : null,
   };
@@ -591,8 +596,9 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
           `INSERT INTO exercises (
              trainer_id, slug, name, category, primary_muscles, secondary_muscles,
              equipment, thumbnail_key, poster_key, demo_video_key, demo_video_webm_key,
+             female_thumbnail_key, female_poster_key, female_demo_video_key, female_demo_video_webm_key,
              youtube_video_id, youtube_start_sec, instructions, default_metrics, is_published
-           ) VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+           ) VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
            RETURNING *`,
           [
             slug,
@@ -605,6 +611,10 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
             d.posterKey || null,
             d.demoVideoKey || null,
             d.demoVideoWebmKey || null,
+            d.femaleThumbnailKey || null,
+            d.femalePosterKey || null,
+            d.femaleDemoVideoKey || null,
+            d.femaleDemoVideoWebmKey || null,
             yt?.videoId ?? null,
             yt?.startSec ?? null,
             d.instructions ?? null,
@@ -659,11 +669,15 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
                  poster_key = CASE WHEN $11::boolean THEN $12 ELSE poster_key END,
                  demo_video_key = CASE WHEN $13::boolean THEN $14 ELSE demo_video_key END,
                  demo_video_webm_key = CASE WHEN $15::boolean THEN $16 ELSE demo_video_webm_key END,
-                 youtube_video_id = CASE WHEN $17::boolean THEN $18 ELSE youtube_video_id END,
-                 youtube_start_sec = CASE WHEN $17::boolean THEN $19 ELSE youtube_start_sec END,
-                 instructions = CASE WHEN $20::boolean THEN $21 ELSE instructions END,
-                 default_metrics = COALESCE($22, default_metrics),
-                 is_published = COALESCE($23, is_published)
+                 female_thumbnail_key = CASE WHEN $17::boolean THEN $18 ELSE female_thumbnail_key END,
+                 female_poster_key = CASE WHEN $19::boolean THEN $20 ELSE female_poster_key END,
+                 female_demo_video_key = CASE WHEN $21::boolean THEN $22 ELSE female_demo_video_key END,
+                 female_demo_video_webm_key = CASE WHEN $23::boolean THEN $24 ELSE female_demo_video_webm_key END,
+                 youtube_video_id = CASE WHEN $25::boolean THEN $26 ELSE youtube_video_id END,
+                 youtube_start_sec = CASE WHEN $25::boolean THEN $27 ELSE youtube_start_sec END,
+                 instructions = CASE WHEN $28::boolean THEN $29 ELSE instructions END,
+                 default_metrics = COALESCE($30, default_metrics),
+                 is_published = COALESCE($31, is_published)
              WHERE id = $1 AND trainer_id IS NULL
              RETURNING *`,
             [
@@ -683,6 +697,14 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
               d.demoVideoKey || null,
               d.demoVideoWebmKey !== undefined,
               d.demoVideoWebmKey || null,
+              d.femaleThumbnailKey !== undefined,
+              d.femaleThumbnailKey || null,
+              d.femalePosterKey !== undefined,
+              d.femalePosterKey || null,
+              d.femaleDemoVideoKey !== undefined,
+              d.femaleDemoVideoKey || null,
+              d.femaleDemoVideoWebmKey !== undefined,
+              d.femaleDemoVideoWebmKey || null,
               ytProvided,
               ytId,
               ytStart,
@@ -737,9 +759,12 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid upload request", details: parsed.error.flatten() });
     }
-    const { exerciseSlug, version, assetType } = parsed.data;
+    const { exerciseSlug, version, gender, assetType } = parsed.data;
     const asset = ASSET_MAP[assetType];
-    const objectKey = `exercises/${exerciseSlug}/${version}/${asset.filename}`;
+    const objectKey =
+      gender === "female"
+        ? `exercises/${exerciseSlug}/female/${version}/${asset.filename}`
+        : `exercises/${exerciseSlug}/${version}/${asset.filename}`;
     try {
       const presigned = await createExerciseMediaUploadUrl({
         objectKey,
