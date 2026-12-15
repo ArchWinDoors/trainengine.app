@@ -377,13 +377,41 @@ export async function downloadVeoVideoBuffer(result: VeoPollResult): Promise<Buf
   return Buffer.from(await res.arrayBuffer());
 }
 
+/**
+ * Expands common strength-training shorthand (especially "DB" -> "Dumbbell")
+ * so video models render the exact equipment instead of guessing abbreviations.
+ */
+export function expandExercisePromptName(name: string): string {
+  return name
+    .replace(/\bDBs\b/gi, "Dumbbells")
+    .replace(/\bDB\b/gi, "Dumbbell")
+    .replace(/\bBB\b/gi, "Barbell")
+    .replace(/\bKB\b/gi, "Kettlebell")
+    .replace(/\bRDL\b/gi, "Romanian Deadlift")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function renderAnimationPrompt(
   template: string,
   vars: { exerciseName: string; equipment?: string | null; instructions?: string | null; gender: "male" | "female" }
 ): string {
-  return template
-    .replace(/\{\{\s*exerciseName\s*\}\}/gi, vars.exerciseName)
-    .replace(/\{\{\s*equipment\s*\}\}/gi, vars.equipment || "bodyweight")
-    .replace(/\{\{\s*instructions\s*\}\}/gi, vars.instructions || "")
-    .replace(/\{\{\s*gender\s*\}\}/gi, vars.gender);
+  const expandedName = expandExercisePromptName(vars.exerciseName);
+  const expandedEquipment = vars.equipment ? expandExercisePromptName(vars.equipment) : "bodyweight";
+  const cleanInstructions = (vars.instructions || "").replace(/\s+/g, " ").trim();
+  const hasInstructionsPlaceholder = /\{\{\s*instructions\s*\}\}/i.test(template);
+
+  let rendered = template
+    .replace(/\{\{\s*exerciseName\s*\}\}/gi, expandedName)
+    .replace(/\{\{\s*equipment\s*\}\}/gi, expandedEquipment)
+    .replace(/\{\{\s*instructions\s*\}\}/gi, cleanInstructions)
+    .replace(/\{\{\s*gender\s*\}\}/gi, vars.gender)
+    .trim();
+
+  if (!hasInstructionsPlaceholder && cleanInstructions) {
+    const snippet = cleanInstructions.slice(0, 450);
+    rendered = `${rendered}\n\nMovement execution details: ${snippet}`;
+  }
+
+  return rendered;
 }

@@ -10,6 +10,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "db:import-ivy": "tsx src/db/importIvyProgram.ts",
+    "ai:generate-demos": "tsx src/db/generateExerciseDemos.ts",
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
