@@ -25,6 +25,7 @@ interface SectionExerciseDef {
 interface PlanDef {
   title: string;
   workoutNotes: string;
+  defaultScheduleDays?: number[]; // 1=Mon .. 7=Sun
   sections: Array<{
     title: string;
     sectionType: "regular" | "superset" | "circuit";
@@ -357,9 +358,75 @@ const BIKE_COOLDOWN_SECTION = {
   ],
 };
 
+const MOBILITY_WARMUP_SECTION = {
+  title: "Mobility Warmup",
+  sectionType: "regular" as const,
+  sectionNotes:
+    "Work through top to bottom (~8-10 min). Gentle, pain-free range only, especially with your back. No heavy weights needed.",
+  exercises: [
+    {
+      exerciseName: "90/90 Breathing (feet on wall)",
+      prescribedSets: 2,
+      repRangeLabel: "5 slow breaths",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "Ribs down, long exhale.",
+    },
+    {
+      exerciseName: "Cat-Cow (gentle)",
+      prescribedSets: 2,
+      repRangeLabel: "6-8 slow",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "Small range, stop before back or leg pain.",
+    },
+    {
+      exerciseName: "Open Book (thoracic rotation, side-lying)",
+      prescribedSets: 2,
+      repRangeLabel: "6-8 /side",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "Knees stacked, rotate from upper back, hips stay still.",
+    },
+    {
+      exerciseName: "Hip 90/90 Switches",
+      prescribedSets: 2,
+      repRangeLabel: "6-8 total",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "Sit tall, move slowly side to side. Hands behind for support if needed.",
+    },
+    {
+      exerciseName: "Ankle Rocks (knee to wall)",
+      prescribedSets: 2,
+      repRangeLabel: "8-10 /side",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "Heel stays down, knee tracks over toes.",
+    },
+    {
+      exerciseName: "Glute Bridge (bent knees)",
+      prescribedSets: 2,
+      repRangeLabel: "10 reps",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "2s squeeze. Wake glutes up before squats, no back arch.",
+    },
+    {
+      exerciseName: "Bodyweight Squat to Chair",
+      prescribedSets: 2,
+      repRangeLabel: "6-8 reps",
+      restSeconds: 30,
+      trackingColumns: ["reps"] as Array<"reps">,
+      coachCue: "Sit back to touch chair, stand tall. Knees track over toes.",
+    },
+  ],
+};
+
 const PLANS: PlanDef[] = [
   {
     title: "Session 1 — Push (Ivy At Home Program)",
+    defaultScheduleDays: [1],
     workoutNotes:
       "RIR = Reps In Reserve: stop the set with the target number of good reps still left in you.\n8-Week Progression: Wk 1 (2 sets, RIR 2-3) · Wk 2 (2 sets, RIR 2) · Wk 3 (3 sets, RIR 2) · Wk 4 (3 sets, RIR 1-2) · Wk 5 DELOAD (2 sets, RIR 3-4) · Wk 6 (3 sets, RIR 1-2) · Wk 7-8 (3 sets, RIR 1).\nAdd 1-2.5 kg upper body once you hit the top of the rep range on all sets at/below target RIR.",
     sections: [
@@ -412,6 +479,7 @@ const PLANS: PlanDef[] = [
   },
   {
     title: "Session 2 — Pull (Ivy At Home Program)",
+    defaultScheduleDays: [2],
     workoutNotes:
       "RIR = Reps In Reserve. Lower back / sciatica note: NO straight-leg hinge movements — use DB Hip Thrust (bent knees) instead.\n8-Week Progression: Wk 1-2 (2 sets, RIR 2-3 → 2) · Wk 3-4 (3 sets, RIR 2 → 1-2) · Wk 5 DELOAD (2 sets, RIR 3-4) · Wk 6-8 (3 sets, RIR 1-2 → 1).",
     sections: [
@@ -464,73 +532,11 @@ const PLANS: PlanDef[] = [
   },
   {
     title: "Session 3 — Lower Body (Ivy At Home Program)",
+    defaultScheduleDays: [4],
     workoutNotes:
       "Knee tracking and control on calf raises and squats. Back/sciatica rule: NO straight-leg hinge movements.\nStart with the 8-10 minute Mobility Warmup (gentle, pain-free range only). Stop anything that sends pain down the leg or causes numbness/tingling.",
     sections: [
-      {
-        title: "Mobility Warmup",
-        sectionType: "regular",
-        sectionNotes:
-          "Work through top to bottom (~8-10 min). Gentle, pain-free range only, especially with your back. No heavy weights needed.",
-        exercises: [
-          {
-            exerciseName: "90/90 Breathing (feet on wall)",
-            prescribedSets: 2,
-            repRangeLabel: "5 slow breaths",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "Ribs down, long exhale.",
-          },
-          {
-            exerciseName: "Cat-Cow (gentle)",
-            prescribedSets: 2,
-            repRangeLabel: "6-8 slow",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "Small range, stop before back or leg pain.",
-          },
-          {
-            exerciseName: "Open Book (thoracic rotation, side-lying)",
-            prescribedSets: 2,
-            repRangeLabel: "6-8 /side",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "Knees stacked, rotate from upper back, hips stay still.",
-          },
-          {
-            exerciseName: "Hip 90/90 Switches",
-            prescribedSets: 2,
-            repRangeLabel: "6-8 total",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "Sit tall, move slowly side to side. Hands behind for support if needed.",
-          },
-          {
-            exerciseName: "Ankle Rocks (knee to wall)",
-            prescribedSets: 2,
-            repRangeLabel: "8-10 /side",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "Heel stays down, knee tracks over toes.",
-          },
-          {
-            exerciseName: "Glute Bridge (bent knees)",
-            prescribedSets: 2,
-            repRangeLabel: "10 reps",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "2s squeeze. Wake glutes up before squats, no back arch.",
-          },
-          {
-            exerciseName: "Bodyweight Squat to Chair",
-            prescribedSets: 2,
-            repRangeLabel: "6-8 reps",
-            restSeconds: 30,
-            trackingColumns: ["reps"],
-            coachCue: "Sit back to touch chair, stand tall. Knees track over toes.",
-          },
-        ],
-      },
+      MOBILITY_WARMUP_SECTION,
       {
         title: "Workout",
         sectionType: "regular",
@@ -579,6 +585,7 @@ const PLANS: PlanDef[] = [
   },
   {
     title: "Session 4 — Upper Body, Heavy Lifting Day (Ivy At Home Program)",
+    defaultScheduleDays: [5],
     workoutNotes:
       "Heavy lifting day! RIR = Reps In Reserve.\n8-Week Progression: Wk 1-2 (2 sets, RIR 2-3 → 2) · Wk 3-4 (3 sets, RIR 2 → 1-2) · Wk 5 DELOAD (2 sets, RIR 3-4) · Wk 6-8 (3 sets, RIR 1-2 → 1, beat Week 7 on Week 8).",
     sections: [
@@ -631,6 +638,7 @@ const PLANS: PlanDef[] = [
   },
   {
     title: "Session 5 — Foundational Stability + Core (Back-Friendly)",
+    defaultScheduleDays: [3],
     workoutNotes:
       "Lower back pain / possible sciatica: NO straight-leg hinge, NO loaded spinal flexion or twisting.\nPain rule: stop any exercise that sends pain down the leg, causes numbness/tingling, or leaves back worse next day. Tell coach immediately.",
     sections: [
@@ -708,6 +716,13 @@ const PLANS: PlanDef[] = [
         ],
       },
     ],
+  },
+  {
+    title: "Mobility Warmup — Ivy (Lower Body Prep & Off-Days)",
+    defaultScheduleDays: [6],
+    workoutNotes:
+      "Work through the list top to bottom, about 8-10 minutes. Gentle, pain-free range only, especially with your back. Great before Lower Body day or anytime on rest days.\nPain rule: Stop anything that sends pain down the leg or causes numbness/tingling. Tell your coach.",
+    sections: [MOBILITY_WARMUP_SECTION],
   },
 ];
 
@@ -849,8 +864,8 @@ async function run() {
     }
     console.log(`[import-ivy] Exercises ready: ${reusedCount} matched existing library, ${createdExCount} created.`);
 
-    // 3. Upsert all 5 Workout Plans (idempotent by trainer_id + title)
-    const schemaIds: string[] = [];
+    // 3. Upsert all Workout Plans (idempotent by trainer_id + title)
+    const importedPlans: Array<{ schemaId: string; scheduleDays: number[] | null }> = [];
     for (const plan of PLANS) {
       const existPlan = await db.query<{ id: string }>(
         `SELECT id FROM workout_schemas WHERE trainer_id = $1 AND title = $2 LIMIT 1`,
@@ -908,7 +923,7 @@ async function run() {
           );
         }
       }
-      schemaIds.push(schemaId);
+      importedPlans.push({ schemaId, scheduleDays: plan.defaultScheduleDays ?? null });
       console.log(`[import-ivy] Loaded workout plan: ${plan.title}`);
     }
 
@@ -953,21 +968,23 @@ async function run() {
     const client = clientRes.rows[0];
     if (client) {
       console.log(`[import-ivy] Found client ${client.full_name} (${client.email}) — assigning program…`);
-      for (const [idx, sId] of schemaIds.entries()) {
+      for (const [idx, item] of importedPlans.entries()) {
         const existsAssign = await db.query(
           `SELECT id FROM client_workout_assignments WHERE client_id = $1 AND schema_id = $2 LIMIT 1`,
-          [client.id, sId]
+          [client.id, item.schemaId]
         );
         if (existsAssign.rows[0]) {
           await db.query(
-            `UPDATE client_workout_assignments SET is_active = TRUE, sort_order = $2 WHERE id = $1`,
-            [existsAssign.rows[0].id, idx]
+            `UPDATE client_workout_assignments
+             SET is_active = TRUE, sort_order = $2, schedule_days = COALESCE(schedule_days, $3)
+             WHERE id = $1`,
+            [existsAssign.rows[0].id, idx, item.scheduleDays]
           );
         } else {
           await db.query(
-            `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, sort_order, is_active)
-             VALUES ($1, $2, $3, $4, TRUE)`,
-            [trainer.id, client.id, sId, idx]
+            `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, schedule_days, sort_order, is_active)
+             VALUES ($1, $2, $3, $4, $5, TRUE)`,
+            [trainer.id, client.id, item.schemaId, item.scheduleDays, idx]
           );
         }
       }

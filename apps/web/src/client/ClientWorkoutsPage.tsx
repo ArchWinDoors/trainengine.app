@@ -1,15 +1,31 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
 import { ExerciseDetailModal } from "./ExerciseDetailModal";
 
+const WEEK_DAYS = [
+  { num: 1, label: "Mon" },
+  { num: 2, label: "Tue" },
+  { num: 3, label: "Wed" },
+  { num: 4, label: "Thu" },
+  { num: 5, label: "Fri" },
+  { num: 6, label: "Sat" },
+  { num: 7, label: "Sun" },
+] as const;
+
+function getTodayIsoDow(): number {
+  const d = new Date().getDay();
+  return d === 0 ? 7 : d;
+}
+
 interface AssignedWorkout {
   assignment_id: string;
   schema_id: string;
   title: string;
+  schedule_days?: number[] | null;
   workout_notes: string | null;
   exercise_count: number;
 }
@@ -176,7 +192,10 @@ function playTimerChime() {
 
 export function ClientWorkoutsPage() {
   const navigate = useNavigate();
-  const [selectedSchemaId, setSelectedSchemaId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const [selectedSchemaId, setSelectedSchemaId] = useState<string | null>(() => searchParams.get("schema"));
+  const [selectedDayFilter, setSelectedDayFilter] = useState<number | null>(null);
+  const todayIsoDow = getTodayIsoDow();
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [restSec, setRestSec] = useState<number | null>(null);
@@ -1572,33 +1591,127 @@ export function ClientWorkoutsPage() {
           </div>
         </div>
       ) : (
-        /* Assigned Workouts Directory */
+        /* Assigned Workouts Directory + Weekly Planner Strip */
         <>
-          <h1 className="text-2xl font-bold tracking-tight">Workouts</h1>
-          <div className="flex flex-col gap-3">
-            {(listData?.workouts ?? []).map((w) => (
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-2xl font-bold tracking-tight">Workouts</h1>
+            {selectedDayFilter !== null && (
               <button
-                key={w.assignment_id}
                 type="button"
-                onClick={() => setSelectedSchemaId(w.schema_id)}
-                className="text-left rounded-3xl overflow-hidden bg-surface-card border border-outline-subtle hover:border-primary-border transition-colors cursor-pointer"
+                onClick={() => setSelectedDayFilter(null)}
+                className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
               >
-                <div className="bg-gradient-to-r from-primary-tint to-surface-card-elevated p-5 flex items-center justify-between gap-4">
-                  <div>
-                    <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold uppercase tracking-wider mb-2">
-                      {w.exercise_count} EXERCISES
-                    </span>
-                    <h2 className="text-lg font-bold">{w.title}</h2>
-                    {w.workout_notes && (
-                      <p className="text-xs text-on-surface-secondary mt-1 line-clamp-2">{w.workout_notes}</p>
-                    )}
-                  </div>
-                  <span className="w-11 h-11 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
-                    <Icon name="play_arrow" size={24} filled />
-                  </span>
-                </div>
+                Show All Plans
               </button>
-            ))}
+            )}
+          </div>
+
+          {/* Mon–Sun Weekly Schedule Strip */}
+          {(listData?.workouts ?? []).some((w) => (w.schedule_days?.length ?? 0) > 0) && (
+            <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-3.5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                  Weekly Schedule
+                </span>
+                <span className="text-[11px] text-primary font-semibold">
+                  {selectedDayFilter
+                    ? `${WEEK_DAYS.find((d) => d.num === selectedDayFilter)?.label}`
+                    : `Today: ${WEEK_DAYS.find((d) => d.num === todayIsoDow)?.label}`}
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {WEEK_DAYS.map((day) => {
+                  const scheduledCount = (listData?.workouts ?? []).filter((w) =>
+                    (w.schedule_days ?? []).includes(day.num)
+                  ).length;
+                  const isToday = day.num === todayIsoDow;
+                  const isSelected = selectedDayFilter === day.num;
+                  return (
+                    <button
+                      key={day.num}
+                      type="button"
+                      onClick={() => setSelectedDayFilter((cur) => (cur === day.num ? null : day.num))}
+                      className={`py-2 px-1 rounded-xl border flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                        isSelected
+                          ? "bg-primary text-on-primary border-primary"
+                          : isToday
+                            ? "bg-primary-tint/60 border-primary-border text-primary"
+                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:border-primary/50"
+                      }`}
+                    >
+                      <span className="text-[11px] font-bold">{day.label}</span>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          scheduledCount > 0
+                            ? isSelected
+                              ? "bg-on-primary"
+                              : "bg-primary"
+                            : "bg-transparent"
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          <div className="flex flex-col gap-3">
+            {(listData?.workouts ?? [])
+              .filter((w) =>
+                selectedDayFilter === null ? true : (w.schedule_days ?? []).includes(selectedDayFilter)
+              )
+              .map((w) => {
+                const days = w.schedule_days ?? [];
+                const isScheduledToday = days.includes(todayIsoDow);
+                return (
+                  <button
+                    key={w.assignment_id}
+                    type="button"
+                    onClick={() => setSelectedSchemaId(w.schema_id)}
+                    className={`text-left rounded-3xl overflow-hidden bg-surface-card border transition-colors cursor-pointer ${
+                      isScheduledToday
+                        ? "border-primary-border hover:border-primary"
+                        : "border-outline-subtle hover:border-primary-border"
+                    }`}
+                  >
+                    <div className="bg-gradient-to-r from-primary-tint to-surface-card-elevated p-5 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                          <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold uppercase tracking-wider">
+                            {w.exercise_count} EXERCISES
+                          </span>
+                          {isScheduledToday && (
+                            <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary text-on-primary text-[11px] font-bold uppercase tracking-wider">
+                              Today
+                            </span>
+                          )}
+                          {days.length > 0 && (
+                            <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-outline-subtle text-on-surface-secondary text-[11px] font-medium">
+                              {days.map((d) => WEEK_DAYS.find((x) => x.num === d)?.label).filter(Boolean).join(" · ")}
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="text-lg font-bold">{w.title}</h2>
+                        {w.workout_notes && (
+                          <p className="text-xs text-on-surface-secondary mt-1 line-clamp-2">{w.workout_notes}</p>
+                        )}
+                      </div>
+                      <span className="w-11 h-11 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+                        <Icon name="play_arrow" size={24} filled />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            {selectedDayFilter !== null &&
+              (listData?.workouts ?? []).filter((w) => (w.schedule_days ?? []).includes(selectedDayFilter)).length ===
+                0 && (
+                <div className="bg-surface-card border border-outline-subtle rounded-2xl p-6 text-center text-sm text-on-surface-muted">
+                  Rest day! No workouts scheduled on{" "}
+                  <strong>{WEEK_DAYS.find((d) => d.num === selectedDayFilter)?.label}</strong>.
+                </div>
+              )}
             {(listData?.workouts.length ?? 0) === 0 && (
               <div className="bg-surface-card border border-outline-subtle rounded-2xl p-8 text-center text-sm text-on-surface-muted">
                 No workouts assigned yet. Your coach will publish your program here shortly.

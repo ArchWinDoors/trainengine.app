@@ -4,6 +4,16 @@ import { Link, useParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { apiFetch } from "../lib/api";
 
+const WEEK_DAYS = [
+  { num: 1, short: "M", label: "Mon" },
+  { num: 2, short: "T", label: "Tue" },
+  { num: 3, short: "W", label: "Wed" },
+  { num: 4, short: "T", label: "Thu" },
+  { num: 5, short: "F", label: "Fri" },
+  { num: 6, short: "S", label: "Sat" },
+  { num: 7, short: "S", label: "Sun" },
+] as const;
+
 interface Client360Response {
   client: {
     id: string;
@@ -11,7 +21,13 @@ interface Client360Response {
     email: string;
     goal_summary: string | null;
   };
-  assignments: Array<{ id: string; schema_id: string; title: string; is_active: boolean }>;
+  assignments: Array<{
+    id: string;
+    schema_id: string;
+    title: string;
+    schedule_days: number[] | null;
+    is_active: boolean;
+  }>;
   checkinAssignments?: Array<{ id: string; template_id: string; cadence: string; title: string }>;
   recentSessions: Array<{ id: string; routine_title: string; status: string; started_at: string; duration_seconds: number | null }>;
   habits: Array<{ id: string; title: string; target_value: string; unit: string; completed_last_7d: number }>;
@@ -45,6 +61,7 @@ export function TrainerClient360Page() {
   const [habitTarget, setHabitTarget] = useState("10");
   const [habitUnit, setHabitUnit] = useState("min");
   const [selectedSchemaId, setSelectedSchemaId] = useState("");
+  const [newAssignDays, setNewAssignDays] = useState<number[]>([]);
   const [selectedCheckinId, setSelectedCheckinId] = useState("");
   const [checkinCadence, setCheckinCadence] = useState<"post_workout" | "weekly" | "daily">("post_workout");
 
@@ -93,24 +110,75 @@ export function TrainerClient360Page() {
     },
   });
 
-  const assignSchema = useMutation({
-    mutationFn: () => {
-      const existingIds = (data?.assignments ?? [])
-        .filter((a) => a.is_active)
-        .map((a) => a.schema_id);
-      const unique = Array.from(new Set([...existingIds, selectedSchemaId]));
-      return apiFetch(`/api/trainer/clients/${clientId}/assignments`, {
+  const saveAssignments = useMutation({
+    mutationFn: (
+      nextList: Array<{ schemaId: string; scheduleDays?: number[]; sortOrder: number }>
+    ) =>
+      apiFetch(`/api/trainer/clients/${clientId}/assignments`, {
         method: "PUT",
-        body: JSON.stringify({
-          assignments: unique.map((schemaId, idx) => ({ schemaId, sortOrder: idx })),
-        }),
-      });
-    },
+        body: JSON.stringify({ assignments: nextList }),
+      }),
     onSuccess: () => {
       setSelectedSchemaId("");
+      setNewAssignDays([]);
       qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
     },
   });
+
+  function activeAssignments() {
+    return (data?.assignments ?? []).filter((a) => a.is_active);
+  }
+
+  function handleAssignSchema() {
+    if (!selectedSchemaId) return;
+    const current = activeAssignments();
+    const existingIdx = current.findIndex((a) => a.schema_id === selectedSchemaId);
+    const next = current.map((a, idx) => ({
+      schemaId: a.schema_id,
+      scheduleDays: a.schedule_days ?? undefined,
+      sortOrder: idx,
+    }));
+    if (existingIdx >= 0) {
+      if (newAssignDays.length > 0) {
+        const merged = Array.from(new Set([...(next[existingIdx].scheduleDays ?? []), ...newAssignDays])).sort(
+          (a, b) => a - b
+        );
+        next[existingIdx].scheduleDays = merged;
+      }
+    } else {
+      next.push({
+        schemaId: selectedSchemaId,
+        scheduleDays: newAssignDays.length > 0 ? [...newAssignDays].sort((a, b) => a - b) : undefined,
+        sortOrder: next.length,
+      });
+    }
+    saveAssignments.mutate(next);
+  }
+
+  function toggleAssignmentDay(schemaId: string, dayNum: number) {
+    const current = activeAssignments();
+    const next = current.map((a, idx) => {
+      const days = [...(a.schedule_days ?? [])];
+      if (a.schema_id === schemaId) {
+        const has = days.includes(dayNum);
+        const updated = has ? days.filter((d) => d !== dayNum) : [...days, dayNum].sort((x, y) => x - y);
+        return { schemaId: a.schema_id, scheduleDays: updated.length ? updated : undefined, sortOrder: idx };
+      }
+      return { schemaId: a.schema_id, scheduleDays: days.length ? days : undefined, sortOrder: idx };
+    });
+    saveAssignments.mutate(next);
+  }
+
+  function removeAssignment(schemaId: string) {
+    const remaining = activeAssignments()
+      .filter((a) => a.schema_id !== schemaId)
+      .map((a, idx) => ({
+        schemaId: a.schema_id,
+        scheduleDays: a.schedule_days?.length ? a.schedule_days : undefined,
+        sortOrder: idx,
+      }));
+    saveAssignments.mutate(remaining);
+  }
 
   const assignCheckin = useMutation({
     mutationFn: () =>
@@ -159,38 +227,157 @@ export function TrainerClient360Page() {
         {/* Left 8 cols: Assigned Programs, Habits & Sessions */}
         <div className="lg:col-span-8 flex flex-col gap-5">
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
-            <h2 className="text-lg font-semibold">Assigned Workout Plans</h2>
-            <div className="flex flex-wrap gap-2">
-              {data.assignments.filter((a) => a.is_active).map((a) => (
-                <span
-                  key={a.id}
-                  className="px-3.5 py-1.5 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold"
-                >
-                  {a.title}
-                </span>
-              ))}
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold">Weekly Workout Planner</h2>
+                <p className="text-xs text-on-surface-secondary">
+                  Assign workout plans and toggle Mon–Sun schedule days for {data.client.full_name}.
+                </p>
+              </div>
+              <span className="text-xs text-on-surface-muted tabular-nums">
+                {activeAssignments().length} plans
+              </span>
             </div>
-            <div className="flex gap-2">
-              <select
-                value={selectedSchemaId}
-                onChange={(e) => setSelectedSchemaId(e.target.value)}
-                className="flex-1 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
-              >
-                <option value="">Select a workout plan to assign…</option>
-                {(schemasData?.schemas ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={!selectedSchemaId}
-                onClick={() => assignSchema.mutate()}
-                className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
-              >
-                Assign
-              </button>
+
+            {/* Mon–Sun Visual Weekly Schedule Strip */}
+            <div className="grid grid-cols-7 gap-1.5">
+              {WEEK_DAYS.map((day) => {
+                const dayPlans = activeAssignments().filter((a) => (a.schedule_days ?? []).includes(day.num));
+                return (
+                  <div
+                    key={day.num}
+                    className={`rounded-xl p-2 border flex flex-col gap-1 min-h-[76px] ${
+                      dayPlans.length > 0
+                        ? "bg-primary-tint/35 border-primary-border"
+                        : "bg-surface-card-elevated/60 border-outline-subtle"
+                    }`}
+                  >
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider ${
+                        dayPlans.length > 0 ? "text-primary" : "text-on-surface-muted"
+                      }`}
+                    >
+                      {day.label}
+                    </span>
+                    {dayPlans.length === 0 ? (
+                      <span className="text-[10px] text-on-surface-muted mt-auto">Rest</span>
+                    ) : (
+                      <div className="flex flex-col gap-1">
+                        {dayPlans.map((p) => (
+                          <span
+                            key={p.id}
+                            title={p.title}
+                            className="text-[10px] leading-tight font-semibold text-on-surface bg-surface-card/90 rounded-md px-1.5 py-1 line-clamp-2"
+                          >
+                            {p.title.replace(/^Session \d+\s*[—-]\s*/i, "")}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Assigned Plans with Per-Plan Mon-Sun Day Toggles */}
+            <div className="flex flex-col gap-2">
+              {activeAssignments().map((a) => (
+                <div
+                  key={a.id}
+                  className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <span className="text-sm font-semibold truncate">{a.title}</span>
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <div className="flex items-center gap-1">
+                      {WEEK_DAYS.map((day) => {
+                        const scheduled = (a.schedule_days ?? []).includes(day.num);
+                        return (
+                          <button
+                            key={day.num}
+                            type="button"
+                            disabled={saveAssignments.isPending}
+                            onClick={() => toggleAssignmentDay(a.schema_id, day.num)}
+                            title={`${scheduled ? "Remove from" : "Schedule on"} ${day.label}`}
+                            className={`w-7 h-7 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                              scheduled
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface-card border border-outline-subtle text-on-surface-muted hover:border-primary hover:text-on-surface"
+                            }`}
+                          >
+                            {day.short}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saveAssignments.isPending}
+                      onClick={() => removeAssignment(a.schema_id)}
+                      aria-label={`Unassign ${a.title}`}
+                      className="w-7 h-7 rounded-full hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer"
+                    >
+                      <Icon name="close" size={15} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {activeAssignments().length === 0 && (
+                <p className="text-xs text-on-surface-muted">
+                  No workout plans assigned yet. Pick a plan below to schedule it.
+                </p>
+              )}
+            </div>
+
+            {/* Assign New Plan + Optional Day Picker */}
+            <div className="flex flex-col gap-2 pt-2 border-t border-outline-subtle">
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={selectedSchemaId}
+                  onChange={(e) => setSelectedSchemaId(e.target.value)}
+                  className="flex-1 min-w-[200px] h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                >
+                  <option value="">Select a workout plan to assign…</option>
+                  {(schemasData?.schemas ?? []).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!selectedSchemaId || saveAssignments.isPending}
+                  onClick={handleAssignSchema}
+                  className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
+                >
+                  Assign to Week
+                </button>
+              </div>
+              {selectedSchemaId && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-on-surface-muted mr-1">Schedule days (optional):</span>
+                  {WEEK_DAYS.map((day) => {
+                    const active = newAssignDays.includes(day.num);
+                    return (
+                      <button
+                        key={day.num}
+                        type="button"
+                        onClick={() =>
+                          setNewAssignDays((prev) =>
+                            active ? prev.filter((d) => d !== day.num) : [...prev, day.num]
+                          )
+                        }
+                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          active
+                            ? "bg-primary text-on-primary"
+                            : "bg-surface-input border border-outline-subtle text-on-surface-secondary"
+                        }`}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
 

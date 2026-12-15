@@ -108,19 +108,37 @@ export async function registerClientRoutes(app: FastifyInstance) {
         ),
       ]);
 
+      const workoutsToday = await db.query(
+        `SELECT a.id AS assignment_id, ws.id AS schema_id, ws.title, a.schedule_days,
+                EXISTS (
+                  SELECT 1 FROM workout_sessions s
+                  WHERE s.client_id = $1 AND s.schema_id = ws.id
+                    AND s.status = 'completed' AND s.started_at::date = CURRENT_DATE
+                ) AS completed_today
+         FROM client_workout_assignments a
+         JOIN workout_schemas ws ON ws.id = a.schema_id
+         WHERE a.client_id = $1
+           AND a.is_active = TRUE
+           AND EXTRACT(ISODOW FROM CURRENT_DATE)::smallint = ANY(COALESCE(a.schedule_days, ARRAY[]::smallint[]))
+         ORDER BY a.sort_order ASC`,
+        [clientId]
+      );
+
       const resourceCounts = { vault: 0, collection: 0 };
       for (const r of resources.rows) {
         if (r.bucket === "vault") resourceCounts.vault = r.count;
         if (r.bucket === "collection") resourceCounts.collection = r.count;
       }
 
-      const totalTasks = habits.rows.length + checkins.rows.length;
+      const totalTasks = habits.rows.length + checkins.rows.length + workoutsToday.rows.length;
       const completedTasks =
         habits.rows.filter((h) => h.completed).length +
-        checkins.rows.filter((c) => c.completed_today).length;
+        checkins.rows.filter((c) => c.completed_today).length +
+        workoutsToday.rows.filter((w) => w.completed_today).length;
 
       return {
         tasksSummary: { completed: completedTasks, total: totalTasks },
+        todayWorkouts: workoutsToday.rows,
         checkins: checkins.rows,
         habits: habits.rows,
         resources: resourceCounts,

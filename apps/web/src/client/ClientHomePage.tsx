@@ -7,6 +7,12 @@ import { apiFetch } from "../lib/api";
 
 interface HomeResponse {
   tasksSummary: { completed: number; total: number };
+  todayWorkouts?: Array<{
+    assignment_id: string;
+    schema_id: string;
+    title: string;
+    completed_today: boolean;
+  }>;
   checkins: Array<{
     assignment_id: string;
     template_id: string;
@@ -133,6 +139,34 @@ export function ClientHomePage() {
             <div className="py-6 text-center text-sm text-on-surface-muted">Loading today&apos;s plan…</div>
           ) : (
             <ul className="divide-y divide-outline-subtle -mx-4">
+              {(data?.todayWorkouts ?? []).map((w) => (
+                <li key={w.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
+                  <Link
+                    to={`/app/workouts?schema=${w.schema_id}`}
+                    className="flex items-center gap-3 min-w-0 flex-1"
+                  >
+                    <div className="w-10 h-10 rounded-full bg-primary-tint border border-primary-border flex items-center justify-center text-primary shrink-0">
+                      <Icon name="fitness_center" size={20} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-semibold truncate">{w.title}</div>
+                      <div className="text-xs text-primary font-medium">
+                        {w.completed_today ? "Completed today" : "Scheduled for today · Tap to start"}
+                      </div>
+                    </div>
+                  </Link>
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                      w.completed_today
+                        ? "bg-primary text-on-primary"
+                        : "border-2 border-primary"
+                    }`}
+                  >
+                    {w.completed_today && <Icon name="check" size={16} />}
+                  </span>
+                </li>
+              ))}
+
               {data?.checkins.map((c) => (
                 <li key={c.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
                   <Link to={`/app/check-in?template=${c.template_id}`} className="flex items-center gap-3 min-w-0 flex-1">
