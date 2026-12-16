@@ -6,6 +6,7 @@ import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
 import type { TechniqueVideoInfo } from "../lib/uploadTechniqueVideo";
 import { ExerciseDetailModal } from "./ExerciseDetailModal";
+import { TrainingStatisticsPanel } from "./TrainingStatisticsPanel";
 
 const WEEK_DAYS = [
   { num: 1, label: "Mon" },
@@ -263,9 +264,8 @@ export function ClientWorkoutsPage() {
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const [workoutsTab, setWorkoutsTab] = useState<"plans" | "history">(() =>
-    searchParams.get("tab") === "history" ? "history" : "plans"
+    searchParams.get("tab") === "history" || searchParams.get("tab") === "stats" ? "history" : "plans"
   );
-  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({});
   const [selectedSchemaId, setSelectedSchemaId] = useState<string | null>(() => searchParams.get("schema"));
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | null>(null);
   const [selectedWeekFilter, setSelectedWeekFilter] = useState<number | "all" | null>(null);
@@ -335,12 +335,6 @@ export function ClientWorkoutsPage() {
     queryKey: ["client-workouts"],
     queryFn: () =>
       apiFetch<{ workouts: AssignedWorkout[]; programSchedule?: ProgramScheduleInfo }>("/api/client/workouts"),
-  });
-
-  const { data: historyData, isLoading: historyLoading } = useQuery({
-    queryKey: ["client-workouts-history"],
-    queryFn: () => apiFetch<WorkoutHistoryResponse>("/api/client/workouts/history"),
-    enabled: workoutsTab === "history",
   });
 
   const { data: detailData } = useQuery({
@@ -789,6 +783,7 @@ export function ClientWorkoutsPage() {
       }
     );
     qc.invalidateQueries({ queryKey: ["client-workouts-history"] });
+    qc.invalidateQueries({ queryKey: ["client-statistics"] });
     qc.invalidateQueries({ queryKey: ["client-home"] });
     setActiveSessionId(null);
     setActiveSectionId(null);
@@ -859,7 +854,7 @@ export function ClientWorkoutsPage() {
               }}
               className="h-7 px-3 rounded-full bg-success text-on-success text-xs font-semibold cursor-pointer"
             >
-              View History
+              View Stats
             </button>
             <button type="button" onClick={() => setFinishedBanner(null)} className="cursor-pointer">
               <Icon name="close" size={18} />
@@ -1934,358 +1929,50 @@ export function ClientWorkoutsPage() {
             selectedDayFilter === null ? true : (w.schedule_days ?? []).includes(selectedDayFilter)
           );
 
+          if (workoutsTab === "history") {
+            return (
+              <div className="pb-8">
+                <TrainingStatisticsPanel
+                  onBackToPlans={() => setWorkoutsTab("plans")}
+                  onInspectExercise={(id) => setInspectEx({ id, yt: null, tab: "history" })}
+                />
+              </div>
+            );
+          }
+
           return (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h1 className="text-2xl font-bold tracking-tight">Workouts</h1>
-                  {workoutsTab === "plans" && hasWeekSchedules && (
+                  {hasWeekSchedules && (
                     <span className="px-2.5 py-0.5 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-bold tabular-nums">
                       Week {currentWeek}
                     </span>
                   )}
                 </div>
 
-                {/* Plans | History Segmented Switch */}
+                {/* Plans | Statistics Segmented Switch */}
                 <div className="inline-flex bg-surface-card p-1 rounded-full border border-outline-subtle">
                   <button
                     type="button"
                     onClick={() => setWorkoutsTab("plans")}
-                    className={`h-8 px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                      workoutsTab === "plans"
-                        ? "bg-primary text-on-primary"
-                        : "text-on-surface-secondary hover:text-on-surface"
-                    }`}
+                    className="h-8 px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer bg-primary text-on-primary"
                   >
                     My Plans
                   </button>
                   <button
                     type="button"
                     onClick={() => setWorkoutsTab("history")}
-                    className={`h-8 px-3.5 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer ${
-                      workoutsTab === "history"
-                        ? "bg-primary text-on-primary"
-                        : "text-on-surface-secondary hover:text-on-surface"
-                    }`}
+                    className="h-8 px-3.5 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer text-on-surface-secondary hover:text-on-surface"
                   >
-                    <Icon name="history" size={15} />
-                    <span>History</span>
+                    <Icon name="bar_chart" size={16} />
+                    <span>Statistics</span>
                   </button>
                 </div>
               </div>
 
-              {workoutsTab === "history" ? (
-                /* POST-WORKOUT HISTORY & PROGRESS REPORT */
-                <div className="flex flex-col gap-4 pb-8">
-                  {historyLoading ? (
-                    <div className="py-12 text-center text-sm text-on-surface-muted">
-                      Loading workout history &amp; progress…
-                    </div>
-                  ) : (
-                    <>
-                      {/* Progress Report Hero Card */}
-                      <section className="rounded-3xl bg-gradient-to-br from-primary-tint/80 via-surface-card to-surface-card border border-primary-border/70 p-5 flex flex-col gap-4">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="w-8 h-8 rounded-xl bg-primary text-on-primary flex items-center justify-center shrink-0">
-                              <Icon name="insights" size={18} />
-                            </span>
-                            <div>
-                              <h2 className="text-base font-bold leading-tight">Weekly Progress Report</h2>
-                              <p className="text-[11px] text-on-surface-secondary">
-                                Your strength &amp; activity trends over the last 7 days
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Motivating Coach Highlights */}
-                        {(historyData?.progressReport.highlights ?? []).length > 0 ? (
-                          <div className="flex flex-col gap-2">
-                            {(historyData?.progressReport.highlights ?? []).map((h, idx) => (
-                              <div
-                                key={idx}
-                                className="rounded-2xl bg-surface-card/90 border border-outline-subtle p-3.5 flex items-start gap-3"
-                              >
-                                <span className="w-8 h-8 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center shrink-0 mt-0.5">
-                                  <Icon name={h.icon} size={17} />
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="text-sm font-semibold text-on-surface leading-snug">
-                                    {h.message}
-                                  </div>
-                                  <div className="text-xs text-on-surface-secondary mt-0.5 tabular-nums">
-                                    {h.detail}
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="rounded-2xl bg-surface-card/80 border border-outline-subtle p-4 text-xs text-on-surface-secondary">
-                            Complete your workouts and log weights to unlock personalized progress highlights like weight increases and weekly active time gains!
-                          </div>
-                        )}
-
-                        {/* 4-Tile Weekly Stats Summary */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                              Active Mins (7d)
-                            </div>
-                            <div className="text-xl font-bold tabular-nums mt-0.5">
-                              {historyData?.progressReport.activeMinutesThis7d ?? 0}
-                              <span className="text-xs font-medium text-on-surface-muted ml-1">min</span>
-                            </div>
-                            {(historyData?.progressReport.activeMinutesDelta ?? 0) !== 0 && (
-                              <div
-                                className={`text-[11px] font-semibold tabular-nums mt-0.5 ${
-                                  (historyData?.progressReport.activeMinutesDelta ?? 0) > 0
-                                    ? "text-success"
-                                    : "text-on-surface-muted"
-                                }`}
-                              >
-                                {(historyData?.progressReport.activeMinutesDelta ?? 0) > 0 ? "+" : ""}
-                                {historyData?.progressReport.activeMinutesDelta} min vs last wk
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                              Workouts (7d)
-                            </div>
-                            <div className="text-xl font-bold tabular-nums mt-0.5">
-                              {historyData?.progressReport.workoutsThis7d ?? 0}
-                            </div>
-                            <div className="text-[11px] text-on-surface-muted tabular-nums mt-0.5">
-                              Last wk: {historyData?.progressReport.workoutsPrev7d ?? 0}
-                            </div>
-                          </div>
-
-                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                              Volume (7d)
-                            </div>
-                            <div className="text-xl font-bold tabular-nums mt-0.5">
-                              {(historyData?.progressReport.volumeThis7d ?? 0).toLocaleString()}
-                              <span className="text-xs font-medium text-on-surface-muted ml-1">kg</span>
-                            </div>
-                            {(historyData?.progressReport.volumeDeltaKg ?? 0) > 0 && (
-                              <div className="text-[11px] font-semibold text-success tabular-nums mt-0.5">
-                                +{(historyData?.progressReport.volumeDeltaKg ?? 0).toLocaleString()} kg
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                              Weight Gains
-                            </div>
-                            <div className="text-xl font-bold tabular-nums mt-0.5">
-                              {(historyData?.progressReport.weightGains ?? []).length}
-                            </div>
-                            <div className="text-[11px] text-on-surface-muted truncate mt-0.5">
-                              {(historyData?.progressReport.weightGains ?? [])[0]
-                                ? `+${historyData!.progressReport.weightGains[0].deltaKg} kg top`
-                                : "Keep pushing"}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Weight Gains Chips (if multiple lifts progressed) */}
-                        {(historyData?.progressReport.weightGains ?? []).length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {(historyData?.progressReport.weightGains ?? []).map((g) => (
-                              <button
-                                key={g.exerciseId}
-                                type="button"
-                                onClick={() => setInspectEx({ id: g.exerciseId, yt: null, tab: "history" })}
-                                className="px-2.5 py-1 rounded-full bg-success-tint border border-success/30 text-success text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
-                              >
-                                <Icon name="arrow_upward" size={12} />
-                                <span>
-                                  {g.exerciseName} +{g.deltaKg} kg ({g.latestMaxKg} kg)
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </section>
-
-                      {/* Completed Workouts Feed */}
-                      <div className="flex items-center justify-between px-1">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
-                          Completed Workouts ({(historyData?.sessions ?? []).length})
-                        </h3>
-                      </div>
-
-                      {(historyData?.sessions ?? []).length === 0 ? (
-                        <div className="bg-surface-card border border-outline-subtle rounded-2xl p-8 text-center text-sm text-on-surface-muted">
-                          No completed workouts logged yet. Start a plan from <strong>My Plans</strong> to build your history!
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-3">
-                          {(historyData?.sessions ?? []).map((sess) => {
-                            const expanded = Boolean(expandedHistoryIds[sess.id]);
-                            const mins = Math.max(1, Math.round((sess.durationSeconds || 0) / 60));
-                            const dateStr = new Date(sess.completedAt ?? sess.startedAt).toLocaleDateString("en-US", {
-                              weekday: "short",
-                              month: "short",
-                              day: "numeric",
-                            });
-                            return (
-                              <div
-                                key={sess.id}
-                                className="rounded-2xl bg-surface-card border border-outline-subtle overflow-hidden"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedHistoryIds((prev) => ({ ...prev, [sess.id]: !prev[sess.id] }))
-                                  }
-                                  aria-expanded={expanded}
-                                  className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-surface-card-elevated/50 transition-colors cursor-pointer"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="text-base font-semibold truncate">{sess.routineTitle}</div>
-                                    <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-secondary mt-1 tabular-nums">
-                                      <span>{dateStr}</span>
-                                      <span>·</span>
-                                      <span>{mins} min</span>
-                                      <span>·</span>
-                                      <span>{sess.totalSets} sets</span>
-                                      {sess.totalVolumeKg > 0 && (
-                                        <>
-                                          <span>·</span>
-                                          <span className="text-primary font-semibold">
-                                            {sess.totalVolumeKg.toLocaleString()} kg vol
-                                          </span>
-                                        </>
-                                      )}
-                                    </div>
-                                  </div>
-                                  <Icon
-                                    name={expanded ? "expand_less" : "expand_more"}
-                                    size={20}
-                                    className="text-on-surface-muted shrink-0"
-                                  />
-                                </button>
-
-                                {expanded && (
-                                  <div className="px-4 pb-4 pt-2 border-t border-outline-subtle flex flex-col gap-3">
-                                    {sess.exercises.length === 0 ? (
-                                      <p className="text-xs text-on-surface-muted py-2">
-                                        Session completed without individual set logs.
-                                      </p>
-                                    ) : (
-                                      sess.exercises.map((ex) => {
-                                        const hasReps = ex.sets.some((st) => st.reps !== null && st.reps > 0);
-                                        const hasTime = ex.sets.some((st) => st.timeSeconds !== null && st.timeSeconds > 0);
-                                        const isTimedOnly =
-                                          hasTime && !hasReps && !ex.sets.some((st) => Number(st.weightKg ?? 0) > 0);
-                                        return (
-                                          <div
-                                            key={ex.exerciseId}
-                                            className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3.5 flex flex-col gap-2"
-                                          >
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setInspectEx({ id: ex.exerciseId, yt: null, tab: "history" })
-                                              }
-                                              className="flex items-center justify-between gap-2 text-left group cursor-pointer"
-                                            >
-                                              <span className="flex items-center gap-2 min-w-0">
-                                                <span className="w-3.5 h-3.5 rounded bg-primary shrink-0" />
-                                                <span className="text-sm font-semibold group-hover:text-primary transition-colors truncate">
-                                                  {ex.exerciseName}
-                                                </span>
-                                              </span>
-                                              <span className="text-[11px] text-primary font-semibold inline-flex items-center gap-0.5 shrink-0">
-                                                <Icon name="show_chart" size={14} />
-                                                <span>Graph</span>
-                                              </span>
-                                            </button>
-
-                                            {isTimedOnly ? (
-                                              <div>
-                                                <div
-                                                  className="grid text-[11px] font-medium text-on-surface-muted pb-1.5 border-b border-outline-subtle"
-                                                  style={{ gridTemplateColumns: "minmax(48px, 0.7fr) 1fr" }}
-                                                >
-                                                  <span>Set</span>
-                                                  <span>Time</span>
-                                                </div>
-                                                {ex.sets.map((st) => (
-                                                  <div
-                                                    key={st.setNumber}
-                                                    className="grid text-xs py-2 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
-                                                    style={{ gridTemplateColumns: "minmax(48px, 0.7fr) 1fr" }}
-                                                  >
-                                                    <span className="text-on-surface-secondary">{st.setNumber}</span>
-                                                    <span className="text-on-surface font-medium">
-                                                      {st.timeSeconds ? `${st.timeSeconds}s` : "-"}
-                                                    </span>
-                                                  </div>
-                                                ))}
-                                              </div>
-                                            ) : (
-                                              <div>
-                                                <div
-                                                  className="grid text-[11px] font-medium text-on-surface-muted pb-1.5 border-b border-outline-subtle"
-                                                  style={{
-                                                    gridTemplateColumns: "minmax(34px, 0.55fr) repeat(4, minmax(0, 1fr))",
-                                                  }}
-                                                >
-                                                  <span>Set</span>
-                                                  <span>Weight</span>
-                                                  <span>Reps</span>
-                                                  <span>1RM</span>
-                                                  <span>Vol</span>
-                                                </div>
-                                                {ex.sets.map((st) => (
-                                                  <div
-                                                    key={st.setNumber}
-                                                    className="grid text-xs py-2 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
-                                                    style={{
-                                                      gridTemplateColumns: "minmax(34px, 0.55fr) repeat(4, minmax(0, 1fr))",
-                                                    }}
-                                                  >
-                                                    <span className="text-on-surface-secondary">{st.setNumber}</span>
-                                                    <span className="text-on-surface font-medium">
-                                                      {Number(st.weightKg ?? 0)} kg
-                                                    </span>
-                                                    <span className="text-on-surface font-medium">
-                                                      {st.reps !== null ? st.reps : "-"}
-                                                    </span>
-                                                    <span className="text-on-surface-secondary">
-                                                      {st.estOneRmKg && st.estOneRmKg > 0 ? `${st.estOneRmKg} kg` : "-"}
-                                                    </span>
-                                                    <span className="text-on-surface-secondary">
-                                                      {st.volumeKg && st.volumeKg > 0 ? `${st.volumeKg} kg` : "-"}
-                                                    </span>
-                                                  </div>
-                                                ))}
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {(selectedDayFilter !== null || (hasWeekSchedules && effectiveWeek !== "all")) && (
+              {(selectedDayFilter !== null || (hasWeekSchedules && effectiveWeek !== "all")) && (
                     <div className="flex justify-end">
                       <button
                         type="button"
@@ -2467,8 +2154,6 @@ export function ClientWorkoutsPage() {
                   </div>
                 )}
               </div>
-                </>
-              )}
             </>
           );
         })()

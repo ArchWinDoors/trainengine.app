@@ -506,6 +506,527 @@ export async function registerClientRoutes(app: FastifyInstance) {
     return reply.send(result);
   });
 
+  // Full Training Statistics hub: calendar, streak, exercise history, month-by-month PRs, and Muscle Distribution
+  app.get<{
+    Querystring: { range?: string; from?: string; to?: string; month?: string };
+  }>("/api/client/statistics", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+
+    const rawRange = (req.query.range ?? "30d").toLowerCase();
+    const range: "30d" | "90d" | "custom" | "all" =
+      rawRange === "90d" || rawRange === "custom" || rawRange === "all" ? rawRange : "30d";
+
+    const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+    const customFrom = req.query.from && isoDateRe.test(req.query.from) ? req.query.from : null;
+    const customTo = req.query.to && isoDateRe.test(req.query.to) ? req.query.to : null;
+
+    const now = new Date();
+    const defaultMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const monthParam =
+      req.query.month && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : defaultMonth;
+
+    type MuscleGroupKey =
+      | "core"
+      | "back"
+      | "glutes"
+      | "shoulders"
+      | "quads"
+      | "hamstrings"
+      | "biceps"
+      | "calves"
+      | "triceps"
+      | "chest"
+      | "forearms";
+
+    const MUSCLE_META: Array<{ key: MuscleGroupKey; label: string }> = [
+      { key: "core", label: "Core" },
+      { key: "back", label: "Back" },
+      { key: "glutes", label: "Glutes" },
+      { key: "shoulders", label: "Shoulders" },
+      { key: "quads", label: "Quads" },
+      { key: "hamstrings", label: "Hamstrings" },
+      { key: "biceps", label: "Biceps" },
+      { key: "calves", label: "Calves" },
+      { key: "triceps", label: "Triceps" },
+      { key: "chest", label: "Chest" },
+      { key: "forearms", label: "Forearms" },
+    ];
+
+    function mapMuscleTokens(primaryMuscles: string[] | null, exerciseName: string, category: string | null): MuscleGroupKey[] {
+      const found = new Set<MuscleGroupKey>();
+      const checkText = (raw: string) => {
+        const s = raw.toLowerCase();
+        if (/(chest|pector|\bpec\b|pecs)/.test(s)) found.add("chest");
+        if (/(back|\blat\b|lats|rhomboid|trapez|\btrap\b|traps|erector|spinal|rear delt)/.test(s)) found.add("back");
+        if (/(shoulder|deltoid|\bdelt\b|delts|rotator)/.test(s)) found.add("shoulders");
+        if (/(bicep|brachialis)/.test(s)) found.add("biceps");
+        if (/(tricep)/.test(s)) found.add("triceps");
+        if (/(forearm|wrist|grip)/.test(s)) found.add("forearms");
+        if (/(core|\babs?\b|abdom|oblique|transverse)/.test(s)) found.add("core");
+        if (/(glute|hip|abductor|adductor|piriformis)/.test(s)) found.add("glutes");
+        if (/(quad|thigh|rectus femoris|vastus)/.test(s)) found.add("quads");
+        if (/(hamstring|posterior chain|biceps femoris)/.test(s)) found.add("hamstrings");
+        if (/(calf|calves|gastroc|soleus|tibialis|shin)/.test(s)) found.add("calves");
+      };
+
+      for (const m of primaryMuscles ?? []) {
+        if (m) checkText(m);
+      }
+
+      if (found.size === 0) {
+        const n = exerciseName.toLowerCase();
+        if (/(bench|push[- ]?up|chest|pec|fly|dip)/.test(n)) found.add("chest");
+        if (/(row|pull[- ]?up|pulldown|chin[- ]?up|lat |face pull|back extension|superman)/.test(n)) found.add("back");
+        if (/(shoulder|overhead press|military press|arnold|lateral raise|front raise|external rotation|upright)/.test(n)) found.add("shoulders");
+        if (/(bicep|hammer curl|preacher|concentration curl|\bcurl\b)/.test(n) && !/leg curl|hamstring/.test(n)) found.add("biceps");
+        if (/(tricep|kickback|skull ?crusher|pushdown|overhead extension)/.test(n)) found.add("triceps");
+        if (/(forearm|wrist|farmer)/.test(n)) found.add("forearms");
+        if (/(plank|crunch|sit[- ]?up|dead bug|bird dog|pallof|hollow|ab |core|twist|leg raise)/.test(n)) found.add("core");
+        if (/(glute|clam|bridge|hip thrust|donkey kick|abduction)/.test(n)) found.add("glutes");
+        if (/(squat|lunge|leg press|leg extension|step[- ]?up|wall sit|bike|cycling|run|walk)/.test(n)) found.add("quads");
+        if (/(hamstring|rdl|romanian|deadlift|leg curl|good morning|hinge)/.test(n)) found.add("hamstrings");
+        if (/(calf|calves|heel raise|tibialis)/.test(n)) found.add("calves");
+      }
+
+      if (found.size === 0) {
+        const c = (category ?? "").toLowerCase();
+        if (c === "core") found.add("core");
+        else if (c === "cardio") {
+          found.add("quads");
+          found.add("calves");
+        } else {
+          found.add("core");
+        }
+      }
+
+      return Array.from(found);
+    }
+
+    const result = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      // 1. Preferred gender for 3D anatomical heat map
+      const profRes = await db.query<{ sex: string | null }>(
+        `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
+        [clientId]
+      );
+      const preferredGender: "male" | "female" =
+        profRes.rows[0]?.sex?.toLowerCase() === "female" ? "female" : "male";
+
+      // 2. All completed workout sessions for calendar + weekly streak
+      const allSessRes = await db.query<{
+        id: string;
+        completed_date: string;
+        week_start: string;
+      }>(
+        `SELECT id,
+                TO_CHAR(COALESCE(completed_at, started_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS completed_date,
+                TO_CHAR(DATE_TRUNC('week', COALESCE(completed_at, started_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS week_start
+         FROM workout_sessions
+         WHERE client_id = $1 AND status = 'completed'
+         ORDER BY COALESCE(completed_at, started_at) DESC`,
+        [clientId]
+      );
+
+      const sessionCountsByDate: Record<string, number> = {};
+      const activeDatesInMonth = new Set<string>();
+      const activeWeeks = new Set<string>();
+
+      for (const r of allSessRes.rows) {
+        activeWeeks.add(r.week_start);
+        if (r.completed_date.startsWith(`${monthParam}-`)) {
+          activeDatesInMonth.add(r.completed_date);
+          sessionCountsByDate[r.completed_date] = (sessionCountsByDate[r.completed_date] ?? 0) + 1;
+        }
+      }
+
+      // Compute consecutive-week training streak (ending on current week or immediately prior week)
+      function isoWeekStartUtc(d: Date): string {
+        const copy = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+        const dow = copy.getUTCDay(); // 0=Sun..6=Sat
+        const diffToMon = dow === 0 ? -6 : 1 - dow;
+        copy.setUTCDate(copy.getUTCDate() + diffToMon);
+        return copy.toISOString().slice(0, 10);
+      }
+      let streakWeeks = 0;
+      const cursor = new Date();
+      let cursorWeek = isoWeekStartUtc(cursor);
+      if (!activeWeeks.has(cursorWeek)) {
+        cursor.setUTCDate(cursor.getUTCDate() - 7);
+        cursorWeek = isoWeekStartUtc(cursor);
+      }
+      while (activeWeeks.has(cursorWeek)) {
+        streakWeeks += 1;
+        cursor.setUTCDate(cursor.getUTCDate() - 7);
+        cursorWeek = isoWeekStartUtc(cursor);
+      }
+
+      // 3. Date filter for Muscle Distribution & Weekly Sets
+      const filterParams: unknown[] = [clientId];
+      let dateFilterSql = "";
+      if (range === "30d") {
+        dateFilterSql = `AND COALESCE(ws.completed_at, ws.started_at, l.logged_at) >= now() - interval '30 days'`;
+      } else if (range === "90d") {
+        dateFilterSql = `AND COALESCE(ws.completed_at, ws.started_at, l.logged_at) >= now() - interval '90 days'`;
+      } else if (range === "custom") {
+        if (customFrom) {
+          filterParams.push(customFrom);
+          dateFilterSql += ` AND (COALESCE(ws.completed_at, ws.started_at, l.logged_at) AT TIME ZONE 'UTC')::date >= $${filterParams.length}::date`;
+        }
+        if (customTo) {
+          filterParams.push(customTo);
+          dateFilterSql += ` AND (COALESCE(ws.completed_at, ws.started_at, l.logged_at) AT TIME ZONE 'UTC')::date <= $${filterParams.length}::date`;
+        }
+      }
+
+      const rangeSetsRes = await db.query<{
+        exercise_id: string;
+        exercise_name: string;
+        category: string | null;
+        primary_muscles: string[] | null;
+        volume_kg: string | null;
+        week_start: string;
+      }>(
+        `SELECT l.exercise_id,
+                e.name AS exercise_name,
+                e.category,
+                e.primary_muscles,
+                l.volume_kg,
+                TO_CHAR(DATE_TRUNC('week', COALESCE(ws.completed_at, ws.started_at, l.logged_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS week_start
+         FROM workout_set_logs l
+         JOIN workout_sessions ws ON ws.id = l.session_id
+         JOIN exercises e ON e.id = l.exercise_id
+         WHERE l.client_id = $1
+           AND l.is_completed = TRUE
+           AND ws.status = 'completed'
+           ${dateFilterSql}`,
+        filterParams
+      );
+
+      const groupCounts = new Map<MuscleGroupKey, { sets: number; volumeKg: number; exercises: Set<string> }>();
+      for (const m of MUSCLE_META) {
+        groupCounts.set(m.key, { sets: 0, volumeKg: 0, exercises: new Set() });
+      }
+      const weeklyMap = new Map<string, { sets: number; volumeKg: number }>();
+
+      for (const r of rangeSetsRes.rows) {
+        const vol = Number(r.volume_kg ?? 0);
+        const w = weeklyMap.get(r.week_start) ?? { sets: 0, volumeKg: 0 };
+        w.sets += 1;
+        w.volumeKg += vol;
+        weeklyMap.set(r.week_start, w);
+
+        const mapped = mapMuscleTokens(r.primary_muscles, r.exercise_name, r.category);
+        for (const key of mapped) {
+          const entry = groupCounts.get(key)!;
+          entry.sets += 1;
+          entry.volumeKg += vol;
+          entry.exercises.add(r.exercise_id);
+        }
+      }
+
+      let totalMuscleAssignments = 0;
+      let maxGroupSets = 0;
+      for (const entry of groupCounts.values()) {
+        totalMuscleAssignments += entry.sets;
+        if (entry.sets > maxGroupSets) maxGroupSets = entry.sets;
+      }
+
+      const groups = MUSCLE_META.map((m) => {
+        const entry = groupCounts.get(m.key)!;
+        const pct = totalMuscleAssignments > 0 ? Math.round((entry.sets / totalMuscleAssignments) * 100) : 0;
+        let heatLevel: 0 | 1 | 2 | 3 | 4 = 0;
+        if (entry.sets > 0 && maxGroupSets > 0) {
+          const ratio = entry.sets / maxGroupSets;
+          heatLevel = ratio > 0.75 ? 4 : ratio > 0.5 ? 3 : ratio > 0.25 ? 2 : 1;
+        }
+        return {
+          key: m.key,
+          label: m.label,
+          sets: entry.sets,
+          volumeKg: Math.round(entry.volumeKg),
+          pct,
+          heatLevel,
+          exerciseCount: entry.exercises.size,
+        };
+      });
+
+      const sortedBySets = [...groups].sort((a, b) => b.sets - a.sets || a.label.localeCompare(b.label));
+      const mostTrained = sortedBySets[0] && sortedBySets[0].sets > 0 ? sortedBySets[0] : null;
+      const leastTrained = [...groups].sort((a, b) => a.sets - b.sets || a.label.localeCompare(b.label))[0] ?? null;
+
+      const pushSets =
+        (groupCounts.get("chest")?.sets ?? 0) +
+        (groupCounts.get("shoulders")?.sets ?? 0) +
+        (groupCounts.get("triceps")?.sets ?? 0);
+      const pullSets =
+        (groupCounts.get("back")?.sets ?? 0) +
+        (groupCounts.get("biceps")?.sets ?? 0) +
+        (groupCounts.get("forearms")?.sets ?? 0);
+
+      let pushPullRatio = "0 : 0";
+      let pushPullLabel = "No upper sets yet";
+      if (pushSets > 0 && pullSets > 0) {
+        const ratio = Math.round((pushSets / pullSets) * 10) / 10;
+        pushPullRatio = `${ratio} : 1`;
+        pushPullLabel = ratio > 1.2 ? "Push-heavy" : ratio < 0.8 ? "Pull-heavy" : "Balanced";
+      } else if (pushSets > 0) {
+        pushPullRatio = `${pushSets} : 0`;
+        pushPullLabel = "Push-only";
+      } else if (pullSets > 0) {
+        pushPullRatio = `0 : ${pullSets}`;
+        pushPullLabel = "Pull-only";
+      }
+
+      const upperSets = pushSets + pullSets;
+      const lowerSets =
+        (groupCounts.get("quads")?.sets ?? 0) +
+        (groupCounts.get("hamstrings")?.sets ?? 0) +
+        (groupCounts.get("glutes")?.sets ?? 0) +
+        (groupCounts.get("calves")?.sets ?? 0);
+      const upperLowerTotal = upperSets + lowerSets;
+      const upperPct = upperLowerTotal > 0 ? Math.round((upperSets / upperLowerTotal) * 100) : 0;
+      const lowerPct = upperLowerTotal > 0 ? 100 - upperPct : 0;
+
+      // Build continuous Weekly Sets series (last 8-12 weeks depending on range)
+      const numWeeks = range === "30d" ? 6 : range === "90d" ? 12 : Math.max(8, Math.min(16, weeklyMap.size || 8));
+      const weeklySets: Array<{ weekStart: string; label: string; sets: number; volumeKg: number }> = [];
+      const curMonday = new Date(`${isoWeekStartUtc(now)}T00:00:00Z`);
+      for (let i = numWeeks - 1; i >= 0; i--) {
+        const d = new Date(curMonday);
+        d.setUTCDate(curMonday.getUTCDate() - i * 7);
+        const key = d.toISOString().slice(0, 10);
+        const entry = weeklyMap.get(key) ?? { sets: 0, volumeKg: 0 };
+        weeklySets.push({
+          weekStart: key,
+          label: `${d.getUTCDate()}/${d.getUTCMonth() + 1}`,
+          sets: entry.sets,
+          volumeKg: Math.round(entry.volumeKg),
+        });
+      }
+      const totalWeeklySetsSum = weeklySets.reduce((acc, w) => acc + w.sets, 0);
+      const avgWeeklySets = weeklySets.length > 0 ? Math.round(totalWeeklySetsSum / weeklySets.length) : 0;
+
+      // 4. Exercise History directory (all exercises this client has logged)
+      const exHistRes = await db.query<{
+        exercise_id: string;
+        name: string;
+        category: string | null;
+        thumbnail_key: string | null;
+        primary_muscles: string[] | null;
+        sessions_count: number;
+        total_sets: number;
+        best_weight_kg: number;
+        best_one_rm_kg: number;
+        best_volume_kg: number;
+        last_performed_at: string;
+      }>(
+        `SELECT l.exercise_id,
+                e.name,
+                e.category,
+                e.thumbnail_key,
+                e.primary_muscles,
+                COUNT(DISTINCT l.session_id)::int AS sessions_count,
+                COUNT(*)::int AS total_sets,
+                COALESCE(MAX(l.weight_kg), 0)::float AS best_weight_kg,
+                COALESCE(MAX(l.est_one_rm_kg), 0)::float AS best_one_rm_kg,
+                COALESCE(MAX(l.volume_kg), 0)::float AS best_volume_kg,
+                MAX(COALESCE(ws.completed_at, ws.started_at, l.logged_at)) AS last_performed_at
+         FROM workout_set_logs l
+         JOIN workout_sessions ws ON ws.id = l.session_id
+         JOIN exercises e ON e.id = l.exercise_id
+         WHERE l.client_id = $1
+           AND l.is_completed = TRUE
+           AND ws.status = 'completed'
+         GROUP BY l.exercise_id, e.name, e.category, e.thumbnail_key, e.primary_muscles
+         ORDER BY last_performed_at DESC`,
+        [clientId]
+      );
+
+      const exerciseHistory = exHistRes.rows.map((r) => ({
+        exerciseId: r.exercise_id,
+        name: r.name,
+        category: r.category ?? "strength",
+        thumbnailUrl: resolveCdnUrl(r.thumbnail_key),
+        muscleGroups: mapMuscleTokens(r.primary_muscles, r.name, r.category),
+        sessionsCount: r.sessions_count,
+        totalSets: r.total_sets,
+        bestWeightKg: Math.round(r.best_weight_kg * 10) / 10,
+        bestOneRmKg: Math.round(r.best_one_rm_kg * 10) / 10,
+        bestVolumeKg: Math.round(r.best_volume_kg),
+        lastPerformedAt: r.last_performed_at,
+      }));
+
+      // 5. Personal Records timeline (month by month)
+      const prRowsRes = await db.query<{
+        exercise_id: string;
+        exercise_name: string;
+        thumbnail_key: string | null;
+        session_id: string;
+        routine_title: string;
+        performed_at: string;
+        month_key: string;
+        max_weight_kg: number;
+        max_one_rm_kg: number;
+        max_volume_kg: number;
+        max_reps: number;
+      }>(
+        `SELECT l.exercise_id,
+                e.name AS exercise_name,
+                e.thumbnail_key,
+                l.session_id,
+                ws.routine_title,
+                MAX(COALESCE(ws.completed_at, ws.started_at, l.logged_at)) AS performed_at,
+                TO_CHAR(MAX(COALESCE(ws.completed_at, ws.started_at, l.logged_at)) AT TIME ZONE 'UTC', 'YYYY-MM') AS month_key,
+                COALESCE(MAX(l.weight_kg), 0)::float AS max_weight_kg,
+                COALESCE(MAX(l.est_one_rm_kg), 0)::float AS max_one_rm_kg,
+                COALESCE(MAX(l.volume_kg), 0)::float AS max_volume_kg,
+                COALESCE(MAX(l.reps), 0)::int AS max_reps
+         FROM workout_set_logs l
+         JOIN workout_sessions ws ON ws.id = l.session_id
+         JOIN exercises e ON e.id = l.exercise_id
+         WHERE l.client_id = $1
+           AND l.is_completed = TRUE
+           AND ws.status = 'completed'
+         GROUP BY l.exercise_id, e.name, e.thumbnail_key, l.session_id, ws.routine_title
+         ORDER BY performed_at ASC`,
+        [clientId]
+      );
+
+      const runningBest = new Map<
+        string,
+        { weight: number; oneRm: number; volume: number; reps: number }
+      >();
+      const prByMonth = new Map<
+        string,
+        Array<{
+          id: string;
+          exerciseId: string;
+          exerciseName: string;
+          thumbnailUrl: string | null;
+          routineTitle: string;
+          performedAt: string;
+          recordType: "Max Weight" | "Max 1RM" | "Best Volume" | "Max Reps";
+          valueLabel: string;
+          deltaLabel: string | null;
+        }>
+      >();
+
+      for (const row of prRowsRes.rows) {
+        const prev = runningBest.get(row.exercise_id) ?? { weight: 0, oneRm: 0, volume: 0, reps: 0 };
+        const items = prByMonth.get(row.month_key) ?? [];
+        const thumb = resolveCdnUrl(row.thumbnail_key);
+
+        if (row.max_weight_kg > prev.weight) {
+          const delta = prev.weight > 0 ? Math.round((row.max_weight_kg - prev.weight) * 10) / 10 : 0;
+          items.push({
+            id: `${row.session_id}-${row.exercise_id}-w`,
+            exerciseId: row.exercise_id,
+            exerciseName: row.exercise_name,
+            thumbnailUrl: thumb,
+            routineTitle: row.routine_title,
+            performedAt: row.performed_at,
+            recordType: "Max Weight",
+            valueLabel: `${Math.round(row.max_weight_kg * 10) / 10} kg`,
+            deltaLabel: delta > 0 ? `+${delta} kg` : "First PR",
+          });
+          prev.weight = row.max_weight_kg;
+        } else if (row.max_one_rm_kg > prev.oneRm) {
+          const delta = prev.oneRm > 0 ? Math.round((row.max_one_rm_kg - prev.oneRm) * 10) / 10 : 0;
+          items.push({
+            id: `${row.session_id}-${row.exercise_id}-1rm`,
+            exerciseId: row.exercise_id,
+            exerciseName: row.exercise_name,
+            thumbnailUrl: thumb,
+            routineTitle: row.routine_title,
+            performedAt: row.performed_at,
+            recordType: "Max 1RM",
+            valueLabel: `${Math.round(row.max_one_rm_kg * 10) / 10} kg`,
+            deltaLabel: delta > 0 ? `+${delta} kg` : "First PR",
+          });
+          prev.oneRm = row.max_one_rm_kg;
+        } else if (row.max_volume_kg > prev.volume) {
+          const delta = prev.volume > 0 ? Math.round(row.max_volume_kg - prev.volume) : 0;
+          items.push({
+            id: `${row.session_id}-${row.exercise_id}-vol`,
+            exerciseId: row.exercise_id,
+            exerciseName: row.exercise_name,
+            thumbnailUrl: thumb,
+            routineTitle: row.routine_title,
+            performedAt: row.performed_at,
+            recordType: "Best Volume",
+            valueLabel: `${Math.round(row.max_volume_kg)} kg`,
+            deltaLabel: delta > 0 ? `+${delta} kg` : "First PR",
+          });
+          prev.volume = row.max_volume_kg;
+        } else if (row.max_weight_kg === 0 && row.max_reps > prev.reps) {
+          const delta = prev.reps > 0 ? row.max_reps - prev.reps : 0;
+          items.push({
+            id: `${row.session_id}-${row.exercise_id}-reps`,
+            exerciseId: row.exercise_id,
+            exerciseName: row.exercise_name,
+            thumbnailUrl: thumb,
+            routineTitle: row.routine_title,
+            performedAt: row.performed_at,
+            recordType: "Max Reps",
+            valueLabel: `${row.max_reps} reps`,
+            deltaLabel: delta > 0 ? `+${delta} reps` : "First PR",
+          });
+          prev.reps = row.max_reps;
+        }
+
+        if (row.max_one_rm_kg > prev.oneRm) prev.oneRm = row.max_one_rm_kg;
+        if (row.max_volume_kg > prev.volume) prev.volume = row.max_volume_kg;
+        if (row.max_reps > prev.reps) prev.reps = row.max_reps;
+        runningBest.set(row.exercise_id, prev);
+        if (items.length > 0) prByMonth.set(row.month_key, items);
+      }
+
+      const personalRecordsByMonth = Array.from(prByMonth.entries())
+        .sort((a, b) => b[0].localeCompare(a[0]))
+        .map(([monthKey, records]) => {
+          const [y, m] = monthKey.split("-").map(Number);
+          const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", {
+            month: "long",
+            year: "numeric",
+            timeZone: "UTC",
+          });
+          return {
+            monthKey,
+            monthLabel,
+            records: [...records].reverse(),
+          };
+        });
+
+      return {
+        preferredGender,
+        streakWeeks,
+        totalCompletedWorkouts: allSessRes.rows.length,
+        calendar: {
+          month: monthParam,
+          activeDates: Array.from(activeDatesInMonth).sort(),
+          sessionCountsByDate,
+        },
+        muscleDistribution: {
+          range,
+          totalSets: rangeSetsRes.rows.length,
+          groups: sortedBySets,
+          mostTrained: mostTrained ? { key: mostTrained.key, label: mostTrained.label, sets: mostTrained.sets } : null,
+          leastTrained: leastTrained ? { key: leastTrained.key, label: leastTrained.label, sets: leastTrained.sets } : null,
+          pushPullRatio,
+          pushPullLabel,
+          upperPct,
+          lowerPct,
+          weeklySets,
+          avgWeeklySets,
+        },
+        exerciseHistory,
+        personalRecordsByMonth,
+      };
+    });
+
+    return reply.send(result);
+  });
+
   // Full routine detail with sections, exercises, CloudFront animations, and 3-level YouTube priority
   app.get<{ Params: { schemaId: string } }>("/api/client/workouts/:schemaId", clientOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;

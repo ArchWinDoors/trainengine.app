@@ -1395,5 +1395,28 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
         report.highlights.some((h: { kind: string; message: string }) => h.kind === "weight" && h.message.includes("5 kg")),
       "Should include motivating weight gain highlight"
     );
+
+    // Fetch Full Training Statistics & Muscle Distribution
+    const statsRes = await app.inject({
+      method: "GET",
+      url: "/api/client/statistics?range=30d",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(statsRes.statusCode, 200);
+    const stats = statsRes.json();
+
+    assert.ok(stats.streakWeeks >= 1, "Should compute at least a 1-week streak after completed workouts");
+    assert.ok(stats.totalCompletedWorkouts >= 2, "Should report total completed workouts");
+    assert.ok(Array.isArray(stats.calendar.activeDates) && stats.calendar.activeDates.length >= 1, "Calendar should mark active workout dates");
+    assert.equal(stats.muscleDistribution.groups.length, 11, "Should return all 11 canonical muscle groups");
+    assert.ok(stats.muscleDistribution.totalSets >= 4, "Should count completed sets in 30d window");
+    assert.ok(stats.muscleDistribution.mostTrained && stats.muscleDistribution.mostTrained.sets > 0, "Should identify most trained muscle group");
+    assert.ok(typeof stats.muscleDistribution.pushPullRatio === "string", "Should include push/pull ratio");
+    assert.ok(Array.isArray(stats.muscleDistribution.weeklySets) && stats.muscleDistribution.weeklySets.length >= 4, "Should return weekly sets series");
+    assert.ok(stats.exerciseHistory.some((e: { exerciseId: string }) => e.exerciseId === exerciseId), "Exercise history directory should include logged exercise");
+    assert.ok(
+      Array.isArray(stats.personalRecordsByMonth) && stats.personalRecordsByMonth.length >= 1,
+      "Should record month-by-month personal records"
+    );
   });
 });
