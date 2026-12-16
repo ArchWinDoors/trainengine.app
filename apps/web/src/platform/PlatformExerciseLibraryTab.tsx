@@ -1,4 +1,4 @@
-import { EXERCISE_CATEGORIES, type ExerciseCategory } from "@trainengine/shared";
+import { EXERCISE_CATEGORIES, matchesExerciseCategoryFilter, type ExerciseCategory } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Icon } from "../components/Icon";
@@ -863,7 +863,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
 
   const exercises = data?.exercises ?? [];
   const filtered = exercises.filter((ex) => {
-    if (catFilter !== "all" && ex.category !== catFilter) return false;
+    if (!matchesExerciseCategoryFilter(ex, catFilter)) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (

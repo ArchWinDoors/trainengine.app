@@ -1,5 +1,5 @@
 import { parseYouTubeInput } from "@trainengine/shared";
-import { EXERCISE_CATEGORIES, type ExerciseCategory } from "@trainengine/shared";
+import { EXERCISE_CATEGORIES, matchesExerciseCategoryFilter, type ExerciseCategory } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Icon } from "../components/Icon";
@@ -48,10 +48,12 @@ interface AutofillSuggestion {
 }
 
 const CATEGORIES = EXERCISE_CATEGORIES;
+const FILTER_CATEGORIES = ["all", ...EXERCISE_CATEGORIES] as const;
 
 export function TrainerExerciseLibraryPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [catFilter, setCatFilter] = useState<(typeof FILTER_CATEGORIES)[number]>("all");
   const [notice, setNotice] = useState<string | null>(null);
 
   // Preview How-To modal state
@@ -224,6 +226,7 @@ export function TrainerExerciseLibraryPage() {
   });
 
   const filtered = (data?.exercises ?? []).filter((e) => {
+    if (!matchesExerciseCategoryFilter(e, catFilter)) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -271,13 +274,31 @@ export function TrainerExerciseLibraryPage() {
         </div>
       )}
 
-      <input
-        type="search"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by exercise, muscle, or equipment…"
-        className="w-full max-w-md h-11 rounded-xl bg-surface-card border border-outline-subtle px-4 text-sm"
-      />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {FILTER_CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCatFilter(cat)}
+              className={`h-8 px-3.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                catFilter === cat
+                  ? "bg-primary text-on-primary"
+                  : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by exercise, muscle, or equipment…"
+          className="w-full sm:w-72 h-10 rounded-xl bg-surface-card border border-outline-subtle px-4 text-sm"
+        />
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map((ex) => (

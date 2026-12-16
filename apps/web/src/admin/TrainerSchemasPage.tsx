@@ -1,5 +1,4 @@
-import { parseYouTubeInput } from "@trainengine/shared";
-import { EXERCISE_CATEGORIES } from "@trainengine/shared";
+import { EXERCISE_CATEGORIES, matchesExerciseCategoryFilter, parseYouTubeInput } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -11,6 +10,8 @@ interface LibraryExercise {
   id: string;
   name: string;
   category: string;
+  equipment?: string | null;
+  primaryMuscles?: string[];
   thumbnailUrl: string | null;
   defaultMetrics: string[];
 }
@@ -806,9 +807,14 @@ export function TrainerSchemasPage() {
   const filteredLib = useMemo(() => {
     const q = libSearch.trim().toLowerCase();
     return (libData?.exercises ?? []).filter((ex) => {
-      if (libCategory !== "all" && ex.category.toLowerCase() !== libCategory) return false;
+      if (!matchesExerciseCategoryFilter(ex, libCategory)) return false;
       if (!q) return true;
-      return ex.name.toLowerCase().includes(q) || ex.category.toLowerCase().includes(q);
+      return (
+        ex.name.toLowerCase().includes(q) ||
+        ex.category.toLowerCase().includes(q) ||
+        (ex.equipment ?? "").toLowerCase().includes(q) ||
+        (ex.primaryMuscles ?? []).some((m) => m.toLowerCase().includes(q))
+      );
     });
   }, [libData?.exercises, libSearch, libCategory]);
 

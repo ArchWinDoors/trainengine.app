@@ -1,4 +1,4 @@
-import { EXERCISE_CATEGORIES } from "@trainengine/shared";
+import { EXERCISE_CATEGORIES, matchesExerciseCategoryFilter } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -95,6 +95,7 @@ interface CatalogExercise {
   name: string;
   category: string;
   equipment: string | null;
+  primaryMuscles?: string[];
   thumbnailUrl: string | null;
   defaultMetrics: { columns?: string[] } | string[] | null;
 }
@@ -2560,13 +2561,14 @@ export function ClientWorkoutsPage() {
             <div className="max-h-72 overflow-y-auto flex flex-col gap-2 pr-0.5">
               {(catalogData?.exercises ?? [])
                 .filter((cat) => {
-                  if (addExCategory !== "all" && cat.category.toLowerCase() !== addExCategory) return false;
+                  if (!matchesExerciseCategoryFilter(cat, addExCategory)) return false;
                   const q = addExSearch.trim().toLowerCase();
                   if (!q) return true;
                   return (
                     cat.name.toLowerCase().includes(q) ||
                     cat.category.toLowerCase().includes(q) ||
-                    (cat.equipment ?? "").toLowerCase().includes(q)
+                    (cat.equipment ?? "").toLowerCase().includes(q) ||
+                    (cat.primaryMuscles ?? []).some((m) => m.toLowerCase().includes(q))
                   );
                 })
                 .slice(0, 50)
@@ -2660,13 +2662,14 @@ export function ClientWorkoutsPage() {
             <div className="max-h-72 overflow-y-auto flex flex-col gap-2 pr-0.5">
               {(catalogData?.exercises ?? [])
                 .filter((cat) => {
-                  if (swapCategory !== "all" && cat.category.toLowerCase() !== swapCategory) return false;
+                  if (!matchesExerciseCategoryFilter(cat, swapCategory)) return false;
                   const q = swapSearch.trim().toLowerCase();
                   if (!q) return true;
                   return (
                     cat.name.toLowerCase().includes(q) ||
                     cat.category.toLowerCase().includes(q) ||
-                    (cat.equipment ?? "").toLowerCase().includes(q)
+                    (cat.equipment ?? "").toLowerCase().includes(q) ||
+                    (cat.primaryMuscles ?? []).some((m) => m.toLowerCase().includes(q))
                   );
                 })
                 .slice(0, 50)

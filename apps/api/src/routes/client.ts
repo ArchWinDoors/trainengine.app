@@ -1852,11 +1852,11 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const clientId = req.authUser!.id;
     const exercises = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
       const res = await db.query(
-        `SELECT id, name, category, equipment, thumbnail_key, default_metrics
+        `SELECT id, name, category, equipment, primary_muscles, thumbnail_key, default_metrics
          FROM exercises
          WHERE (trainer_id IS NULL AND is_published = TRUE) OR trainer_id = $1
          ORDER BY name ASC
-         LIMIT 200`,
+         LIMIT 1000`,
         [trainerId]
       );
       return res.rows.map((e) => ({
@@ -1864,6 +1864,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
         name: e.name,
         category: e.category,
         equipment: e.equipment,
+        primaryMuscles: e.primary_muscles ?? [],
         thumbnailUrl: resolveCdnUrl(e.thumbnail_key),
         defaultMetrics: e.default_metrics,
       }));

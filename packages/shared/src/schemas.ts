@@ -189,6 +189,78 @@ export const EXERCISE_CATEGORIES = [
 export type ExerciseCategory = (typeof EXERCISE_CATEGORIES)[number];
 export const ExerciseCategorySchema = z.enum(EXERCISE_CATEGORIES);
 
+const WEIGHTED_EQUIPMENT_RE =
+  /(barbell|dumbbell|kettlebell|ez[- ]?bar|trap bar|hex bar|weight plate|plate|weighted|smith machine|cable|machine|landmine|\bdb\b|\bbb\b|\bkb\b)/i;
+const CARDIO_MACHINE_RE = /(rowing machine|stationary bike|treadmill|elliptical|stairmaster|assault bike|air bike)/i;
+
+const BODY_PART_MUSCLE_RE: Partial<Record<ExerciseCategory, RegExp>> = {
+  chest: /(chest|pector|\bpec\b|pecs)/i,
+  back: /(back|\blat\b|lats|rhomboid|trapez|\btrap\b|traps|erector|spinal|rear delt)/i,
+  shoulders: /(shoulder|deltoid|\bdelt\b|delts|rotator)/i,
+  arms: /(bicep|tricep|forearm|brachialis|wrist|grip)/i,
+  legs: /(quad|hamstring|calf|calves|thigh|adductor|gastroc|soleus|tibialis)/i,
+  glutes: /(glute|hip|abductor|piriformis)/i,
+  core: /(core|\babs?\b|abdom|oblique|transverse)/i,
+};
+
+/**
+ * Smart category filter matcher shared across Platform, Trainer, and Client exercise pickers.
+ * - "weights" matches category === "weights" PLUS any non-cardio weighted equipment exercise
+ *   (Dumbbell, Barbell, Kettlebell, EZ-Bar, Trap Bar, Weight Plate, Smith Machine, Cable, Machine).
+ * - Body-part filters ("chest", "back", "shoulders", "arms", "legs", "glutes", "core") also
+ *   match legacy "strength" exercises targeting those primary muscles.
+ */
+export function matchesExerciseCategoryFilter(
+  ex: {
+    name?: string | null;
+    category?: string | null;
+    equipment?: string | null;
+    primaryMuscles?: string[] | null;
+    primary_muscles?: string[] | null;
+    defaultMetrics?: string[] | { columns?: string[] } | null;
+    default_metrics?: string[] | null;
+  },
+  filter: string
+): boolean {
+  const f = filter.toLowerCase();
+  if (f === "all") return true;
+
+  const cat = (ex.category ?? "").toLowerCase();
+  if (cat === f) return true;
+
+  const equip = (ex.equipment ?? "").trim();
+  const name = (ex.name ?? "").trim();
+
+  if (f === "weights") {
+    if (cat === "cardio" || CARDIO_MACHINE_RE.test(name) || CARDIO_MACHINE_RE.test(equip)) {
+      return false;
+    }
+    if (WEIGHTED_EQUIPMENT_RE.test(equip) || WEIGHTED_EQUIPMENT_RE.test(name)) {
+      return true;
+    }
+    const rawMetrics = ex.defaultMetrics ?? ex.default_metrics;
+    const metrics = Array.isArray(rawMetrics)
+      ? rawMetrics
+      : Array.isArray(rawMetrics?.columns)
+        ? rawMetrics.columns
+        : [];
+    if (metrics.includes("weight") && !/^bodyweight$/i.test(equip)) {
+      return true;
+    }
+    return false;
+  }
+
+  const muscleRe = BODY_PART_MUSCLE_RE[f as ExerciseCategory];
+  if (muscleRe) {
+    const muscles = ex.primaryMuscles ?? ex.primary_muscles ?? [];
+    if (muscles.some((m) => muscleRe.test(m))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export const TrackingMetricSchema = z.enum(["reps", "weight", "time", "rir", "distance"]);
 
 export const CreateExerciseSchema = z.object({
