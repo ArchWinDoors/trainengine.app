@@ -1,4 +1,4 @@
-import type { TenantBootstrap } from "@trainengine/shared";
+import { deriveBrandTokens, type DerivedBrandTokens, type TenantBootstrap } from "@trainengine/shared";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -15,14 +15,16 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function buildTenantHeadInjection(tenant: TenantBootstrap): string {
-  const { tokens } = tenant;
+function buildTenantHeadInjection(tenant: TenantBootstrap, effectiveTokens: DerivedBrandTokens): string {
+  const tokens = effectiveTokens;
   const safeJson = JSON.stringify(tenant).replace(/</g, "\\u003c");
   return `
   <title>${escapeHtml(tenant.brandName)}</title>
   <link rel="manifest" href="/api/public/manifest.webmanifest" />
   ${(tenant.faviconUrl || tenant.iconUrl || tenant.logoUrl) ? `<link rel="icon" href="${escapeHtml((tenant.faviconUrl || tenant.iconUrl || tenant.logoUrl)!)}" />` : ""}
   <meta name="theme-color" content="${escapeHtml(tokens.primary)}" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <style id="te-brand-vars">
     :root {
       --brand-primary: ${tokens.primary};
@@ -31,6 +33,8 @@ function buildTenantHeadInjection(tenant: TenantBootstrap): string {
       --brand-primary-tint: ${tokens.primaryTint};
       --brand-primary-border: ${tokens.primaryBorder};
       --brand-on-primary: ${tokens.onPrimary};
+      --brand-on-primary-tint: ${tokens.onPrimaryTint};
+      --brand-primary-text: ${tokens.primaryText};
       --brand-header-gradient-start: ${tokens.headerGradientStart};
       --brand-header-gradient-end: ${tokens.headerGradientEnd};
     }
@@ -68,7 +72,11 @@ export async function registerHtmlEntryRoute(app: FastifyInstance) {
     }
 
     const template = await loadIndexHtml();
-    const headBlock = buildTenantHeadInjection(tenant);
+    const effectiveTokens =
+      req.authUser?.role === "client" && req.authUser.themeColorHex
+        ? deriveBrandTokens(req.authUser.themeColorHex)
+        : tenant.tokens;
+    const headBlock = buildTenantHeadInjection(tenant, effectiveTokens);
 
     if (template) {
       const hydrated = template

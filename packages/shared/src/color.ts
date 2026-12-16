@@ -5,6 +5,10 @@ export interface DerivedBrandTokens {
   primaryTint: string;
   primaryBorder: string;
   onPrimary: "#111112" | "#FFFFFF";
+  /** High-contrast foreground for tinted buttons/pills (`bg-primary-tint`). White on dark themes like red. */
+  onPrimaryTint: string;
+  /** High-contrast accent text color on dark `#19191B` / `#222225` cards. */
+  primaryText: string;
   headerGradientStart: string;
   headerGradientEnd: string;
 }
@@ -91,6 +95,23 @@ export function deriveBrandTokens(
   const tintRgb = mixRgb(obsidian, rgb, 0.18);
   const borderRgb = mixRgb(obsidian, rgb, 0.34);
 
+  const primaryTint = rgbToHex(...tintRgb);
+  const primaryBorder = rgbToHex(...borderRgb);
+
+  // Use crisp white text on tinted buttons whenever primary-on-tint contrast is weak (e.g. red/crimson/deep blue)
+  const onPrimaryTint =
+    contrastRatio(primary, primaryTint) >= 4.8 ? primary : "#FFFFFF";
+
+  // Ensure standalone accent text on elevated dark cards (#222225) always meets WCAG AA (>= 4.8:1)
+  let primaryText = primary;
+  if (contrastRatio(primaryText, "#222225") < 4.8) {
+    for (let step = 1; step <= 10; step++) {
+      const lifted = rgbToHex(...mixRgb(rgb, white, step * 0.08));
+      primaryText = lifted;
+      if (contrastRatio(lifted, "#222225") >= 5.2) break;
+    }
+  }
+
   const headerGradientEnd = gradientEndOverride
     ? normalizeHex(gradientEndOverride, rgbToHex(...pressedRgb))
     : rgbToHex(...pressedRgb);
@@ -99,9 +120,11 @@ export function deriveBrandTokens(
     primary,
     primaryHover: rgbToHex(...hoverRgb),
     primaryPressed: rgbToHex(...pressedRgb),
-    primaryTint: rgbToHex(...tintRgb),
-    primaryBorder: rgbToHex(...borderRgb),
+    primaryTint,
+    primaryBorder,
     onPrimary,
+    onPrimaryTint,
+    primaryText,
     headerGradientStart: primary,
     headerGradientEnd,
   };

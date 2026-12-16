@@ -1,3 +1,4 @@
+import { normalizeHex } from "@trainengine/shared";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -59,19 +60,24 @@ export async function registerPublicRoutes(app: FastifyInstance) {
     return reply.send({ tenant: req.tenant, maintenance });
   });
 
-  // Dynamic per-tenant PWA manifest so "Add to Home Screen" uses the trainer's brand & icon
+  // Dynamic per-tenant (and per-client theme) PWA manifest so "Add to Home Screen" matches active theme color
   app.get("/api/public/manifest.webmanifest", async (req, reply) => {
     const tenant = req.tenant;
     if (!tenant) {
       return reply.code(404).send({ error: "Unknown domain" });
     }
+    const clientHex =
+      req.authUser?.role === "client" && req.authUser.themeColorHex
+        ? normalizeHex(req.authUser.themeColorHex, tenant.tokens.primary)
+        : null;
+    const themeColor = clientHex ?? tenant.tokens.primary;
     const manifest = {
       name: tenant.brandName,
       short_name: tenant.brandName.slice(0, 16),
       start_url: "/",
       display: "standalone",
       background_color: "#111112",
-      theme_color: tenant.tokens.primary,
+      theme_color: themeColor,
       icons: (tenant.iconUrl || tenant.logoUrl)
         ? [
             { src: (tenant.iconUrl || tenant.logoUrl)!, sizes: "192x192" },
@@ -81,7 +87,7 @@ export async function registerPublicRoutes(app: FastifyInstance) {
     };
     return reply
       .header("Content-Type", "application/manifest+json; charset=utf-8")
-      .header("Cache-Control", "public, max-age=300")
+      .header("Cache-Control", clientHex ? "private, no-cache" : "public, max-age=300")
       .send(manifest);
   });
 

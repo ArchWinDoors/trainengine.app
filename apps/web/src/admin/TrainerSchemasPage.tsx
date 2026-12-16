@@ -1,6 +1,6 @@
 import { parseYouTubeInput } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
@@ -214,6 +214,16 @@ export function TrainerSchemasPage() {
   const [dragOverTarget, setDragOverTarget] = useState<{ sIdx: number; eIdx: number | "end" } | null>(null);
 
   const [collapsedExKeys, setCollapsedExKeys] = useState<Record<string, boolean>>({});
+  const [recentlyAddedKey, setRecentlyAddedKey] = useState<string | null>(null);
+  const [addedToast, setAddedToast] = useState<{ name: string; sectionTitle: string } | null>(null);
+  const [removeConfirmTarget, setRemoveConfirmTarget] = useState<{
+    sIdx: number;
+    eIdx: number;
+    name: string;
+  } | null>(null);
+  const exerciseCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const libraryPanelRef = useRef<HTMLElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [exUploadPct, setExUploadPct] = useState<Record<string, number>>({});
   const [exUploadErr, setExUploadErr] = useState<Record<string, string>>({});
   const [lastSavedPlan, setLastSavedPlan] = useState<{ id: string; title: string } | null>(null);
@@ -304,7 +314,12 @@ export function TrainerSchemasPage() {
           : [makeDefaultSection("Workout")];
       setSections(loadedSections);
       setActiveSectionIdx(0);
-      setCollapsedExKeys({});
+      // Start all existing exercise cards collapsed for clean mobile & desktop scanning
+      const initialCollapsed: Record<string, boolean> = {};
+      for (const sec of loadedSections) {
+        for (const item of sec.exercises) initialCollapsed[item.key] = true;
+      }
+      setCollapsedExKeys(initialCollapsed);
       // Auto-minimize Saved Plans while editing so Exercise Library is immediately visible
       setSavedPlansMinimized(true);
     } catch (err) {
@@ -527,6 +542,11 @@ export function TrainerSchemasPage() {
       setActiveSectionIdx(prev.length);
       return [...prev, newSec];
     });
+    setCollapsedExKeys((prev) => {
+      const next = { ...prev };
+      for (const ex of newSec.exercises) next[ex.key] = true;
+      return next;
+    });
     setSavedMsg(`Inserted "${block.title}" (${block.exercises.length} exercises) into this plan.`);
   }
 
@@ -626,6 +646,19 @@ export function TrainerSchemasPage() {
 
   function addExercise(ex: LibraryExercise) {
     const safeIdx = Math.min(activeSectionIdx, sections.length - 1);
+    const newKey = uid();
+    const targetSectionTitle = sections[safeIdx]?.title || "Section";
+
+    // Collapse existing cards so the newly added exercise stands out cleanly on mobile & desktop
+    setCollapsedExKeys((prev) => {
+      const next: Record<string, boolean> = { ...prev };
+      for (const sec of sections) {
+        for (const item of sec.exercises) next[item.key] = true;
+      }
+      next[newKey] = false;
+      return next;
+    });
+
     setSections((prev) =>
       prev.map((sec, idx) =>
         idx === safeIdx
@@ -634,7 +667,7 @@ export function TrainerSchemasPage() {
               exercises: [
                 ...sec.exercises,
                 {
-                  key: uid(),
+                  key: newKey,
                   exerciseId: ex.id,
                   name: ex.name,
                   prescribedSets: "3",
@@ -653,6 +686,24 @@ export function TrainerSchemasPage() {
           : sec
       )
     );
+
+    setRecentlyAddedKey(newKey);
+    setAddedToast({ name: ex.name, sectionTitle: targetSectionTitle });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setRecentlyAddedKey((cur) => (cur === newKey ? null : cur));
+      setAddedToast(null);
+    }, 3200);
+
+    // Smoothly scroll the newly added exercise card into view so it's unmistakable on mobile
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = exerciseCardRefs.current[newKey];
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      });
+    });
   }
 
   function updateSection(sIdx: number, patch: Partial<DraftSection>) {
@@ -1032,7 +1083,10 @@ export function TrainerSchemasPage() {
             )}
           </section>
 
-          <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
+          <section
+            ref={libraryPanelRef}
+            className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3"
+          >
             {/* Segmented Tab: Exercise Library | Saved Blocks */}
             <div className="flex bg-surface-card-elevated p-1 rounded-full border border-outline-subtle">
               <button
@@ -1110,29 +1164,42 @@ export function TrainerSchemasPage() {
                   {filteredLib.length === 0 ? (
                     <p className="text-xs text-on-surface-muted py-4 text-center">No exercises match your search.</p>
                   ) : (
-                    filteredLib.map((ex) => (
-                      <button
-                        key={ex.id}
-                        type="button"
-                        onClick={() => addExercise(ex)}
-                        className="bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle rounded-xl p-2.5 flex items-center justify-between gap-2.5 text-left cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
-                            {ex.thumbnailUrl ? (
-                              <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
-                            ) : (
-                              <Icon name="fitness_center" size={18} className="text-surface" />
+                    filteredLib.map((ex) => {
+                      const inPlanCount = sections.reduce(
+                        (count, sec) => count + sec.exercises.filter((item) => item.exerciseId === ex.id).length,
+                        0
+                      );
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() => addExercise(ex)}
+                          className="bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle rounded-xl p-2.5 flex items-center justify-between gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
+                              {ex.thumbnailUrl ? (
+                                <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
+                              ) : (
+                                <Icon name="fitness_center" size={18} className="text-surface" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium truncate">{ex.name}</div>
+                              <div className="text-[11px] text-on-surface-muted capitalize">{ex.category}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {inPlanCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-success-tint text-success text-[10px] font-bold tabular-nums">
+                                {inPlanCount > 1 ? `×${inPlanCount}` : "Added"}
+                              </span>
                             )}
+                            <Icon name="add_circle" size={20} className="text-primary shrink-0" />
                           </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium truncate">{ex.name}</div>
-                            <div className="text-[11px] text-on-surface-muted capitalize">{ex.category}</div>
-                          </div>
-                        </div>
-                        <Icon name="add_circle" size={20} className="text-primary shrink-0" />
-                      </button>
-                    ))
+                        </button>
+                      );
+                    })
                   )}
                 </div>
               </>
@@ -1620,9 +1687,14 @@ export function TrainerSchemasPage() {
                             ? "BW"
                             : `${ex.targetWeightKg} kg`
                           : null;
+                      const isRecentlyAdded = recentlyAddedKey === ex.key;
                       return (
                         <div
                           key={ex.key}
+                          ref={(el) => {
+                            if (el) exerciseCardRefs.current[ex.key] = el;
+                            else delete exerciseCardRefs.current[ex.key];
+                          }}
                           draggable
                           onDragStart={(e) => {
                             e.stopPropagation();
@@ -1651,11 +1723,13 @@ export function TrainerSchemasPage() {
                             setDragSource(null);
                             setDragOverTarget(null);
                           }}
-                          className={`bg-surface-card-elevated border rounded-2xl p-4 flex flex-col gap-3 transition-all ${
+                          className={`bg-surface-card-elevated border rounded-2xl flex flex-col gap-3 transition-all ${
+                            isCollapsed ? "px-3 py-2.5" : "p-4"
+                          } ${
                             isDraggingThis
                               ? "opacity-45 border-primary/50 scale-[0.99]"
-                              : isDropBeforeThis
-                                ? "border-primary ring-2 ring-primary/60"
+                              : isDropBeforeThis || isRecentlyAdded
+                                ? "border-primary ring-2 ring-primary/70"
                                 : "border-outline-subtle"
                           }`}
                         >
@@ -1663,7 +1737,7 @@ export function TrainerSchemasPage() {
                             <div className="flex items-center gap-1.5 flex-1 min-w-0">
                               <span
                                 title="Drag to reorder or move to another section"
-                                className="text-on-surface-muted hover:text-primary cursor-grab active:cursor-grabbing flex items-center shrink-0 select-none"
+                                className="hidden sm:flex text-on-surface-muted hover:text-primary cursor-grab active:cursor-grabbing items-center shrink-0 select-none"
                               >
                                 <Icon name="drag_indicator" size={18} />
                               </span>
@@ -1679,16 +1753,23 @@ export function TrainerSchemasPage() {
                                   className="text-on-surface-muted shrink-0"
                                 />
                                 <div className="min-w-0">
-                                  <span className="font-semibold text-sm block truncate">
-                                    {i + 1}. {ex.name}
-                                  </span>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="font-semibold text-sm truncate">
+                                      {i + 1}. {ex.name}
+                                    </span>
+                                    {isRecentlyAdded && (
+                                      <span className="px-1.5 py-0.5 rounded-full bg-primary text-on-primary text-[10px] font-bold shrink-0">
+                                        Added
+                                      </span>
+                                    )}
+                                  </div>
                                   {isCollapsed && (
                                     <span className="text-[11px] text-on-surface-muted tabular-nums block truncate mt-0.5">
                                       {ex.prescribedSets || "3"} sets
                                       {ex.repRangeLabel ? ` · ${ex.repRangeLabel}` : ""}
                                       {weightLabel ? ` · ${weightLabel}` : ""}
                                       {ex.rirTarget ? ` · RIR ${ex.rirTarget}` : ""}
-                                      {ex.restSeconds ? ` · ${ex.restSeconds}s rest` : ""}
+                                      {ex.restSeconds ? ` · ${ex.restSeconds}s` : ""}
                                     </span>
                                   )}
                                 </div>
@@ -1715,10 +1796,12 @@ export function TrainerSchemasPage() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => removeExercise(sIdx, i)}
-                                className="text-destructive text-xs font-semibold px-2 py-1 rounded-lg hover:bg-destructive-tint cursor-pointer"
+                                onClick={() => setRemoveConfirmTarget({ sIdx, eIdx: i, name: ex.name })}
+                                title={`Remove ${ex.name}`}
+                                aria-label={`Remove ${ex.name}`}
+                                className="w-7 h-7 rounded-full text-on-surface-muted hover:text-destructive hover:bg-destructive-tint flex items-center justify-center cursor-pointer transition-colors"
                               >
-                                Remove
+                                <Icon name="close" size={16} />
                               </button>
                             </div>
                           </div>
@@ -2011,6 +2094,21 @@ export function TrainerSchemasPage() {
                             </>
                           )}
                       </div>
+                    )}
+                    {sec.exercises.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveSectionIdx(sIdx);
+                          setLeftLibTab("exercises");
+                          libraryPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }}
+                        className="lg:hidden h-9 rounded-xl bg-surface-card border border-dashed border-outline hover:border-primary text-xs font-semibold text-on-surface-secondary hover:text-primary inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Icon name="arrow_upward" size={15} />
+                        <span>Add Another Exercise from Library</span>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -2380,6 +2478,65 @@ export function TrainerSchemasPage() {
           </div>
         </form>
       </ModalDialog>
+
+      {/* Confirm Remove Exercise Modal */}
+      <ModalDialog
+        open={Boolean(removeConfirmTarget)}
+        onClose={() => setRemoveConfirmTarget(null)}
+        title="Remove Exercise"
+        maxWidthClass="max-w-sm"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-on-surface-secondary">
+            Remove <strong className="text-on-surface">{removeConfirmTarget?.name}</strong> from this section?
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setRemoveConfirmTarget(null)}
+              className="h-10 px-4 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (removeConfirmTarget) {
+                  removeExercise(removeConfirmTarget.sIdx, removeConfirmTarget.eIdx);
+                }
+                setRemoveConfirmTarget(null);
+              }}
+              className="h-10 px-5 rounded-full bg-destructive text-on-destructive text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Icon name="delete_outline" size={16} />
+              <span>Remove</span>
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+
+      {/* Floating Feedback Toast When Adding Exercise */}
+      {addedToast && (
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm z-40 rounded-2xl bg-surface-card/95 backdrop-blur-xl border border-primary-border shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Icon name="check_circle" size={18} className="text-success shrink-0" />
+            <div className="text-xs min-w-0">
+              <div className="font-semibold text-on-surface truncate">Added {addedToast.name}</div>
+              <div className="text-[11px] text-on-surface-muted truncate">to {addedToast.sectionTitle}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setAddedToast(null);
+              libraryPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            className="lg:hidden h-7 px-2.5 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold shrink-0 cursor-pointer"
+          >
+            Library ↑
+          </button>
+        </div>
+      )}
     </div>
   );
 }

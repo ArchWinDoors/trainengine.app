@@ -8,6 +8,8 @@
   --brand-primary-tint: #003825;
   --brand-primary-border: #005137;
   --brand-on-primary: #111112;
+  --brand-on-primary-tint: #34D399;
+  --brand-primary-text: #34D399;
   --brand-header-gradient-start: #34D399;
   --brand-header-gradient-end: #11C28A;
   accent-color: var(--brand-primary);
@@ -20,6 +22,8 @@
   --color-primary-tint: var(--brand-primary-tint);
   --color-primary-border: var(--brand-primary-border);
   --color-on-primary: var(--brand-on-primary);
+  --color-on-primary-tint: var(--brand-on-primary-tint);
+  --color-primary-text: var(--brand-primary-text);
   --color-header-gradient-start: var(--brand-header-gradient-start);
   --color-header-gradient-end: var(--brand-header-gradient-end);
 
@@ -84,4 +88,15 @@ dialog::backdrop {
   backdrop-filter: blur(10px);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/* Automatic high-contrast text for darker brand themes (e.g. red/crimson/deep blue) on dark surfaces */
+[class*="bg-primary-tint"].text-primary {
+  color: var(--brand-on-primary-tint, #FFFFFF);
+}
+[class*="bg-primary-tint"][class*="hover:text-on-primary"]:hover {
+  color: var(--brand-on-primary);
+}
+.text-primary:not([class*="bg-primary-tint"]):not([class*="bg-primary/"]) {
+  color: var(--brand-primary-text, var(--brand-primary));
 }

@@ -1,4 +1,4 @@
-import { deriveBrandTokens, parseYouTubeInput } from "@trainengine/shared";
+import { contrastRatio, deriveBrandTokens, parseYouTubeInput } from "@trainengine/shared";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
@@ -12,12 +12,19 @@ import {
 } from "../src/lib/appleAuth.js";
 
 describe("Shared white-label & YouTube utilities", () => {
-  it("computes WCAG AA onPrimary contrast automatically", () => {
+  it("computes WCAG AA onPrimary, onPrimaryTint, and primaryText contrast automatically", () => {
     const emerald = deriveBrandTokens("#34D399");
     assert.equal(emerald.onPrimary, "#111112");
+    assert.equal(emerald.onPrimaryTint, "#34D399");
 
     const royalBlue = deriveBrandTokens("#1D4ED8");
     assert.equal(royalBlue.onPrimary, "#FFFFFF");
+    assert.equal(royalBlue.onPrimaryTint, "#FFFFFF");
+
+    const crimsonRed = deriveBrandTokens("#B91C1C");
+    assert.equal(crimsonRed.onPrimary, "#FFFFFF");
+    assert.equal(crimsonRed.onPrimaryTint, "#FFFFFF");
+    assert.ok(contrastRatio(crimsonRed.primaryText, "#222225") >= 4.8);
   });
 
   it("parses watch, youtu.be, shorts, embed URLs and rejects unsafe URLs", () => {
@@ -1250,6 +1257,15 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(meRes.statusCode, 200);
     assert.equal(meRes.json().user.themeColorHex, "#38BDF8");
     assert.equal(meRes.json().user.avatarUrl, "avatar:char-ivy");
+
+    // Verify PWA manifest reflects the client's personal theme color
+    const manifestRes = await app.inject({
+      method: "GET",
+      url: "/api/public/manifest.webmanifest",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(manifestRes.statusCode, 200);
+    assert.equal(manifestRes.json().theme_color, "#38BDF8");
 
     // Reset back to Studio Default + Initials
     const resetPrefs = await app.inject({

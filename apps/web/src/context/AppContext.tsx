@@ -53,6 +53,18 @@ declare global {
   }
 }
 
+function updateMetaThemeColor(colorHex: string) {
+  let meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.setAttribute("name", "theme-color");
+    document.head.appendChild(meta);
+  }
+  if (meta.getAttribute("content") !== colorHex) {
+    meta.setAttribute("content", colorHex);
+  }
+}
+
 function writeCssBrandVars(tokens: DerivedBrandTokens) {
   const root = document.documentElement;
   root.style.setProperty("--brand-primary", tokens.primary);
@@ -61,8 +73,11 @@ function writeCssBrandVars(tokens: DerivedBrandTokens) {
   root.style.setProperty("--brand-primary-tint", tokens.primaryTint);
   root.style.setProperty("--brand-primary-border", tokens.primaryBorder);
   root.style.setProperty("--brand-on-primary", tokens.onPrimary);
+  root.style.setProperty("--brand-on-primary-tint", tokens.onPrimaryTint ?? tokens.primary);
+  root.style.setProperty("--brand-primary-text", tokens.primaryText ?? tokens.primary);
   root.style.setProperty("--brand-header-gradient-start", tokens.headerGradientStart);
   root.style.setProperty("--brand-header-gradient-end", tokens.headerGradientEnd);
+  updateMetaThemeColor(tokens.primary);
 }
 
 function resolveEffectiveTokens(
@@ -156,7 +171,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (window.__TENANT__?.tokens) {
+    if (window.__TENANT__?.tokens && !document.getElementById("te-brand-vars")) {
       writeCssBrandVars(window.__TENANT__.tokens);
     }
     void refreshSession();
