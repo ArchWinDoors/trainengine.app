@@ -171,12 +171,30 @@ export const CreateClientInviteSchema = z.object({
   fullName: z.string().trim().min(1).max(120).optional(),
 });
 
+export const EXERCISE_CATEGORIES = [
+  "strength",
+  "weights",
+  "chest",
+  "back",
+  "shoulders",
+  "arms",
+  "legs",
+  "glutes",
+  "core",
+  "cardio",
+  "mobility",
+  "rehab",
+] as const;
+
+export type ExerciseCategory = (typeof EXERCISE_CATEGORIES)[number];
+export const ExerciseCategorySchema = z.enum(EXERCISE_CATEGORIES);
+
 export const TrackingMetricSchema = z.enum(["reps", "weight", "time", "rir", "distance"]);
 
 export const CreateExerciseSchema = z.object({
   slug: SlugSchema.optional(),
   name: z.string().trim().min(2).max(140),
-  category: z.enum(["strength", "mobility", "cardio", "rehab", "core"]).default("strength"),
+  category: ExerciseCategorySchema.default("strength"),
   primaryMuscles: z.array(z.string().trim().min(1)).default([]),
   secondaryMuscles: z.array(z.string().trim().min(1)).default([]),
   equipment: z.string().trim().max(80).nullable().optional(),

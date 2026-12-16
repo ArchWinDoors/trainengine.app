@@ -1,3 +1,4 @@
+import { EXERCISE_CATEGORIES, type ExerciseCategory } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Icon } from "../components/Icon";
@@ -8,7 +9,7 @@ interface GlobalExerciseRow {
   id: string;
   slug: string;
   name: string;
-  category: "strength" | "mobility" | "cardio" | "rehab" | "core";
+  category: ExerciseCategory;
   primary_muscles: string[];
   secondary_muscles: string[];
   equipment: string | null;
@@ -65,7 +66,7 @@ interface AutofillSuggestion {
 
 type MediaGender = "male" | "female";
 
-const CATEGORIES = ["all", "strength", "mobility", "cardio", "rehab", "core"] as const;
+const CATEGORIES = ["all", ...EXERCISE_CATEGORIES] as const;
 const METRIC_OPTIONS = ["reps", "weight", "time", "rir", "distance"] as const;
 
 /**
@@ -1166,11 +1167,11 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                 onChange={(e) => setCategory(e.target.value as GlobalExerciseRow["category"])}
                 className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm capitalize"
               >
-                <option value="strength">Strength</option>
-                <option value="mobility">Mobility</option>
-                <option value="cardio">Cardio</option>
-                <option value="rehab">Rehab</option>
-                <option value="core">Core</option>
+                {EXERCISE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat.charAt(0).toUpperCase() + cat.slice(1)}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="flex flex-col gap-1">

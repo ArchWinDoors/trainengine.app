@@ -1,10 +1,11 @@
+import { EXERCISE_CATEGORIES, ExerciseCategorySchema } from "@trainengine/shared";
 import { z } from "zod";
 import { config } from "../config.js";
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
 export const ExerciseAutofillResultSchema = z.object({
-  category: z.enum(["strength", "mobility", "cardio", "rehab", "core"]).default("strength"),
+  category: ExerciseCategorySchema.default("strength"),
   equipment: z.string().trim().max(80).default("Bodyweight"),
   primaryMuscles: z.array(z.string().trim().min(1)).max(6).default([]),
   secondaryMuscles: z.array(z.string().trim().min(1)).max(6).default([]),
@@ -59,7 +60,7 @@ export async function autofillExerciseWithGemini(input: {
     ``,
     `Return ONLY valid JSON matching this exact shape:`,
     `{`,
-    `  "category": "strength" | "mobility" | "cardio" | "rehab" | "core",`,
+    `  "category": ${EXERCISE_CATEGORIES.map((c) => `"${c}"`).join(" | ")},`,
     `  "equipment": "short equipment string, e.g. Barbell, Bench or Dumbbells or Bodyweight",`,
     `  "primaryMuscles": ["1 to 3 concise muscle group names, e.g. Chest, Triceps"],`,
     `  "secondaryMuscles": ["0 to 3 secondary muscle group names"],`,

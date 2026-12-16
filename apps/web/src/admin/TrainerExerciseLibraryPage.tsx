@@ -1,4 +1,5 @@
 import { parseYouTubeInput } from "@trainengine/shared";
+import { EXERCISE_CATEGORIES, type ExerciseCategory } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Icon } from "../components/Icon";
@@ -37,7 +38,7 @@ interface TrainerExercise {
 }
 
 interface AutofillSuggestion {
-  category: "strength" | "mobility" | "cardio" | "rehab" | "core";
+  category: ExerciseCategory;
   equipment: string;
   primaryMuscles: string[];
   secondaryMuscles: string[];
@@ -46,7 +47,7 @@ interface AutofillSuggestion {
   defaultCoachCue: string;
 }
 
-const CATEGORIES = ["strength", "mobility", "cardio", "rehab", "core"] as const;
+const CATEGORIES = EXERCISE_CATEGORIES;
 
 export function TrainerExerciseLibraryPage() {
   const qc = useQueryClient();

@@ -1,4 +1,5 @@
 import { parseYouTubeInput } from "@trainengine/shared";
+import { EXERCISE_CATEGORIES } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -29,7 +30,7 @@ interface ClientOption {
 }
 
 const QUICK_WEIGHTS_KG = [0, 2.5, 5, 7.5, 10, 12.5, 15, 20, 25, 30, 40, 50];
-const EXERCISE_CATEGORIES = ["all", "strength", "mobility", "core", "cardio", "rehab"] as const;
+const EXERCISE_CATEGORIES_FILTER = ["all", ...EXERCISE_CATEGORIES] as const;
 const BLOCK_KINDS = ["warmup", "mobility", "workout", "finisher", "cooldown"] as const;
 type BlockKind = (typeof BLOCK_KINDS)[number];
 const WEEK_DAYS = [
@@ -182,7 +183,7 @@ export function TrainerSchemasPage() {
   const [planSearch, setPlanSearch] = useState("");
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [libSearch, setLibSearch] = useState("");
-  const [libCategory, setLibCategory] = useState<(typeof EXERCISE_CATEGORIES)[number]>("all");
+  const [libCategory, setLibCategory] = useState<(typeof EXERCISE_CATEGORIES_FILTER)[number]>("all");
   const [leftLibTab, setLeftLibTab] = useState<"exercises" | "blocks">("exercises");
   const [blockSearch, setBlockSearch] = useState("");
   const [blockKindFilter, setBlockKindFilter] = useState<"all" | BlockKind>("all");
@@ -1125,7 +1126,7 @@ export function TrainerSchemasPage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {EXERCISE_CATEGORIES.map((cat) => {
+                  {EXERCISE_CATEGORIES_FILTER.map((cat) => {
                     const active = libCategory === cat;
                     return (
                       <button

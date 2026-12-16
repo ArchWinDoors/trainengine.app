@@ -1,3 +1,4 @@
+import { EXERCISE_CATEGORIES } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -151,7 +152,7 @@ interface WorkoutHistoryResponse {
   sessions: WorkoutHistorySession[];
 }
 
-const SWAP_CATEGORIES = ["all", "strength", "mobility", "core", "cardio", "rehab"] as const;
+const SWAP_CATEGORIES = ["all", ...EXERCISE_CATEGORIES] as const;
 
 function SectionThumbMosaic({ exercises }: { exercises: RoutineExercise[] }) {
   if (exercises.length <= 1) {
