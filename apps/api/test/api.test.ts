@@ -1278,4 +1278,122 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(resetPrefs.json().themeColorHex, null);
     assert.equal(resetPrefs.json().avatarUrl, null);
   });
+
+  it("returns client post-workout history and weekly progress report with weight gains and active minutes", async () => {
+    const clientLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    assert.equal(clientLogin.statusCode, 200);
+    const clientCookie = clientLogin.headers["set-cookie"] as string;
+
+    const workoutsRes = await app.inject({
+      method: "GET",
+      url: "/api/client/workouts",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(workoutsRes.statusCode, 200);
+    const firstWorkout = workoutsRes.json().workouts[0];
+    assert.ok(firstWorkout?.schema_id, "Client should have at least one assigned workout");
+
+    const detailRes = await app.inject({
+      method: "GET",
+      url: `/api/client/workouts/${firstWorkout.schema_id}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(detailRes.statusCode, 200);
+    const routine = detailRes.json().routine;
+    const exerciseId = routine.sections[0].exercises[0].exerciseId as string;
+
+    // Complete Session 1 with 40 kg
+    const s1Res = await app.inject({
+      method: "POST",
+      url: "/api/client/workouts/sessions",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { schemaId: routine.id, routineTitle: routine.title },
+    });
+    assert.equal(s1Res.statusCode, 201);
+    const s1Id = s1Res.json().session.id as string;
+
+    for (const setNumber of [1, 2]) {
+      const logRes = await app.inject({
+        method: "PUT",
+        url: `/api/client/workouts/sessions/${s1Id}/sets`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+        payload: { exerciseId, setNumber, reps: 10, weightKg: 40, isCompleted: true },
+      });
+      assert.equal(logRes.statusCode, 200);
+    }
+
+    const done1 = await app.inject({
+      method: "POST",
+      url: `/api/client/workouts/sessions/${s1Id}/finish`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { durationSeconds: 1800, notes: "Baseline session" },
+    });
+    assert.equal(done1.statusCode, 200);
+
+    // Complete Session 2 with 45 kg (+5 kg gain)
+    const s2Res = await app.inject({
+      method: "POST",
+      url: "/api/client/workouts/sessions",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { schemaId: routine.id, routineTitle: routine.title },
+    });
+    assert.equal(s2Res.statusCode, 201);
+    const s2Id = s2Res.json().session.id as string;
+
+    for (const setNumber of [1, 2]) {
+      const logRes = await app.inject({
+        method: "PUT",
+        url: `/api/client/workouts/sessions/${s2Id}/sets`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+        payload: { exerciseId, setNumber, reps: 10, weightKg: 45, isCompleted: true },
+      });
+      assert.equal(logRes.statusCode, 200);
+    }
+
+    const done2 = await app.inject({
+      method: "POST",
+      url: `/api/client/workouts/sessions/${s2Id}/finish`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { durationSeconds: 2100, notes: "Progressed +5kg" },
+    });
+    assert.equal(done2.statusCode, 200);
+
+    // Fetch Post-Workout History & Progress Report
+    const histRes = await app.inject({
+      method: "GET",
+      url: "/api/client/workouts/history",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(histRes.statusCode, 200);
+    const body = histRes.json();
+
+    assert.ok(Array.isArray(body.sessions) && body.sessions.length >= 2, "Should return completed sessions");
+    const latestSession = body.sessions.find((s: { id: string }) => s.id === s2Id);
+    assert.ok(latestSession, "Latest completed session should appear in history");
+    assert.equal(latestSession.totalSets, 2);
+    assert.equal(latestSession.totalVolumeKg, 900);
+    assert.equal(latestSession.exercises.length, 1);
+
+    const report = body.progressReport;
+    assert.ok(report.workoutsThis7d >= 2, "Should count workouts completed in last 7 days");
+    assert.ok(report.activeMinutesThis7d >= 65, "Should sum active minutes from workouts + activities");
+    assert.ok(report.volumeThis7d >= 1700, "Should sum 7-day volume");
+
+    const gain = report.weightGains.find((g: { exerciseId: string }) => g.exerciseId === exerciseId);
+    assert.ok(gain, "Should detect weight gain on progressed exercise");
+    assert.equal(gain.prevMaxKg, 40);
+    assert.equal(gain.latestMaxKg, 45);
+    assert.equal(gain.deltaKg, 5);
+
+    assert.ok(
+      Array.isArray(report.highlights) &&
+        report.highlights.some((h: { kind: string; message: string }) => h.kind === "weight" && h.message.includes("5 kg")),
+      "Should include motivating weight gain highlight"
+    );
+  });
 });

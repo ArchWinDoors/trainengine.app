@@ -208,6 +208,304 @@ export async function registerClientRoutes(app: FastifyInstance) {
     return reply.send(data);
   });
 
+  // Post-Workout History + Automated Progress Report (weight increases, active minutes delta, volume trends)
+  app.get("/api/client/workouts/history", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+
+    const result = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      // 1. Recent completed workout sessions (last 30)
+      const sessionsRes = await db.query<{
+        id: string;
+        schema_id: string | null;
+        routine_title: string;
+        started_at: string;
+        completed_at: string | null;
+        duration_seconds: number | null;
+        client_notes: string | null;
+      }>(
+        `SELECT id, schema_id, routine_title, started_at, completed_at, duration_seconds, client_notes
+         FROM workout_sessions
+         WHERE client_id = $1 AND status = 'completed'
+         ORDER BY COALESCE(completed_at, started_at) DESC
+         LIMIT 30`,
+        [clientId]
+      );
+
+      const sessionIds = sessionsRes.rows.map((s) => s.id);
+      const setsBySession = new Map<
+        string,
+        Map<
+          string,
+          {
+            exerciseId: string;
+            exerciseName: string;
+            thumbnailUrl: string | null;
+            sets: Array<{
+              setNumber: number;
+              reps: number | null;
+              weightKg: number | null;
+              timeSeconds: number | null;
+              rir: number | null;
+              volumeKg: number | null;
+              estOneRmKg: number | null;
+            }>;
+          }
+        >
+      >();
+
+      if (sessionIds.length > 0) {
+        const setsRes = await db.query<{
+          session_id: string;
+          exercise_id: string;
+          exercise_name: string;
+          thumbnail_key: string | null;
+          set_number: number;
+          reps: number | null;
+          weight_kg: string | null;
+          time_seconds: number | null;
+          rir: string | null;
+          volume_kg: string | null;
+          est_one_rm_kg: string | null;
+        }>(
+          `SELECT l.session_id, l.exercise_id, e.name AS exercise_name, e.thumbnail_key,
+                  l.set_number, l.reps, l.weight_kg, l.time_seconds, l.rir,
+                  l.volume_kg, l.est_one_rm_kg
+           FROM workout_set_logs l
+           JOIN exercises e ON e.id = l.exercise_id
+           WHERE l.client_id = $1
+             AND l.session_id = ANY($2::uuid[])
+             AND l.is_completed = TRUE
+           ORDER BY l.logged_at ASC, l.set_number ASC`,
+          [clientId, sessionIds]
+        );
+
+        for (const r of setsRes.rows) {
+          let exMap = setsBySession.get(r.session_id);
+          if (!exMap) {
+            exMap = new Map();
+            setsBySession.set(r.session_id, exMap);
+          }
+          let entry = exMap.get(r.exercise_id);
+          if (!entry) {
+            entry = {
+              exerciseId: r.exercise_id,
+              exerciseName: r.exercise_name,
+              thumbnailUrl: resolveCdnUrl(r.thumbnail_key),
+              sets: [],
+            };
+            exMap.set(r.exercise_id, entry);
+          }
+          entry.sets.push({
+            setNumber: r.set_number,
+            reps: r.reps,
+            weightKg: r.weight_kg !== null ? Number(r.weight_kg) : null,
+            timeSeconds: r.time_seconds,
+            rir: r.rir !== null ? Number(r.rir) : null,
+            volumeKg: r.volume_kg !== null ? Number(r.volume_kg) : null,
+            estOneRmKg: r.est_one_rm_kg !== null ? Number(r.est_one_rm_kg) : null,
+          });
+        }
+      }
+
+      const sessions = sessionsRes.rows.map((s) => {
+        const exercises = Array.from(setsBySession.get(s.id)?.values() ?? []);
+        let totalSets = 0;
+        let totalVolumeKg = 0;
+        for (const ex of exercises) {
+          totalSets += ex.sets.length;
+          for (const st of ex.sets) {
+            totalVolumeKg += st.volumeKg ?? 0;
+          }
+        }
+        return {
+          id: s.id,
+          schemaId: s.schema_id,
+          routineTitle: s.routine_title,
+          startedAt: s.started_at,
+          completedAt: s.completed_at,
+          durationSeconds: s.duration_seconds ?? 0,
+          clientNotes: s.client_notes,
+          totalSets,
+          totalVolumeKg: Math.round(totalVolumeKg),
+          exercises,
+        };
+      });
+
+      // 2. Active Minutes & Workout Counts (Current 7d vs Previous 7d)
+      const wkStatsRes = await db.query<{
+        workouts_this_7d: number;
+        workouts_prev_7d: number;
+        workout_mins_this_7d: number;
+        workout_mins_prev_7d: number;
+      }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE COALESCE(completed_at, started_at) >= now() - interval '7 days')::int AS workouts_this_7d,
+           COUNT(*) FILTER (WHERE COALESCE(completed_at, started_at) >= now() - interval '14 days'
+                              AND COALESCE(completed_at, started_at) < now() - interval '7 days')::int AS workouts_prev_7d,
+           COALESCE(ROUND(SUM(COALESCE(duration_seconds, 0)) FILTER (WHERE COALESCE(completed_at, started_at) >= now() - interval '7 days') / 60.0), 0)::int AS workout_mins_this_7d,
+           COALESCE(ROUND(SUM(COALESCE(duration_seconds, 0)) FILTER (WHERE COALESCE(completed_at, started_at) >= now() - interval '14 days'
+                                                                       AND COALESCE(completed_at, started_at) < now() - interval '7 days') / 60.0), 0)::int AS workout_mins_prev_7d
+         FROM workout_sessions
+         WHERE client_id = $1 AND status = 'completed'`,
+        [clientId]
+      );
+
+      const actStatsRes = await db.query<{
+        act_mins_this_7d: number;
+        act_mins_prev_7d: number;
+      }>(
+        `SELECT
+           COALESCE(SUM(duration_minutes) FILTER (WHERE logged_date >= CURRENT_DATE - 6), 0)::int AS act_mins_this_7d,
+           COALESCE(SUM(duration_minutes) FILTER (WHERE logged_date >= CURRENT_DATE - 13 AND logged_date < CURRENT_DATE - 6), 0)::int AS act_mins_prev_7d
+         FROM client_activity_logs
+         WHERE client_id = $1`,
+        [clientId]
+      );
+
+      const volStatsRes = await db.query<{
+        vol_this_7d: number;
+        vol_prev_7d: number;
+      }>(
+        `SELECT
+           COALESCE(SUM(volume_kg) FILTER (WHERE logged_at >= now() - interval '7 days'), 0)::float AS vol_this_7d,
+           COALESCE(SUM(volume_kg) FILTER (WHERE logged_at >= now() - interval '14 days'
+                                             AND logged_at < now() - interval '7 days'), 0)::float AS vol_prev_7d
+         FROM workout_set_logs
+         WHERE client_id = $1 AND is_completed = TRUE`,
+        [clientId]
+      );
+
+      // 3. Per-Exercise Weight Progression (Compare each exercise's latest session max weight vs earlier best/previous session)
+      const weightProgRes = await db.query<{
+        exercise_id: string;
+        exercise_name: string;
+        latest_max_kg: number;
+        prev_max_kg: number;
+        delta_kg: number;
+      }>(
+        `WITH per_session AS (
+           SELECT l.exercise_id, e.name AS exercise_name, l.session_id,
+                  MAX(l.weight_kg)::float AS max_kg,
+                  MAX(COALESCE(ws.completed_at, ws.started_at, l.logged_at)) AS session_ts
+           FROM workout_set_logs l
+           JOIN workout_sessions ws ON ws.id = l.session_id
+           JOIN exercises e ON e.id = l.exercise_id
+           WHERE l.client_id = $1
+             AND l.is_completed = TRUE
+             AND l.weight_kg IS NOT NULL
+             AND l.weight_kg > 0
+           GROUP BY l.exercise_id, e.name, l.session_id
+         ),
+         ranked AS (
+           SELECT *, ROW_NUMBER() OVER (PARTITION BY exercise_id ORDER BY session_ts DESC) AS rn
+           FROM per_session
+         )
+         SELECT cur.exercise_id,
+                cur.exercise_name,
+                cur.max_kg AS latest_max_kg,
+                prev.max_kg AS prev_max_kg,
+                ROUND((cur.max_kg - prev.max_kg)::numeric, 1)::float AS delta_kg
+         FROM ranked cur
+         JOIN ranked prev ON prev.exercise_id = cur.exercise_id AND prev.rn = 2
+         WHERE cur.rn = 1 AND cur.max_kg > prev.max_kg
+         ORDER BY (cur.max_kg - prev.max_kg) DESC
+         LIMIT 5`,
+        [clientId]
+      );
+
+      const wk = wkStatsRes.rows[0];
+      const act = actStatsRes.rows[0];
+      const vol = volStatsRes.rows[0];
+
+      const activeMinutesThis7d = (wk?.workout_mins_this_7d ?? 0) + (act?.act_mins_this_7d ?? 0);
+      const activeMinutesPrev7d = (wk?.workout_mins_prev_7d ?? 0) + (act?.act_mins_prev_7d ?? 0);
+      const activeMinutesDelta = activeMinutesThis7d - activeMinutesPrev7d;
+
+      const volumeThis7d = Math.round(vol?.vol_this_7d ?? 0);
+      const volumePrev7d = Math.round(vol?.vol_prev_7d ?? 0);
+      const volumeDeltaKg = volumeThis7d - volumePrev7d;
+
+      const weightGains = weightProgRes.rows.map((r) => ({
+        exerciseId: r.exercise_id,
+        exerciseName: r.exercise_name,
+        latestMaxKg: r.latest_max_kg,
+        prevMaxKg: r.prev_max_kg,
+        deltaKg: r.delta_kg,
+      }));
+
+      // Build human-friendly coaching highlights for the Progress Report card
+      const highlights: Array<{
+        kind: "weight" | "activity" | "volume" | "workouts";
+        icon: string;
+        message: string;
+        detail: string;
+      }> = [];
+
+      if (weightGains.length > 0) {
+        const top = weightGains[0];
+        highlights.push({
+          kind: "weight",
+          icon: "trending_up",
+          message: `You increased your ${top.exerciseName} weight by +${top.deltaKg} kg — well done!`,
+          detail: `${top.prevMaxKg} kg → ${top.latestMaxKg} kg${weightGains.length > 1 ? ` · Plus ${weightGains.length - 1} other lift gain${weightGains.length - 1 === 1 ? "" : "s"}` : ""}`,
+        });
+      }
+
+      if (activeMinutesDelta > 0) {
+        highlights.push({
+          kind: "activity",
+          icon: "bolt",
+          message: `You were ${activeMinutesDelta} minute${activeMinutesDelta === 1 ? "" : "s"} more active this week!`,
+          detail: `${activeMinutesThis7d} active mins over the last 7 days (up from ${activeMinutesPrev7d} mins)`,
+        });
+      } else if (activeMinutesThis7d > 0) {
+        highlights.push({
+          kind: "activity",
+          icon: "timer",
+          message: `You logged ${activeMinutesThis7d} active minute${activeMinutesThis7d === 1 ? "" : "s"} this week — keep it going!`,
+          detail: `${wk?.workouts_this_7d ?? 0} completed workout${(wk?.workouts_this_7d ?? 0) === 1 ? "" : "s"} in the last 7 days`,
+        });
+      }
+
+      if (volumeDeltaKg > 0 && volumePrev7d > 0) {
+        const pct = Math.round((volumeDeltaKg / volumePrev7d) * 100);
+        highlights.push({
+          kind: "volume",
+          icon: "fitness_center",
+          message: `Total weight lifted is up +${volumeDeltaKg.toLocaleString()} kg (+${pct}%) this week!`,
+          detail: `${volumeThis7d.toLocaleString()} kg total volume across completed sets`,
+        });
+      } else if ((wk?.workouts_this_7d ?? 0) > (wk?.workouts_prev_7d ?? 0)) {
+        const diff = (wk?.workouts_this_7d ?? 0) - (wk?.workouts_prev_7d ?? 0);
+        highlights.push({
+          kind: "workouts",
+          icon: "emoji_events",
+          message: `You completed ${diff} more workout${diff === 1 ? "" : "s"} than last week!`,
+          detail: `${wk?.workouts_this_7d ?? 0} workouts in the last 7 days`,
+        });
+      }
+
+      return {
+        progressReport: {
+          workoutsThis7d: wk?.workouts_this_7d ?? 0,
+          workoutsPrev7d: wk?.workouts_prev_7d ?? 0,
+          activeMinutesThis7d,
+          activeMinutesPrev7d,
+          activeMinutesDelta,
+          volumeThis7d,
+          volumePrev7d,
+          volumeDeltaKg,
+          weightGains,
+          highlights,
+        },
+        sessions,
+      };
+    });
+
+    return reply.send(result);
+  });
+
   // Full routine detail with sections, exercises, CloudFront animations, and 3-level YouTube priority
   app.get<{ Params: { schemaId: string } }>("/api/client/workouts/:schemaId", clientOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;

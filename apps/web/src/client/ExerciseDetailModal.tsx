@@ -447,30 +447,63 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
 
           {/* Session Log Cards */}
           {sessions.map((s) => {
-            const showWeight = s.sets.some((st) => st.weightKg !== null && Number(st.weightKg) > 0);
-            const showReps = s.sets.some((st) => st.reps !== null && Number(st.reps) > 0);
-            const showTime = s.sets.some((st) => st.timeSeconds !== null && Number(st.timeSeconds) > 0);
-            const cols: Array<{ key: string; label: string; render: (st: (typeof s.sets)[number]) => string }> = [
-              { key: "set", label: "Set", render: (st) => String(st.setNumber) },
-            ];
-            if (showWeight) cols.push({ key: "weight", label: "Weight", render: (st) => `${st.weightKg ?? 0} kg` });
-            if (showReps) cols.push({ key: "reps", label: "Reps", render: (st) => `${st.reps ?? "-"}` });
-            if (showTime) cols.push({ key: "time", label: "Time", render: (st) => `${st.timeSeconds ?? "-"}s` });
-            if (showWeight && showReps) {
-              cols.push({ key: "1rm", label: "1RM", render: (st) => (st.estOneRmKg ? `${st.estOneRmKg}` : "-") });
-              cols.push({ key: "vol", label: "Vol", render: (st) => (st.volumeKg ? `${st.volumeKg}` : "-") });
+            const hasReps = s.sets.some((st) => st.reps !== null && Number(st.reps) > 0);
+            const hasWeight = s.sets.some((st) => st.weightKg !== null);
+            const hasTime = s.sets.some((st) => st.timeSeconds !== null && Number(st.timeSeconds) > 0);
+            const sessionIsTimeOnly = hasTime && !hasReps && !s.sets.some((st) => Number(st.weightKg ?? 0) > 0);
+
+            const cols: Array<{
+              key: string;
+              label: string;
+              tone?: "muted" | "primary";
+              render: (st: (typeof s.sets)[number]) => string;
+            }> = [{ key: "set", label: "Set", tone: "muted", render: (st) => String(st.setNumber) }];
+
+            if (sessionIsTimeOnly) {
+              cols.push({ key: "time", label: "Time", tone: "primary", render: (st) => `${st.timeSeconds ?? "-"}s` });
+            } else {
+              cols.push({
+                key: "weight",
+                label: "Weight",
+                tone: "primary",
+                render: (st) => `${hasWeight || st.weightKg !== null ? Number(st.weightKg ?? 0) : 0} kg`,
+              });
+              cols.push({
+                key: "reps",
+                label: "Reps",
+                tone: "primary",
+                render: (st) => (st.reps !== null ? String(st.reps) : "-"),
+              });
+              if (hasTime) {
+                cols.push({
+                  key: "time",
+                  label: "Time",
+                  tone: "primary",
+                  render: (st) => (st.timeSeconds ? `${st.timeSeconds}s` : "-"),
+                });
+              }
+              cols.push({
+                key: "1rm",
+                label: "1RM",
+                tone: "muted",
+                render: (st) => (st.estOneRmKg && Number(st.estOneRmKg) > 0 ? `${st.estOneRmKg} kg` : "-"),
+              });
+              cols.push({
+                key: "vol",
+                label: "Vol",
+                tone: "muted",
+                render: (st) => (st.volumeKg && Number(st.volumeKg) > 0 ? `${st.volumeKg} kg` : "-"),
+              });
             }
-            if (cols.length === 1) {
-              cols.push({ key: "reps", label: "Reps", render: (st) => `${st.reps ?? "-"}` });
-            }
+
             return (
-              <div key={s.session_id} className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5">
-                <div className="flex items-center justify-between gap-2 text-sm font-semibold mb-2">
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="w-3.5 h-3.5 rounded bg-primary shrink-0" />
+              <div key={s.session_id} className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-4">
+                <div className="flex items-center justify-between gap-2 text-sm font-semibold mb-3">
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-4 h-4 rounded-md bg-primary shrink-0" />
                     <span className="truncate">{s.routine_title}</span>
                   </span>
-                  <span className="text-xs font-normal text-on-surface-muted shrink-0">
+                  <span className="text-xs font-normal text-on-surface-muted shrink-0 tabular-nums">
                     {new Date(s.completed_at ?? s.started_at).toLocaleDateString("en-US", {
                       month: "short",
                       day: "2-digit",
@@ -478,8 +511,12 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                   </span>
                 </div>
                 <div
-                  className="grid text-[11px] text-on-surface-muted pb-1 border-b border-outline-subtle"
-                  style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}
+                  className="grid text-[11px] font-medium text-on-surface-muted pb-2 border-b border-outline-subtle"
+                  style={{
+                    gridTemplateColumns: sessionIsTimeOnly
+                      ? "minmax(48px, 0.7fr) 1fr"
+                      : `minmax(36px, 0.6fr) repeat(${cols.length - 1}, minmax(0, 1fr))`,
+                  }}
                 >
                   {cols.map((c) => (
                     <span key={c.key}>{c.label}</span>
@@ -488,11 +525,20 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                 {s.sets.map((st) => (
                   <div
                     key={st.setNumber}
-                    className="grid text-xs py-1.5 tabular-nums"
-                    style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}
+                    className="grid text-xs py-2.5 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
+                    style={{
+                      gridTemplateColumns: sessionIsTimeOnly
+                        ? "minmax(48px, 0.7fr) 1fr"
+                        : `minmax(36px, 0.6fr) repeat(${cols.length - 1}, minmax(0, 1fr))`,
+                    }}
                   >
                     {cols.map((c) => (
-                      <span key={c.key}>{c.render(st)}</span>
+                      <span
+                        key={c.key}
+                        className={c.tone === "primary" ? "text-on-surface font-medium" : "text-on-surface-secondary"}
+                      >
+                        {c.render(st)}
+                      </span>
                     ))}
                   </div>
                 ))}

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
@@ -62,6 +62,7 @@ interface RoutineExercise {
   trackingColumns: string[];
   coachCue: string | null;
   thumbnailUrl: string | null;
+  swappedFromName?: string | null;
   techniqueVideo: TechniqueVideoInfo | null;
   lastSets?: Array<{
     setNumber: number;
@@ -95,6 +96,61 @@ interface CatalogExercise {
   thumbnailUrl: string | null;
   defaultMetrics: { columns?: string[] } | string[] | null;
 }
+
+interface WorkoutHistorySession {
+  id: string;
+  schemaId: string | null;
+  routineTitle: string;
+  startedAt: string;
+  completedAt: string | null;
+  durationSeconds: number;
+  clientNotes: string | null;
+  totalSets: number;
+  totalVolumeKg: number;
+  exercises: Array<{
+    exerciseId: string;
+    exerciseName: string;
+    thumbnailUrl: string | null;
+    sets: Array<{
+      setNumber: number;
+      reps: number | null;
+      weightKg: number | null;
+      timeSeconds: number | null;
+      rir: number | null;
+      volumeKg: number | null;
+      estOneRmKg: number | null;
+    }>;
+  }>;
+}
+
+interface WorkoutHistoryResponse {
+  progressReport: {
+    workoutsThis7d: number;
+    workoutsPrev7d: number;
+    activeMinutesThis7d: number;
+    activeMinutesPrev7d: number;
+    activeMinutesDelta: number;
+    volumeThis7d: number;
+    volumePrev7d: number;
+    volumeDeltaKg: number;
+    weightGains: Array<{
+      exerciseId: string;
+      exerciseName: string;
+      latestMaxKg: number;
+      prevMaxKg: number;
+      deltaKg: number;
+    }>;
+    highlights: Array<{
+      kind: "weight" | "activity" | "volume" | "workouts";
+      icon: string;
+      message: string;
+      detail: string;
+    }>;
+  };
+  sessions: WorkoutHistorySession[];
+}
+
+const SWAP_CATEGORIES = ["all", "strength", "mobility", "core", "cardio", "rehab"] as const;
 
 function SectionThumbMosaic({ exercises }: { exercises: RoutineExercise[] }) {
   if (exercises.length <= 1) {
@@ -204,11 +260,26 @@ function playTimerChime() {
 
 export function ClientWorkoutsPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [searchParams] = useSearchParams();
+  const [workoutsTab, setWorkoutsTab] = useState<"plans" | "history">(() =>
+    searchParams.get("tab") === "history" ? "history" : "plans"
+  );
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({});
   const [selectedSchemaId, setSelectedSchemaId] = useState<string | null>(() => searchParams.get("schema"));
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | null>(null);
   const [selectedWeekFilter, setSelectedWeekFilter] = useState<number | "all" | null>(null);
   const todayIsoDow = getTodayIsoDow();
+  const [swapTarget, setSwapTarget] = useState<{
+    sectionId: string;
+    routineExId: string;
+    currentName: string;
+  } | null>(null);
+  const [swapSearch, setSwapSearch] = useState("");
+  const [swapCategory, setSwapCategory] = useState<(typeof SWAP_CATEGORIES)[number]>("all");
+  const [addExSectionId, setAddExSectionId] = useState<string | null>(null);
+  const [addExSearch, setAddExSearch] = useState("");
+  const [addExCategory, setAddExCategory] = useState<(typeof SWAP_CATEGORIES)[number]>("all");
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [restSec, setRestSec] = useState<number | null>(null);
@@ -257,13 +328,19 @@ export function ClientWorkoutsPage() {
   const { data: catalogData } = useQuery({
     queryKey: ["client-exercises-catalog"],
     queryFn: () => apiFetch<{ exercises: CatalogExercise[] }>("/api/client/exercises"),
-    enabled: addSectionOpen || Boolean(editingSectionId),
+    enabled: addSectionOpen || Boolean(editingSectionId) || Boolean(swapTarget) || Boolean(addExSectionId),
   });
 
   const { data: listData } = useQuery({
     queryKey: ["client-workouts"],
     queryFn: () =>
       apiFetch<{ workouts: AssignedWorkout[]; programSchedule?: ProgramScheduleInfo }>("/api/client/workouts"),
+  });
+
+  const { data: historyData, isLoading: historyLoading } = useQuery({
+    queryKey: ["client-workouts-history"],
+    queryFn: () => apiFetch<WorkoutHistoryResponse>("/api/client/workouts/history"),
+    enabled: workoutsTab === "history",
   });
 
   const { data: detailData } = useQuery({
@@ -469,6 +546,50 @@ export function ClientWorkoutsPage() {
     );
   }
 
+  function swapExerciseInSection(sectionId: string, routineExId: string, replacement: CatalogExercise) {
+    const rawCols = Array.isArray(replacement.defaultMetrics)
+      ? replacement.defaultMetrics
+      : Array.isArray(replacement.defaultMetrics?.columns)
+        ? replacement.defaultMetrics.columns
+        : ["reps", "weight"];
+    const trackingCols = rawCols.length ? rawCols : ["reps", "weight"];
+
+    const targetSection = liveSections.find((s) => s.id === sectionId);
+    const targetExercise = targetSection?.exercises.find((e) => e.id === routineExId);
+    if (!targetExercise) {
+      setSwapTarget(null);
+      return;
+    }
+
+    const swappedEx: RoutineExercise = {
+      ...targetExercise,
+      id: `swap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      exerciseId: replacement.id,
+      name: replacement.name,
+      thumbnailUrl: replacement.thumbnailUrl,
+      trackingColumns: trackingCols,
+      coachCue: null,
+      techniqueVideo: null,
+      lastSets: [],
+      swappedFromName: targetExercise.swappedFromName ?? targetExercise.name,
+    };
+
+    setLiveSections((prev) =>
+      prev.map((sec) => {
+        if (sec.id !== sectionId) return sec;
+        return {
+          ...sec,
+          exercises: sec.exercises.map((ex) => (ex.id === routineExId ? swappedEx : ex)),
+        };
+      })
+    );
+
+    ensureSetsInitialized(swappedEx);
+    setSwapTarget(null);
+    setSwapSearch("");
+    setSwapCategory("all");
+  }
+
   function moveExerciseInSection(sectionId: string, index: number, dir: -1 | 1) {
     setLiveSections((prev) =>
       prev.map((sec) => {
@@ -598,6 +719,23 @@ export function ClientWorkoutsPage() {
     applyQuickWeight(exerciseId, Math.max(0, current + delta), scope);
   }
 
+  function stepCellValue(
+    exerciseId: string,
+    setNumber: number,
+    field: "reps" | "weightKg",
+    delta: number
+  ) {
+    setSetsByEx((prev) => ({
+      ...prev,
+      [exerciseId]: (prev[exerciseId] ?? []).map((r) => {
+        if (r.setNumber !== setNumber) return r;
+        const cur = Number(r[field] || 0);
+        const nextVal = Math.max(0, Math.round((cur + delta) * 10) / 10);
+        return { ...r, [field]: String(nextVal) };
+      }),
+    }));
+  }
+
   function addSet(exerciseId: string) {
     setSetsByEx((prev) => {
       const list = prev[exerciseId] ?? [];
@@ -619,6 +757,26 @@ export function ClientWorkoutsPage() {
     });
   }
 
+  function removeLastSet(exerciseId: string) {
+    setSetsByEx((prev) => {
+      const list = prev[exerciseId] ?? [];
+      if (list.length <= 1) return prev;
+      // Prefer removing the last incomplete set; if all are done, remove the last set
+      const last = list[list.length - 1];
+      if (last.isCompleted) {
+        const lastOpenIdx = [...list].reverse().findIndex((r) => !r.isCompleted);
+        if (lastOpenIdx >= 0) {
+          const idxToRemove = list.length - 1 - lastOpenIdx;
+          const remaining = list
+            .filter((_, i) => i !== idxToRemove)
+            .map((r, i) => ({ ...r, setNumber: i + 1 }));
+          return { ...prev, [exerciseId]: remaining };
+        }
+      }
+      return { ...prev, [exerciseId]: list.slice(0, -1) };
+    });
+  }
+
   async function finishWorkout(discard = false) {
     if (!activeSessionId) return;
     const currentSessionId = activeSessionId;
@@ -630,6 +788,8 @@ export function ClientWorkoutsPage() {
         body: JSON.stringify({ durationSeconds: elapsedSec, discard }),
       }
     );
+    qc.invalidateQueries({ queryKey: ["client-workouts-history"] });
+    qc.invalidateQueries({ queryKey: ["client-home"] });
     setActiveSessionId(null);
     setActiveSectionId(null);
     setLiveSections([]);
@@ -688,11 +848,23 @@ export function ClientWorkoutsPage() {
   return (
     <div className="w-full max-w-2xl mx-auto px-4 pt-5 flex flex-col gap-4">
       {finishedBanner && (
-        <div className="px-4 py-3 rounded-2xl bg-success-tint border border-success/30 text-success text-sm flex items-center justify-between">
+        <div className="px-4 py-3 rounded-2xl bg-success-tint border border-success/30 text-success text-sm flex flex-wrap items-center justify-between gap-2">
           <span>{finishedBanner}</span>
-          <button type="button" onClick={() => setFinishedBanner(null)}>
-            <Icon name="close" size={18} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setFinishedBanner(null);
+                setWorkoutsTab("history");
+              }}
+              className="h-7 px-3 rounded-full bg-success text-on-success text-xs font-semibold cursor-pointer"
+            >
+              View History
+            </button>
+            <button type="button" onClick={() => setFinishedBanner(null)} className="cursor-pointer">
+              <Icon name="close" size={18} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -918,14 +1090,45 @@ export function ClientWorkoutsPage() {
                                   onClick={() => setActiveSectionId(sec.id)}
                                   className="min-w-0 flex-1 text-left cursor-pointer group"
                                 >
-                                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors truncate">
-                                    {exIdx + 1}. {ex.name}
+                                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors truncate flex items-center gap-1.5">
+                                    <span className="truncate">{exIdx + 1}. {ex.name}</span>
+                                    {ex.swappedFromName && (
+                                      <span className="px-1.5 py-0.5 rounded bg-primary-tint text-primary text-[9px] font-bold uppercase shrink-0">
+                                        Swapped
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-on-surface-muted tabular-nums">
                                     {exRows.length || ex.prescribedSets} sets
                                     {ex.repRangeLabel ? ` · ${ex.repRangeLabel}` : ""}
                                     {ex.timeTargetLabel ? ` · ${ex.timeTargetLabel}` : ""}
                                   </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "history" })}
+                                  title={`${ex.name} history`}
+                                  aria-label={`View history for ${ex.name}`}
+                                  className="w-8 h-8 rounded-full bg-surface-card-elevated hover:bg-primary-tint border border-outline-subtle hover:border-primary-border text-on-surface-secondary hover:text-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                                >
+                                  <Icon name="show_chart" size={16} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSwapSearch("");
+                                    setSwapCategory("all");
+                                    setSwapTarget({
+                                      sectionId: sec.id,
+                                      routineExId: ex.id,
+                                      currentName: ex.name,
+                                    });
+                                  }}
+                                  title={`Swap ${ex.name}`}
+                                  aria-label={`Swap ${ex.name}`}
+                                  className="w-8 h-8 rounded-full bg-surface-card-elevated hover:bg-primary-tint border border-outline-subtle hover:border-primary-border text-on-surface-secondary hover:text-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                                >
+                                  <Icon name="swap_horiz" size={16} />
                                 </button>
                                 {exAllDone ? (
                                   <span className="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
@@ -1080,10 +1283,20 @@ export function ClientWorkoutsPage() {
                           )}
                         </button>
                         <div className="min-w-0 flex-1">
-                          <h2 className="text-base font-semibold truncate">{ex.name}</h2>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <h2 className="text-base font-semibold truncate">{ex.name}</h2>
+                            {ex.swappedFromName && (
+                              <span
+                                title={`Swapped from ${ex.swappedFromName}`}
+                                className="px-1.5 py-0.5 rounded bg-primary-tint text-primary text-[10px] font-bold uppercase shrink-0"
+                              >
+                                Swapped
+                              </span>
+                            )}
+                          </div>
                           <div className="flex flex-wrap gap-1.5 mt-1">
                             <span className="px-2 py-0.5 rounded-md bg-surface-card-elevated text-[11px] text-on-surface-secondary">
-                              {ex.prescribedSets} sets
+                              {rows.length || ex.prescribedSets} sets
                             </span>
                             {ex.repRangeLabel && (
                               <span className="px-2 py-0.5 rounded-md bg-surface-card-elevated text-[11px] text-on-surface-secondary">
@@ -1127,14 +1340,33 @@ export function ClientWorkoutsPage() {
                             )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setCollapsedExIds((p) => ({ ...p, [ex.id]: !p[ex.id] }))}
-                          aria-label={isCollapsed ? `Expand ${ex.name}` : `Collapse ${ex.name}`}
-                          className="w-8 h-8 rounded-full hover:bg-surface-card-elevated flex items-center justify-center text-on-surface-secondary shrink-0 cursor-pointer"
-                        >
-                          <Icon name={isCollapsed ? "expand_more" : "expand_less"} size={20} />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSwapSearch("");
+                              setSwapCategory("all");
+                              setSwapTarget({
+                                sectionId: activeSection.id,
+                                routineExId: ex.id,
+                                currentName: ex.name,
+                              });
+                            }}
+                            title={`Swap ${ex.name} for another exercise`}
+                            aria-label={`Swap ${ex.name}`}
+                            className="w-8 h-8 rounded-full bg-surface-card-elevated hover:bg-primary-tint border border-outline-subtle hover:border-primary-border flex items-center justify-center text-on-surface-secondary hover:text-primary shrink-0 cursor-pointer transition-colors"
+                          >
+                            <Icon name="swap_horiz" size={18} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCollapsedExIds((p) => ({ ...p, [ex.id]: !p[ex.id] }))}
+                            aria-label={isCollapsed ? `Expand ${ex.name}` : `Collapse ${ex.name}`}
+                            className="w-8 h-8 rounded-full hover:bg-surface-card-elevated flex items-center justify-center text-on-surface-secondary shrink-0 cursor-pointer"
+                          >
+                            <Icon name={isCollapsed ? "expand_more" : "expand_less"} size={20} />
+                          </button>
+                        </div>
                       </div>
                       {ex.coachCue && (
                         <p className="text-xs text-on-surface-secondary leading-relaxed whitespace-pre-line">
@@ -1145,14 +1377,14 @@ export function ClientWorkoutsPage() {
 
                     {/* Dynamic Logging Grid (#242528) */}
                     {!isCollapsed && (
-                    <div className="p-3.5 flex flex-col gap-2">
+                    <div className="p-3 sm:p-3.5 flex flex-col gap-2">
                       <div
-                        className="grid items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted text-center"
-                        style={{ gridTemplateColumns: `36px repeat(${cols.length}, minmax(0, 1fr)) 40px` }}
+                        className="grid items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted text-center"
+                        style={{ gridTemplateColumns: `28px repeat(${cols.length}, minmax(0, 1fr)) 36px` }}
                       >
                         <span>Set</span>
                         {cols.map((c) => (
-                          <span key={c}>{c === "time" ? "Time (s)" : c}</span>
+                          <span key={c}>{c === "time" ? "Time (s)" : c === "weight" ? "Weight (kg)" : c}</span>
                         ))}
                         <span />
                       </div>
@@ -1164,8 +1396,8 @@ export function ClientWorkoutsPage() {
                         return (
                           <div
                             key={row.setNumber}
-                            className="grid items-center gap-2"
-                            style={{ gridTemplateColumns: `36px repeat(${cols.length}, minmax(0, 1fr)) 40px` }}
+                            className="grid items-center gap-1.5"
+                            style={{ gridTemplateColumns: `28px repeat(${cols.length}, minmax(0, 1fr)) 36px` }}
                           >
                             <span className="h-7 rounded-md bg-surface-card-header text-xs font-semibold flex items-center justify-center tabular-nums">
                               {row.setNumber}
@@ -1196,7 +1428,7 @@ export function ClientWorkoutsPage() {
                                           e.target.value.replace(/[^0-9]/g, "")
                                         )
                                       }
-                                      className={`w-full h-10 pl-2 pr-9 rounded-xl bg-surface-input border text-center text-lg font-semibold tabular-nums focus:outline-none focus:border-primary ${
+                                      className={`w-full h-10 pl-2 pr-9 rounded-xl bg-surface-input border text-center text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                         isTimingThisRow
                                           ? "border-primary text-primary"
                                           : "border-outline-subtle " +
@@ -1229,11 +1461,57 @@ export function ClientWorkoutsPage() {
                                   </div>
                                 );
                               }
+                              if (c === "reps" || c === "weight") {
+                                const step = c === "weight" ? 2.5 : 1;
+                                const stepField = c === "weight" ? "weightKg" : "reps";
+                                return (
+                                  <div
+                                    key={c}
+                                    className="flex items-center h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, stepField, -step)}
+                                      aria-label={`Decrease ${c} for set ${row.setNumber}`}
+                                      className="w-7 h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0"
+                                    >
+                                      <Icon name="remove" size={14} />
+                                    </button>
+                                    <input
+                                      type="text"
+                                      inputMode={c === "reps" ? "numeric" : "decimal"}
+                                      value={String(row[field])}
+                                      onFocus={placeCursorStart}
+                                      onChange={(e) =>
+                                        updateCell(
+                                          ex.exerciseId,
+                                          row.setNumber,
+                                          field,
+                                          c === "reps"
+                                            ? e.target.value.replace(/[^0-9]/g, "")
+                                            : e.target.value.replace(/[^0-9.]/g, "")
+                                        )
+                                      }
+                                      className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-base font-semibold tabular-nums focus:outline-none ${
+                                        row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
+                                      }`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, stepField, step)}
+                                      aria-label={`Increase ${c} for set ${row.setNumber}`}
+                                      className="w-7 h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0"
+                                    >
+                                      <Icon name="add" size={14} />
+                                    </button>
+                                  </div>
+                                );
+                              }
                               return (
                                 <input
                                   key={c}
                                   type="text"
-                                  inputMode={c === "reps" ? "numeric" : "decimal"}
+                                  inputMode="decimal"
                                   value={String(row[field])}
                                   onFocus={placeCursorStart}
                                   onChange={(e) =>
@@ -1241,12 +1519,10 @@ export function ClientWorkoutsPage() {
                                       ex.exerciseId,
                                       row.setNumber,
                                       field,
-                                      c === "reps"
-                                        ? e.target.value.replace(/[^0-9]/g, "")
-                                        : e.target.value.replace(/[^0-9.]/g, "")
+                                      e.target.value.replace(/[^0-9.]/g, "")
                                     )
                                   }
-                                  className={`h-10 rounded-xl bg-surface-input border border-outline-subtle text-center text-lg font-semibold tabular-nums focus:outline-none focus:border-primary ${
+                                  className={`h-10 rounded-xl bg-surface-input border border-outline-subtle text-center text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                     row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
                                   }`}
                                 />
@@ -1270,36 +1546,51 @@ export function ClientWorkoutsPage() {
                       })}
 
                       <div className="flex items-center gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => addSet(ex.exerciseId)}
-                          className="flex-1 h-9 rounded-full bg-surface-card-header hover:bg-surface-card-elevated text-xs font-semibold text-on-surface inline-flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <Icon name="add" size={16} />
-                          <span>Add Set</span>
-                        </button>
+                        {/* Add Set (+ / -) Pill */}
+                        <div className="flex-1 min-w-0 h-10 rounded-full bg-surface-card-header border border-outline-subtle flex items-center overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => addSet(ex.exerciseId)}
+                            className="flex-1 min-w-0 h-full px-3.5 flex items-center gap-2 text-xs sm:text-sm font-semibold text-on-surface hover:bg-surface-card-elevated cursor-pointer transition-colors"
+                          >
+                            <Icon name="add_circle" size={18} className="text-on-surface-secondary shrink-0" />
+                            <span className="truncate">Add Set</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rows.length <= 1}
+                            onClick={() => removeLastSet(ex.exerciseId)}
+                            title="Remove last set"
+                            aria-label={`Remove a set from ${ex.name}`}
+                            className="w-9 h-full border-l border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated disabled:opacity-30 cursor-pointer shrink-0 transition-colors"
+                          >
+                            <Icon name="remove" size={16} />
+                          </button>
+                        </div>
                         {cols.includes("weight") && (
                           <button
                             type="button"
                             onClick={() =>
                               setWeightPickerExId((cur) => (cur === ex.id ? null : ex.id))
                             }
-                            className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            title="Quick weight picker"
+                            aria-label={`Quick weight picker for ${ex.name}`}
+                            aria-expanded={weightPickerExId === ex.id}
+                            className={`w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
                               weightPickerExId === ex.id
-                                ? "bg-primary text-on-primary"
-                                : "bg-surface-card-header hover:bg-surface-card-elevated text-on-surface"
+                                ? "bg-primary border-primary text-on-primary"
+                                : "bg-surface-card-header border-outline-subtle hover:bg-surface-card-elevated text-on-surface-secondary hover:text-on-surface"
                             }`}
                           >
-                            <Icon name="fitness_center" size={15} />
-                            <span>Weights</span>
+                            <Icon name="fitness_center" size={17} />
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "history" })}
-                          className="h-9 px-4 rounded-full bg-surface-card-header hover:bg-surface-card-elevated text-xs font-semibold text-on-surface inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-10 px-3.5 sm:px-4 rounded-full bg-surface-card-header hover:bg-surface-card-elevated border border-outline-subtle text-xs sm:text-sm font-semibold text-on-surface inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
                         >
-                          <Icon name="show_chart" size={16} />
+                          <Icon name="show_chart" size={17} className="text-on-surface-secondary" />
                           <span>History</span>
                         </button>
                         <button
@@ -1308,10 +1599,10 @@ export function ClientWorkoutsPage() {
                           disabled={allDone}
                           aria-label={`Complete all sets for ${ex.name}`}
                           title="Complete all sets"
-                          className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                          className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                             allDone
-                              ? "bg-primary-tint text-primary border border-primary-border"
-                              : "bg-surface-card-header hover:bg-primary hover:text-on-primary text-on-surface-secondary"
+                              ? "bg-primary-tint text-primary border-primary-border"
+                              : "bg-surface-card-header border-outline-subtle hover:bg-primary hover:border-primary hover:text-on-primary text-on-surface-secondary"
                           }`}
                         >
                           <Icon name="done_all" size={18} />
@@ -1388,31 +1679,46 @@ export function ClientWorkoutsPage() {
                 );
               })}
 
-              <div className="flex gap-2.5 pt-2">
+              <div className="flex flex-col gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setActiveSectionId(null)}
-                  className="h-12 px-5 rounded-full bg-surface-card border border-outline-subtle text-sm font-semibold text-on-surface hover:border-primary cursor-pointer"
+                  onClick={() => {
+                    setAddExSearch("");
+                    setAddExCategory("all");
+                    setAddExSectionId(activeSection.id);
+                  }}
+                  className="w-full h-12 rounded-full bg-surface-card-header hover:bg-surface-card-elevated border border-outline-subtle text-sm font-semibold text-on-surface inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  Overview
+                  <Icon name="add" size={18} />
+                  <span>Add Exercise</span>
                 </button>
+
                 {nextSection ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSectionId(nextSection.id);
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
-                    className="flex-1 h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <span>Next: {nextSection.title}</span>
-                    <Icon name="arrow_forward" size={18} />
-                  </button>
+                  <div className="flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSectionId(null)}
+                      className="h-12 px-5 rounded-full bg-surface-card border border-outline-subtle text-sm font-semibold text-on-surface hover:border-primary cursor-pointer"
+                    >
+                      Overview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSectionId(nextSection.id);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      className="flex-1 h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Next: {nextSection.title}</span>
+                      <Icon name="arrow_forward" size={18} />
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => void finishWorkout(false)}
-                    className="flex-1 h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer"
+                    className="w-full h-[52px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer"
                   >
                     Finish Workout
                   </button>
@@ -1630,28 +1936,369 @@ export function ClientWorkoutsPage() {
 
           return (
             <>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h1 className="text-2xl font-bold tracking-tight">Workouts</h1>
-                  {hasWeekSchedules && (
+                  {workoutsTab === "plans" && hasWeekSchedules && (
                     <span className="px-2.5 py-0.5 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-bold tabular-nums">
                       Week {currentWeek}
                     </span>
                   )}
                 </div>
-                {(selectedDayFilter !== null || (hasWeekSchedules && effectiveWeek !== "all")) && (
+
+                {/* Plans | History Segmented Switch */}
+                <div className="inline-flex bg-surface-card p-1 rounded-full border border-outline-subtle">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedDayFilter(null);
-                      setSelectedWeekFilter("all");
-                    }}
-                    className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+                    onClick={() => setWorkoutsTab("plans")}
+                    className={`h-8 px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                      workoutsTab === "plans"
+                        ? "bg-primary text-on-primary"
+                        : "text-on-surface-secondary hover:text-on-surface"
+                    }`}
                   >
-                    Show All Plans
+                    My Plans
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setWorkoutsTab("history")}
+                    className={`h-8 px-3.5 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer ${
+                      workoutsTab === "history"
+                        ? "bg-primary text-on-primary"
+                        : "text-on-surface-secondary hover:text-on-surface"
+                    }`}
+                  >
+                    <Icon name="history" size={15} />
+                    <span>History</span>
+                  </button>
+                </div>
               </div>
+
+              {workoutsTab === "history" ? (
+                /* POST-WORKOUT HISTORY & PROGRESS REPORT */
+                <div className="flex flex-col gap-4 pb-8">
+                  {historyLoading ? (
+                    <div className="py-12 text-center text-sm text-on-surface-muted">
+                      Loading workout history &amp; progress…
+                    </div>
+                  ) : (
+                    <>
+                      {/* Progress Report Hero Card */}
+                      <section className="rounded-3xl bg-gradient-to-br from-primary-tint/80 via-surface-card to-surface-card border border-primary-border/70 p-5 flex flex-col gap-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="w-8 h-8 rounded-xl bg-primary text-on-primary flex items-center justify-center shrink-0">
+                              <Icon name="insights" size={18} />
+                            </span>
+                            <div>
+                              <h2 className="text-base font-bold leading-tight">Weekly Progress Report</h2>
+                              <p className="text-[11px] text-on-surface-secondary">
+                                Your strength &amp; activity trends over the last 7 days
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Motivating Coach Highlights */}
+                        {(historyData?.progressReport.highlights ?? []).length > 0 ? (
+                          <div className="flex flex-col gap-2">
+                            {(historyData?.progressReport.highlights ?? []).map((h, idx) => (
+                              <div
+                                key={idx}
+                                className="rounded-2xl bg-surface-card/90 border border-outline-subtle p-3.5 flex items-start gap-3"
+                              >
+                                <span className="w-8 h-8 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center shrink-0 mt-0.5">
+                                  <Icon name={h.icon} size={17} />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-semibold text-on-surface leading-snug">
+                                    {h.message}
+                                  </div>
+                                  <div className="text-xs text-on-surface-secondary mt-0.5 tabular-nums">
+                                    {h.detail}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="rounded-2xl bg-surface-card/80 border border-outline-subtle p-4 text-xs text-on-surface-secondary">
+                            Complete your workouts and log weights to unlock personalized progress highlights like weight increases and weekly active time gains!
+                          </div>
+                        )}
+
+                        {/* 4-Tile Weekly Stats Summary */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                              Active Mins (7d)
+                            </div>
+                            <div className="text-xl font-bold tabular-nums mt-0.5">
+                              {historyData?.progressReport.activeMinutesThis7d ?? 0}
+                              <span className="text-xs font-medium text-on-surface-muted ml-1">min</span>
+                            </div>
+                            {(historyData?.progressReport.activeMinutesDelta ?? 0) !== 0 && (
+                              <div
+                                className={`text-[11px] font-semibold tabular-nums mt-0.5 ${
+                                  (historyData?.progressReport.activeMinutesDelta ?? 0) > 0
+                                    ? "text-success"
+                                    : "text-on-surface-muted"
+                                }`}
+                              >
+                                {(historyData?.progressReport.activeMinutesDelta ?? 0) > 0 ? "+" : ""}
+                                {historyData?.progressReport.activeMinutesDelta} min vs last wk
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                              Workouts (7d)
+                            </div>
+                            <div className="text-xl font-bold tabular-nums mt-0.5">
+                              {historyData?.progressReport.workoutsThis7d ?? 0}
+                            </div>
+                            <div className="text-[11px] text-on-surface-muted tabular-nums mt-0.5">
+                              Last wk: {historyData?.progressReport.workoutsPrev7d ?? 0}
+                            </div>
+                          </div>
+
+                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                              Volume (7d)
+                            </div>
+                            <div className="text-xl font-bold tabular-nums mt-0.5">
+                              {(historyData?.progressReport.volumeThis7d ?? 0).toLocaleString()}
+                              <span className="text-xs font-medium text-on-surface-muted ml-1">kg</span>
+                            </div>
+                            {(historyData?.progressReport.volumeDeltaKg ?? 0) > 0 && (
+                              <div className="text-[11px] font-semibold text-success tabular-nums mt-0.5">
+                                +{(historyData?.progressReport.volumeDeltaKg ?? 0).toLocaleString()} kg
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="rounded-2xl bg-surface-card/85 border border-outline-subtle p-3">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                              Weight Gains
+                            </div>
+                            <div className="text-xl font-bold tabular-nums mt-0.5">
+                              {(historyData?.progressReport.weightGains ?? []).length}
+                            </div>
+                            <div className="text-[11px] text-on-surface-muted truncate mt-0.5">
+                              {(historyData?.progressReport.weightGains ?? [])[0]
+                                ? `+${historyData!.progressReport.weightGains[0].deltaKg} kg top`
+                                : "Keep pushing"}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Weight Gains Chips (if multiple lifts progressed) */}
+                        {(historyData?.progressReport.weightGains ?? []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(historyData?.progressReport.weightGains ?? []).map((g) => (
+                              <button
+                                key={g.exerciseId}
+                                type="button"
+                                onClick={() => setInspectEx({ id: g.exerciseId, yt: null, tab: "history" })}
+                                className="px-2.5 py-1 rounded-full bg-success-tint border border-success/30 text-success text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                              >
+                                <Icon name="arrow_upward" size={12} />
+                                <span>
+                                  {g.exerciseName} +{g.deltaKg} kg ({g.latestMaxKg} kg)
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      {/* Completed Workouts Feed */}
+                      <div className="flex items-center justify-between px-1">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+                          Completed Workouts ({(historyData?.sessions ?? []).length})
+                        </h3>
+                      </div>
+
+                      {(historyData?.sessions ?? []).length === 0 ? (
+                        <div className="bg-surface-card border border-outline-subtle rounded-2xl p-8 text-center text-sm text-on-surface-muted">
+                          No completed workouts logged yet. Start a plan from <strong>My Plans</strong> to build your history!
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          {(historyData?.sessions ?? []).map((sess) => {
+                            const expanded = Boolean(expandedHistoryIds[sess.id]);
+                            const mins = Math.max(1, Math.round((sess.durationSeconds || 0) / 60));
+                            const dateStr = new Date(sess.completedAt ?? sess.startedAt).toLocaleDateString("en-US", {
+                              weekday: "short",
+                              month: "short",
+                              day: "numeric",
+                            });
+                            return (
+                              <div
+                                key={sess.id}
+                                className="rounded-2xl bg-surface-card border border-outline-subtle overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedHistoryIds((prev) => ({ ...prev, [sess.id]: !prev[sess.id] }))
+                                  }
+                                  aria-expanded={expanded}
+                                  className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-surface-card-elevated/50 transition-colors cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-base font-semibold truncate">{sess.routineTitle}</div>
+                                    <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-secondary mt-1 tabular-nums">
+                                      <span>{dateStr}</span>
+                                      <span>·</span>
+                                      <span>{mins} min</span>
+                                      <span>·</span>
+                                      <span>{sess.totalSets} sets</span>
+                                      {sess.totalVolumeKg > 0 && (
+                                        <>
+                                          <span>·</span>
+                                          <span className="text-primary font-semibold">
+                                            {sess.totalVolumeKg.toLocaleString()} kg vol
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <Icon
+                                    name={expanded ? "expand_less" : "expand_more"}
+                                    size={20}
+                                    className="text-on-surface-muted shrink-0"
+                                  />
+                                </button>
+
+                                {expanded && (
+                                  <div className="px-4 pb-4 pt-2 border-t border-outline-subtle flex flex-col gap-3">
+                                    {sess.exercises.length === 0 ? (
+                                      <p className="text-xs text-on-surface-muted py-2">
+                                        Session completed without individual set logs.
+                                      </p>
+                                    ) : (
+                                      sess.exercises.map((ex) => {
+                                        const hasReps = ex.sets.some((st) => st.reps !== null && st.reps > 0);
+                                        const hasTime = ex.sets.some((st) => st.timeSeconds !== null && st.timeSeconds > 0);
+                                        const isTimedOnly =
+                                          hasTime && !hasReps && !ex.sets.some((st) => Number(st.weightKg ?? 0) > 0);
+                                        return (
+                                          <div
+                                            key={ex.exerciseId}
+                                            className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3.5 flex flex-col gap-2"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setInspectEx({ id: ex.exerciseId, yt: null, tab: "history" })
+                                              }
+                                              className="flex items-center justify-between gap-2 text-left group cursor-pointer"
+                                            >
+                                              <span className="flex items-center gap-2 min-w-0">
+                                                <span className="w-3.5 h-3.5 rounded bg-primary shrink-0" />
+                                                <span className="text-sm font-semibold group-hover:text-primary transition-colors truncate">
+                                                  {ex.exerciseName}
+                                                </span>
+                                              </span>
+                                              <span className="text-[11px] text-primary font-semibold inline-flex items-center gap-0.5 shrink-0">
+                                                <Icon name="show_chart" size={14} />
+                                                <span>Graph</span>
+                                              </span>
+                                            </button>
+
+                                            {isTimedOnly ? (
+                                              <div>
+                                                <div
+                                                  className="grid text-[11px] font-medium text-on-surface-muted pb-1.5 border-b border-outline-subtle"
+                                                  style={{ gridTemplateColumns: "minmax(48px, 0.7fr) 1fr" }}
+                                                >
+                                                  <span>Set</span>
+                                                  <span>Time</span>
+                                                </div>
+                                                {ex.sets.map((st) => (
+                                                  <div
+                                                    key={st.setNumber}
+                                                    className="grid text-xs py-2 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
+                                                    style={{ gridTemplateColumns: "minmax(48px, 0.7fr) 1fr" }}
+                                                  >
+                                                    <span className="text-on-surface-secondary">{st.setNumber}</span>
+                                                    <span className="text-on-surface font-medium">
+                                                      {st.timeSeconds ? `${st.timeSeconds}s` : "-"}
+                                                    </span>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            ) : (
+                                              <div>
+                                                <div
+                                                  className="grid text-[11px] font-medium text-on-surface-muted pb-1.5 border-b border-outline-subtle"
+                                                  style={{
+                                                    gridTemplateColumns: "minmax(34px, 0.55fr) repeat(4, minmax(0, 1fr))",
+                                                  }}
+                                                >
+                                                  <span>Set</span>
+                                                  <span>Weight</span>
+                                                  <span>Reps</span>
+                                                  <span>1RM</span>
+                                                  <span>Vol</span>
+                                                </div>
+                                                {ex.sets.map((st) => (
+                                                  <div
+                                                    key={st.setNumber}
+                                                    className="grid text-xs py-2 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
+                                                    style={{
+                                                      gridTemplateColumns: "minmax(34px, 0.55fr) repeat(4, minmax(0, 1fr))",
+                                                    }}
+                                                  >
+                                                    <span className="text-on-surface-secondary">{st.setNumber}</span>
+                                                    <span className="text-on-surface font-medium">
+                                                      {Number(st.weightKg ?? 0)} kg
+                                                    </span>
+                                                    <span className="text-on-surface font-medium">
+                                                      {st.reps !== null ? st.reps : "-"}
+                                                    </span>
+                                                    <span className="text-on-surface-secondary">
+                                                      {st.estOneRmKg && st.estOneRmKg > 0 ? `${st.estOneRmKg} kg` : "-"}
+                                                    </span>
+                                                    <span className="text-on-surface-secondary">
+                                                      {st.volumeKg && st.volumeKg > 0 ? `${st.volumeKg} kg` : "-"}
+                                                    </span>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {(selectedDayFilter !== null || (hasWeekSchedules && effectiveWeek !== "all")) && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDayFilter(null);
+                          setSelectedWeekFilter("all");
+                        }}
+                        className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+                      >
+                        Show All Plans
+                      </button>
+                    </div>
+                  )}
 
               {/* Multi-Week Schedule Bar (Week 1, Week 2, Week 3, ...) */}
               {hasWeekSchedules && (
@@ -1820,6 +2467,8 @@ export function ClientWorkoutsPage() {
                   </div>
                 )}
               </div>
+                </>
+              )}
             </>
           );
         })()
@@ -2060,6 +2709,23 @@ export function ClientWorkoutsPage() {
                       <span className="text-sm font-medium flex-1 truncate">{ex.name}</span>
                       <button
                         type="button"
+                        onClick={() => {
+                          setSwapSearch("");
+                          setSwapCategory("all");
+                          setSwapTarget({
+                            sectionId: editingSection.id,
+                            routineExId: ex.id,
+                            currentName: ex.name,
+                          });
+                        }}
+                        title={`Swap ${ex.name}`}
+                        aria-label={`Swap ${ex.name}`}
+                        className="w-7 h-7 rounded-full hover:bg-primary-tint text-on-surface-secondary hover:text-primary flex items-center justify-center cursor-pointer"
+                      >
+                        <Icon name="swap_horiz" size={16} />
+                      </button>
+                      <button
+                        type="button"
                         disabled={idx === 0}
                         onClick={() => moveExerciseInSection(editingSection.id, idx, -1)}
                         className="w-7 h-7 rounded-full hover:bg-surface-card-header disabled:opacity-30 flex items-center justify-center cursor-pointer"
@@ -2162,6 +2828,194 @@ export function ClientWorkoutsPage() {
             </button>
           </div>
         </div>
+      </ModalDialog>
+
+      {/* Quick Add Exercise to Active Section Modal */}
+      <ModalDialog
+        open={Boolean(addExSectionId)}
+        onClose={() => setAddExSectionId(null)}
+        title="Add Exercise"
+        maxWidthClass="max-w-lg"
+      >
+        {addExSectionId && (
+          <div className="flex flex-col gap-3.5">
+            <div className="flex flex-wrap gap-1.5">
+              {SWAP_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setAddExCategory(cat)}
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize cursor-pointer transition-colors border ${
+                    addExCategory === cat
+                      ? "bg-primary border-primary text-on-primary"
+                      : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Icon
+                name="search"
+                size={16}
+                className="text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <input
+                autoFocus
+                value={addExSearch}
+                onChange={(e) => setAddExSearch(e.target.value)}
+                placeholder="Search exercise library…"
+                className="w-full h-10 rounded-xl bg-surface-input border border-outline-subtle pl-9 pr-3 text-sm"
+              />
+            </div>
+
+            <div className="max-h-72 overflow-y-auto flex flex-col gap-2 pr-0.5">
+              {(catalogData?.exercises ?? [])
+                .filter((cat) => {
+                  if (addExCategory !== "all" && cat.category.toLowerCase() !== addExCategory) return false;
+                  const q = addExSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    cat.name.toLowerCase().includes(q) ||
+                    cat.category.toLowerCase().includes(q) ||
+                    (cat.equipment ?? "").toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 50)
+                .map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      addExerciseToSection(addExSectionId, cat);
+                      setAddExSectionId(null);
+                      setAddExSearch("");
+                      setAddExCategory("all");
+                    }}
+                    className="bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle hover:border-primary/60 rounded-xl p-2.5 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
+                        {cat.thumbnailUrl ? (
+                          <img src={cat.thumbnailUrl} alt={cat.name} className="w-full h-full object-contain" />
+                        ) : (
+                          <Icon name="fitness_center" size={18} className="text-surface" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{cat.name}</div>
+                        <div className="text-[11px] text-on-surface-muted capitalize truncate">
+                          {cat.category}
+                          {cat.equipment ? ` · ${cat.equipment}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="h-8 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0">
+                      <Icon name="add" size={15} />
+                      <span>Add</span>
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* Swap Exercise Mid-Workout Modal (1-Click Search & Replace) */}
+      <ModalDialog
+        open={Boolean(swapTarget)}
+        onClose={() => setSwapTarget(null)}
+        title="Swap Exercise"
+        maxWidthClass="max-w-lg"
+      >
+        {swapTarget && (
+          <div className="flex flex-col gap-3.5">
+            <div className="rounded-xl bg-surface-card-elevated border border-outline-subtle px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="text-on-surface-secondary truncate">
+                Replacing: <strong className="text-on-surface">{swapTarget.currentName}</strong>
+              </span>
+              <span className="text-[11px] text-primary font-semibold shrink-0">Tap to swap</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {SWAP_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSwapCategory(cat)}
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize cursor-pointer transition-colors border ${
+                    swapCategory === cat
+                      ? "bg-primary border-primary text-on-primary"
+                      : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Icon
+                name="search"
+                size={16}
+                className="text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <input
+                autoFocus
+                value={swapSearch}
+                onChange={(e) => setSwapSearch(e.target.value)}
+                placeholder="Search replacement exercise (e.g. Dumbbell Row)…"
+                className="w-full h-10 rounded-xl bg-surface-input border border-outline-subtle pl-9 pr-3 text-sm"
+              />
+            </div>
+
+            <div className="max-h-72 overflow-y-auto flex flex-col gap-2 pr-0.5">
+              {(catalogData?.exercises ?? [])
+                .filter((cat) => {
+                  if (swapCategory !== "all" && cat.category.toLowerCase() !== swapCategory) return false;
+                  const q = swapSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    cat.name.toLowerCase().includes(q) ||
+                    cat.category.toLowerCase().includes(q) ||
+                    (cat.equipment ?? "").toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 50)
+                .map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => swapExerciseInSection(swapTarget.sectionId, swapTarget.routineExId, cat)}
+                    className="bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle hover:border-primary/60 rounded-xl p-2.5 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
+                        {cat.thumbnailUrl ? (
+                          <img src={cat.thumbnailUrl} alt={cat.name} className="w-full h-full object-contain" />
+                        ) : (
+                          <Icon name="fitness_center" size={18} className="text-surface" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{cat.name}</div>
+                        <div className="text-[11px] text-on-surface-muted capitalize truncate">
+                          {cat.category}
+                          {cat.equipment ? ` · ${cat.equipment}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="h-8 px-3 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0">
+                      <Icon name="swap_horiz" size={15} />
+                      <span>Swap</span>
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
       </ModalDialog>
     </div>
   );
