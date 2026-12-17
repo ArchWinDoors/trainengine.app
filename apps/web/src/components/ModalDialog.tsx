@@ -70,22 +70,22 @@ export function ModalDialog({
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby={titleId}
-      className={`m-auto w-[calc(100vw-2rem)] ${maxWidthClass} rounded-2xl bg-surface-card border border-outline text-on-surface p-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)]`}
+      className={`m-auto w-[calc(100vw-1.5rem)] sm:w-[calc(100vw-2rem)] ${maxWidthClass} rounded-2xl bg-surface-card border border-outline text-on-surface p-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)] overflow-x-hidden`}
     >
-      <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-outline-subtle">
-        <h2 id={titleId} className="text-lg font-semibold tracking-tight">
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-outline-subtle">
+        <h2 id={titleId} className="text-base sm:text-lg font-semibold tracking-tight truncate min-w-0">
           {title}
         </h2>
         <button
           type="button"
           onClick={onClose}
           aria-label={`Close ${title}`}
-          className="w-8 h-8 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface transition-colors"
+          className="w-8 h-8 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface transition-colors shrink-0"
         >
           <Icon name="close" size={18} />
         </button>
       </div>
-      <div className="p-5 max-h-[80dvh] overflow-y-auto">{children}</div>
+      <div className="p-4 sm:p-5 max-h-[80dvh] overflow-y-auto overflow-x-hidden">{children}</div>
     </dialog>
   );
 }

@@ -72,5 +72,16 @@
 	<string>UIStatusBarStyleLightContent</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.trainengine.mobile</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>trainengine</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

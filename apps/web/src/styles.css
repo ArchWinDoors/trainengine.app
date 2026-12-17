@@ -131,6 +131,27 @@ dialog::backdrop {
 }
 
 /* iOS PWA / Dynamic Island & Home Indicator Safe Areas */
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  overscroll-behavior-x: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Prevent iOS native date inputs from expanding past narrow grid columns */
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  min-width: 0;
+  max-width: 100%;
+  -webkit-appearance: none;
+}
+
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
 }

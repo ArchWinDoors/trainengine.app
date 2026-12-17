@@ -1583,7 +1583,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
         activities: [
           {
             date: "2026-12-17",
-            title: "Outdoor Walk",
+            title: `Outdoor Walk ${Date.now()}`,
             durationMinutes: 35,
             distanceKm: 3.2,
           },
@@ -1617,5 +1617,108 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       },
     });
     assert.equal(meAfterLogout.json().user, null);
+  });
+
+  it("supports trainer/self-service password reset flow and native OAuth deep-link callback", async () => {
+    // 1. Self-service forgot-password always returns generic 200 (no email enumeration)
+    const forgotRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/forgot-password",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com" },
+    });
+    assert.equal(forgotRes.statusCode, 200);
+    assert.equal(forgotRes.json().ok, true);
+
+    // 2. Trainer generates a 1-click password reset link for Ivy
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    assert.equal(trainerLogin.statusCode, 200);
+    const rawSetCookie = trainerLogin.headers["set-cookie"];
+    const trainerCookie = (Array.isArray(rawSetCookie) ? rawSetCookie[0] : String(rawSetCookie ?? "")).split(";")[0];
+
+    const clientsRes = await app.inject({
+      method: "GET",
+      url: "/api/trainer/clients",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const ivy = clientsRes.json().clients.find((c: { email: string }) => c.email === "ivy.chen@gmail.com");
+    assert.ok(ivy?.id);
+
+    const resetLinkRes = await app.inject({
+      method: "POST",
+      url: `/api/trainer/clients/${ivy.id}/password-reset-link`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(resetLinkRes.statusCode, 200);
+    const resetUrl: string = resetLinkRes.json().resetUrl;
+    const token = resetUrl.split("/reset-password/")[1];
+    assert.ok(token && token.length >= 32);
+
+    // 3. Validate token -> reset password -> verify login -> restore original password
+    const checkTok = await app.inject({
+      method: "GET",
+      url: `/api/auth/reset-password/${token}`,
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(checkTok.statusCode, 200);
+    assert.equal(checkTok.json().email, "ivy.chen@gmail.com");
+
+    const doReset = await app.inject({
+      method: "POST",
+      url: `/api/auth/reset-password/${token}`,
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        "x-trainengine-client": "native",
+      },
+      payload: { password: "NewClientPass456!" },
+    });
+    assert.equal(doReset.statusCode, 200);
+    assert.ok(typeof doReset.json().sessionToken === "string");
+
+    // Token cannot be reused
+    const reuseTok = await app.inject({
+      method: "GET",
+      url: `/api/auth/reset-password/${token}`,
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(reuseTok.statusCode, 404);
+
+    // Login works with new password
+    const loginNew = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "NewClientPass456!" },
+    });
+    assert.equal(loginNew.statusCode, 200);
+
+    // Restore original seeded password for idempotent repeated test runs
+    const restoreLink = await app.inject({
+      method: "POST",
+      url: `/api/trainer/clients/${ivy.id}/password-reset-link`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const restoreToken = String(restoreLink.json().resetUrl).split("/reset-password/")[1];
+    const restoreRes = await app.inject({
+      method: "POST",
+      url: `/api/auth/reset-password/${restoreToken}`,
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { password: "ClientPass123!" },
+    });
+    assert.equal(restoreRes.statusCode, 200);
+
+    // 4. Native OAuth exchange (?native=1) redirects to trainengine://auth/callback?error=... on expired code
+    const nativeExpired = await app.inject({
+      method: "GET",
+      url: "/api/auth/exchange?code=nonexistent&native=1",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(nativeExpired.statusCode, 302);
+    assert.ok(String(nativeExpired.headers.location).startsWith("trainengine://auth/callback?error="));
   });
 });

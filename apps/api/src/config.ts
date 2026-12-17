@@ -65,6 +65,9 @@ const EnvSchema = z.object({
   GEMINI_VIDEO_MODEL: z.string().optional().default(""),
   GEMINI_VEO_MODEL: z.string().default("gemini-omni-1.2-flash"),
 
+  RESEND_API_KEY: z.string().optional().default(""),
+  EMAIL_FROM: z.string().default("TrainEngine <noreply@trainengine.app>"),
+
   SEED_PLATFORM_ADMIN_EMAIL: z.string().email().default("admin@trainengine.app"),
   SEED_PLATFORM_ADMIN_PASSWORD: z.string().min(8).default("ChangeMe123!"),
 });

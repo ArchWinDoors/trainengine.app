@@ -413,22 +413,22 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
 
         {range === "custom" && (
           <div className="grid grid-cols-2 gap-2.5 bg-surface-card border border-outline-subtle rounded-2xl p-3">
-            <label className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">From</span>
               <input
                 type="date"
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
-                className="h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs text-on-surface"
+                className="w-full min-w-0 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2 text-xs text-on-surface"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">To</span>
               <input
                 type="date"
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
-                className="h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs text-on-surface"
+                className="w-full min-w-0 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2 text-xs text-on-surface"
               />
             </label>
           </div>
@@ -523,7 +523,7 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
         </div>
 
         {/* Muscle Groups Horizontal Progress Bars */}
-        <section className="bg-surface-card border border-outline-subtle rounded-[22px] p-4 flex flex-col gap-3">
+        <section className="bg-surface-card border border-outline-subtle rounded-[22px] p-4 flex flex-col gap-3 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <h3 className="text-base font-bold">Muscle Groups</h3>
@@ -556,12 +556,12 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
                   key={g.key}
                   type="button"
                   onClick={() => setSelectedMuscle(isSelected ? null : g.key)}
-                  className={`grid items-center gap-3 text-left py-1 rounded-xl transition-colors cursor-pointer ${
+                  className={`grid items-center gap-2 sm:gap-3 text-left py-1 rounded-xl transition-colors cursor-pointer ${
                     isSelected ? "bg-primary-tint/35 px-2 -mx-2" : "hover:bg-surface-card-elevated/40"
                   }`}
-                  style={{ gridTemplateColumns: "92px minmax(0, 1fr) auto" }}
+                  style={{ gridTemplateColumns: "82px minmax(0, 1fr) auto" }}
                 >
-                  <span className={`text-sm truncate ${isSelected ? "text-primary font-semibold" : "text-on-surface"}`}>
+                  <span className={`text-xs sm:text-sm truncate ${isSelected ? "text-primary font-semibold" : "text-on-surface"}`}>
                     {g.label}
                   </span>
                   <div className="h-2 rounded-full bg-surface-card-elevated overflow-hidden">
@@ -584,7 +584,7 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
         </section>
 
         {/* Weekly Sets Vertical Bar Chart */}
-        <section className="bg-surface-card border border-outline-subtle rounded-[22px] p-4 flex flex-col gap-3">
+        <section className="bg-surface-card border border-outline-subtle rounded-[22px] p-4 flex flex-col gap-3 overflow-hidden">
           <div className="flex items-start justify-between gap-2">
             <h3 className="text-base font-bold">Weekly Sets</h3>
             <div className="text-right">
@@ -896,9 +896,9 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
                                   ) : (
                                     <div>
                                       <div
-                                        className="grid text-[11px] font-medium text-on-surface-muted pb-1.5 border-b border-outline-subtle"
+                                        className="grid gap-1 text-[10px] sm:text-[11px] font-medium text-on-surface-muted pb-1.5 border-b border-outline-subtle"
                                         style={{
-                                          gridTemplateColumns: "minmax(34px, 0.55fr) repeat(4, minmax(0, 1fr))",
+                                          gridTemplateColumns: "minmax(26px, 0.45fr) repeat(4, minmax(0, 1fr))",
                                         }}
                                       >
                                         <span>Set</span>
@@ -910,22 +910,22 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
                                       {ex.sets.map((st) => (
                                         <div
                                           key={st.setNumber}
-                                          className="grid text-xs py-2 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
+                                          className="grid gap-1 text-[11px] sm:text-xs py-2 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
                                           style={{
-                                            gridTemplateColumns: "minmax(34px, 0.55fr) repeat(4, minmax(0, 1fr))",
+                                            gridTemplateColumns: "minmax(26px, 0.45fr) repeat(4, minmax(0, 1fr))",
                                           }}
                                         >
                                           <span className="text-on-surface-secondary">{st.setNumber}</span>
-                                          <span className="text-on-surface font-medium">
+                                          <span className="text-on-surface font-medium truncate">
                                             {Number(st.weightKg ?? 0)} kg
                                           </span>
-                                          <span className="text-on-surface font-medium">
+                                          <span className="text-on-surface font-medium truncate">
                                             {st.reps !== null ? st.reps : "-"}
                                           </span>
-                                          <span className="text-on-surface-secondary">
+                                          <span className="text-on-surface-secondary truncate">
                                             {st.estOneRmKg && st.estOneRmKg > 0 ? `${st.estOneRmKg} kg` : "-"}
                                           </span>
-                                          <span className="text-on-surface-secondary">
+                                          <span className="text-on-surface-secondary truncate">
                                             {st.volumeKg && st.volumeKg > 0 ? `${st.volumeKg} kg` : "-"}
                                           </span>
                                         </div>

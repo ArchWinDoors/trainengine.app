@@ -187,9 +187,9 @@ export function ClientNutritionPage() {
               {items.length > 0 && (
                 <ul className="divide-y divide-outline-subtle pt-1">
                   {items.map((item) => (
-                    <li key={item.id} className="py-2 flex items-center justify-between text-sm">
-                      <span>{item.item_name}</span>
-                      <span className="text-xs text-on-surface-secondary tabular-nums">
+                    <li key={item.id} className="py-2 flex items-center justify-between gap-2 text-sm">
+                      <span className="min-w-0 truncate">{item.item_name}</span>
+                      <span className="text-xs text-on-surface-secondary tabular-nums shrink-0">
                         {item.calories} kcal · P {Number(item.protein_g)}g
                       </span>
                     </li>
@@ -227,7 +227,7 @@ export function ClientNutritionPage() {
             placeholder="Food name (e.g. Chicken Sandwich)"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+            className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
           />
           <div className="grid grid-cols-2 gap-2.5">
             <input
@@ -236,28 +236,28 @@ export function ClientNutritionPage() {
               placeholder="Calories"
               value={calories}
               onChange={(e) => setCalories(e.target.value)}
-              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
             />
             <input
               type="number"
               placeholder="Protein (g)"
               value={protein}
               onChange={(e) => setProtein(e.target.value)}
-              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
             />
             <input
               type="number"
               placeholder="Carbs (g)"
               value={carbs}
               onChange={(e) => setCarbs(e.target.value)}
-              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
             />
             <input
               type="number"
               placeholder="Fat (g)"
               value={fat}
               onChange={(e) => setFat(e.target.value)}
-              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
             />
           </div>
           <button
@@ -277,14 +277,14 @@ export function ClientNutritionPage() {
               {data!.foods.slice(0, 6).map((f) => (
                 <div
                   key={f.id}
-                  className="bg-surface-card-elevated border border-outline-subtle rounded-xl px-3.5 py-2.5 flex items-center justify-between"
+                  className="bg-surface-card-elevated border border-outline-subtle rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
-                  <div>
-                    <div className="text-sm font-medium flex items-center gap-1.5">
-                      <span>{f.name}</span>
-                      {f.is_verified && <Icon name="verified" size={15} filled className="text-success" />}
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{f.name}</span>
+                      {f.is_verified && <Icon name="verified" size={15} filled className="text-success shrink-0" />}
                     </div>
-                    <div className="text-xs text-on-surface-secondary tabular-nums">
+                    <div className="text-xs text-on-surface-secondary tabular-nums truncate">
                       {f.calories} kcals · {f.serving_desc}
                     </div>
                   </div>
@@ -302,7 +302,7 @@ export function ClientNutritionPage() {
                         fatG: Number(f.fat_g),
                       })
                     }
-                    className="w-8 h-8 rounded-full bg-primary-tint text-primary flex items-center justify-center cursor-pointer"
+                    className="w-8 h-8 rounded-full bg-primary-tint text-primary flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <Icon name="add" size={18} />
                   </button>

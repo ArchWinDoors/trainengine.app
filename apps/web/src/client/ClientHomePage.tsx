@@ -78,7 +78,7 @@ export function ClientHomePage() {
               <Icon name="bolt" size={20} filled />
             )}
           </div>
-          <span className="text-lg font-semibold tracking-tight">
+          <span className="text-base sm:text-lg font-semibold tracking-tight truncate min-w-0 text-center">
             {tenant?.brandName ?? "TrainEngine"}
           </span>
           <div className="flex items-center gap-1 bg-surface-pill-active/90 rounded-full p-1 shrink-0">
@@ -114,23 +114,23 @@ export function ClientHomePage() {
       <main className="-mt-6 bg-surface rounded-t-3xl px-4 pt-5 flex flex-col gap-4 md:grid md:grid-cols-2 md:items-start">
         {/* Tasks Card */}
         <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3 md:col-span-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary shrink-0">
                 <Icon name="task_alt" size={20} />
               </div>
               <h2 className="text-lg font-semibold">Tasks</h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <Link
                 to="/app/habits"
-                className="px-3 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold hover:bg-primary hover:text-on-primary transition-colors inline-flex items-center gap-1"
+                className="px-2.5 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold hover:bg-primary hover:text-on-primary transition-colors inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Icon name="add" size={14} />
                 <span>Log Activity</span>
               </Link>
-              <span className="px-3 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-medium text-on-surface-secondary tabular-nums">
-                {data ? `${data.tasksSummary.completed}/${data.tasksSummary.total} Completed` : "…"}
+              <span className="px-2.5 py-1 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-medium text-on-surface-secondary tabular-nums whitespace-nowrap">
+                {data ? `${data.tasksSummary.completed}/${data.tasksSummary.total} Done` : "…"}
               </span>
             </div>
           </div>

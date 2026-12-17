@@ -481,7 +481,7 @@ export function ClientProfilePage() {
       </Link>
 
       {/* Body Weight Tracker + Trend Chart */}
-      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-xs uppercase tracking-wider text-on-surface-secondary font-semibold">
@@ -522,7 +522,7 @@ export function ClientProfilePage() {
             e.preventDefault();
             if (weightInput && Number(weightInput) > 0) saveWeight.mutate();
           }}
-          className="grid grid-cols-12 gap-2"
+          className="grid grid-cols-2 sm:grid-cols-12 gap-2"
         >
           <input
             type="number"
@@ -533,32 +533,32 @@ export function ClientProfilePage() {
             value={weightInput}
             onChange={(e) => setWeightInput(e.target.value)}
             required
-            className="col-span-4 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+            className="w-full min-w-0 sm:col-span-4 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
           />
           <input
             type="date"
             value={weightDate}
             onChange={(e) => setWeightDate(e.target.value)}
-            className="col-span-5 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+            className="w-full min-w-0 sm:col-span-5 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
           />
-          <button
-            type="submit"
-            disabled={saveWeight.isPending}
-            className="col-span-3 h-9 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
-          >
-            Log
-          </button>
           <input
             placeholder="Optional note (e.g. Morning weigh-in)"
             value={weightNote}
             onChange={(e) => setWeightNote(e.target.value)}
-            className="col-span-12 h-8 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs"
+            className="w-full min-w-0 col-span-2 sm:col-span-9 sm:order-4 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs"
           />
+          <button
+            type="submit"
+            disabled={saveWeight.isPending}
+            className="w-full col-span-2 sm:col-span-3 sm:order-3 h-9 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Log Weight
+          </button>
         </form>
 
         {/* Body Weight SVG Trend Graph */}
         {weightChrono.length > 0 ? (
-          <svg viewBox="0 0 340 128" className="w-full h-32 overflow-visible">
+          <svg viewBox="0 0 340 128" className="w-full h-32">
             <defs>
               <linearGradient id="te-bw-grad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--brand-primary)" stopOpacity="0.32" />
@@ -653,8 +653,8 @@ export function ClientProfilePage() {
       </section>
 
       {/* Daily Steps Bar Chart + Quick Log */}
-      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 sm:p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <div className="text-xs uppercase tracking-wider text-on-surface-secondary font-semibold">
               Daily Steps
@@ -677,11 +677,11 @@ export function ClientProfilePage() {
               placeholder="Log steps"
               value={stepInput}
               onChange={(e) => setStepInput(e.target.value)}
-              className="w-28 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
+              className="w-24 sm:w-28 min-w-0 h-9 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-xs tabular-nums"
             />
             <button
               type="submit"
-              className="h-9 px-3 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+              className="h-9 px-3 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer shrink-0"
             >
               Save
             </button>
@@ -756,21 +756,21 @@ export function ClientProfilePage() {
           )}
 
           {nativeHealthConnected ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={nativeSyncBusy}
                 onClick={() => void handleManualNativeHealthSync()}
-                className="flex-1 h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                className="flex-1 min-w-[160px] h-11 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <Icon name="sync" size={18} />
-                <span>{nativeSyncBusy ? "Syncing…" : `Sync ${healthPlatformName} Now`}</span>
+                <Icon name="sync" size={18} className="shrink-0" />
+                <span className="truncate">{nativeSyncBusy ? "Syncing…" : `Sync ${healthPlatformName}`}</span>
               </button>
               <button
                 type="button"
                 disabled={nativeSyncBusy}
                 onClick={handleDisconnectNativeHealth}
-                className="h-11 px-4 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer transition-colors"
+                className="h-11 px-3.5 sm:px-4 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer transition-colors shrink-0"
               >
                 Disconnect
               </button>
@@ -891,7 +891,7 @@ export function ClientProfilePage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-4 sm:grid-cols-5 gap-3 max-h-96 overflow-y-auto p-1">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5 sm:gap-3 max-h-96 overflow-y-auto p-1">
             {AVATAR_PRESETS.filter((p) => avatarTab === "all" || p.category === avatarTab).map((preset) => {
               const value = `avatar:${preset.id}`;
               const selected = user?.avatarUrl === value;
@@ -905,13 +905,13 @@ export function ClientProfilePage() {
                     savePreferences.mutate({ avatarUrl: value });
                     setAvatarModalOpen(false);
                   }}
-                  className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border cursor-pointer transition-all ${
+                  className={`flex flex-col items-center justify-center gap-1.5 p-2 sm:p-2.5 rounded-2xl border cursor-pointer transition-all min-w-0 ${
                     selected
                       ? "bg-primary-tint/50 border-primary ring-1 ring-primary"
                       : "bg-surface-card-elevated border-outline-subtle hover:border-primary/60"
                   }`}
                 >
-                  <span className="w-14 h-14 rounded-full overflow-hidden">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden">
                     <AvatarPresetSvg presetId={preset.id} />
                   </span>
                   {!preset.hideLabel && (
@@ -947,7 +947,7 @@ export function ClientProfilePage() {
               <input
                 readOnly
                 value={syncStatus?.webhookUrl ?? `${window.location.origin}/api/health-sync/ingest`}
-                className="flex-1 h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono text-on-surface-secondary"
+                className="flex-1 min-w-0 w-full h-9 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono text-on-surface-secondary"
               />
               <button
                 type="button"
@@ -957,7 +957,7 @@ export function ClientProfilePage() {
                     syncStatus?.webhookUrl ?? `${window.location.origin}/api/health-sync/ingest`
                   )
                 }
-                className="h-9 px-3 rounded-xl bg-surface-card-elevated border border-outline-subtle text-xs font-semibold cursor-pointer"
+                className="h-9 px-3 rounded-xl bg-surface-card-elevated border border-outline-subtle text-xs font-semibold cursor-pointer shrink-0"
               >
                 {copiedKey === "url" ? "Copied" : "Copy"}
               </button>
@@ -978,12 +978,12 @@ export function ClientProfilePage() {
                   <input
                     readOnly
                     value={freshToken}
-                    className="flex-1 h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs font-mono"
+                    className="flex-1 min-w-0 w-full h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => void copyText("token", `Bearer ${freshToken}`)}
-                    className="h-9 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                    className="h-9 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer shrink-0"
                   >
                     {copiedKey === "token" ? "Copied!" : "Copy Bearer"}
                   </button>

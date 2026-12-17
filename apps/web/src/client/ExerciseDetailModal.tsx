@@ -322,7 +322,7 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                     key={m.id}
                     type="button"
                     onClick={() => setMetric(m.id)}
-                    className={`flex-1 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                    className={`flex-1 min-w-0 py-1.5 px-1 rounded-full text-[11px] sm:text-xs font-semibold cursor-pointer transition-colors truncate ${
                       metric === m.id ? "bg-surface-card-header text-on-surface" : "text-on-surface-muted hover:text-on-surface"
                     }`}
                   >
@@ -349,7 +349,7 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                 No metric to show yet
               </div>
             ) : (
-              <svg viewBox="0 0 340 144" className="w-full h-40 overflow-visible">
+              <svg viewBox="0 0 340 144" className="w-full h-40">
                 <defs>
                   <linearGradient id="te-chart-grad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--brand-primary)" stopOpacity="0.35" />
@@ -511,31 +511,31 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                   </span>
                 </div>
                 <div
-                  className="grid text-[11px] font-medium text-on-surface-muted pb-2 border-b border-outline-subtle"
+                  className="grid gap-1 text-[10px] sm:text-[11px] font-medium text-on-surface-muted pb-2 border-b border-outline-subtle"
                   style={{
                     gridTemplateColumns: sessionIsTimeOnly
-                      ? "minmax(48px, 0.7fr) 1fr"
-                      : `minmax(36px, 0.6fr) repeat(${cols.length - 1}, minmax(0, 1fr))`,
+                      ? "minmax(40px, 0.6fr) 1fr"
+                      : `minmax(24px, 0.45fr) repeat(${cols.length - 1}, minmax(0, 1fr))`,
                   }}
                 >
                   {cols.map((c) => (
-                    <span key={c.key}>{c.label}</span>
+                    <span key={c.key} className="truncate">{c.label}</span>
                   ))}
                 </div>
                 {s.sets.map((st) => (
                   <div
                     key={st.setNumber}
-                    className="grid text-xs py-2.5 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
+                    className="grid gap-1 text-[11px] sm:text-xs py-2.5 border-b border-outline-subtle/50 last:border-b-0 tabular-nums"
                     style={{
                       gridTemplateColumns: sessionIsTimeOnly
-                        ? "minmax(48px, 0.7fr) 1fr"
-                        : `minmax(36px, 0.6fr) repeat(${cols.length - 1}, minmax(0, 1fr))`,
+                        ? "minmax(40px, 0.6fr) 1fr"
+                        : `minmax(24px, 0.45fr) repeat(${cols.length - 1}, minmax(0, 1fr))`,
                     }}
                   >
                     {cols.map((c) => (
                       <span
                         key={c.key}
-                        className={c.tone === "primary" ? "text-on-surface font-medium" : "text-on-surface-secondary"}
+                        className={`truncate ${c.tone === "primary" ? "text-on-surface font-medium" : "text-on-surface-secondary"}`}
                       >
                         {c.render(st)}
                       </span>

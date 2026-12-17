@@ -53,7 +53,7 @@ export function AdminLayout() {
   );
 
   return (
-    <div className="min-h-dvh bg-surface text-on-surface flex">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface flex">
       {/* Desktop Collapsible Sidebar (260px expanded <-> 76px minimized) */}
       <aside
         className={`hidden lg:flex flex-col shrink-0 bg-[#151517] border-r border-outline-subtle sticky top-0 h-dvh justify-between transition-[width] duration-200 ease-out ${
@@ -248,7 +248,7 @@ export function AdminLayout() {
       </div>
 
       {/* Main Fluid Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 max-w-full overflow-x-clip flex flex-col">
         {/* Mobile/Tablet Top Bar with Slide-Out Menu Trigger */}
         <header className="lg:hidden sticky top-0 z-30 bg-[#151517]/95 backdrop-blur border-b border-outline-subtle pt-safe">
           <div className="px-4 h-14 flex items-center justify-between gap-3">

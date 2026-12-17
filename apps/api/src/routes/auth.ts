@@ -1,7 +1,9 @@
 import {
   AcceptInviteSchema,
+  ForgotPasswordSchema,
   LoginSchema,
   RegisterSchema,
+  ResetPasswordSchema,
 } from "@trainengine/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
@@ -19,6 +21,7 @@ import {
   verifyPassword,
   verifyStatePayload,
 } from "../lib/crypto.js";
+import { sendPasswordResetEmail } from "../lib/email.js";
 import {
   clearSessionCookie,
   extractSessionToken,
@@ -63,6 +66,7 @@ interface OAuthStatePayload {
   trainerId: string;
   returnHost: string;
   inviteToken?: string;
+  native?: boolean;
   exp: number;
   [key: string]: unknown;
 }
@@ -399,6 +403,187 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return reply.send({ studios });
   });
 
+  // Request Password Reset (also lets Google/Apple-only users set a password)
+  app.post("/api/auth/forgot-password", async (req, reply) => {
+    if (!req.tenant) {
+      return reply.code(404).send({ error: "Unknown domain" });
+    }
+    const parsed = ForgotPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Please enter a valid email address" });
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const genericOk = {
+      ok: true,
+      message: "If an active account exists for that email, a password reset link has been sent.",
+    };
+
+    const userRow = await withRlsTx({ role: "auth_system" }, async (db) => {
+      if (req.tenant!.mode === "platform") {
+        const res = await db.query<{ id: string; trainer_id: string | null; email: string; full_name: string }>(
+          `SELECT id, trainer_id, email, full_name
+           FROM users
+           WHERE trainer_id IS NULL AND role = 'platform_admin' AND LOWER(email) = $1 AND is_active = TRUE
+           LIMIT 1`,
+          [email]
+        );
+        return res.rows[0] ?? null;
+      }
+      const res = await db.query<{ id: string; trainer_id: string | null; email: string; full_name: string }>(
+        `SELECT id, trainer_id, email, full_name
+         FROM users
+         WHERE trainer_id = $1 AND LOWER(email) = $2 AND is_active = TRUE
+         LIMIT 1`,
+        [req.tenant!.trainerId, email]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!userRow) {
+      return reply.send(genericOk);
+    }
+
+    const rawToken = generateOpaqueToken(32);
+    const tokenHash = sha256Hex(rawToken);
+
+    await withRlsTx({ role: "auth_system" }, async (db) => {
+      await db.query(
+        `UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`,
+        [userRow.id]
+      );
+      await db.query(
+        `INSERT INTO password_reset_tokens (user_id, trainer_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, now() + interval '60 minutes')`,
+        [userRow.id, userRow.trainer_id, tokenHash]
+      );
+    });
+
+    const proto = getPublicProtocol(req);
+    const resetUrl = `${proto}://${req.tenant.hostname}/reset-password/${rawToken}`;
+    const mailRes = await sendPasswordResetEmail({
+      to: userRow.email,
+      recipientName: userRow.full_name,
+      brandName: req.tenant.brandName,
+      primaryColorHex: req.tenant.tokens.primary,
+      resetUrl,
+    });
+
+    if (!mailRes.sent) {
+      req.log.warn(
+        { email: userRow.email, resetUrl, reason: mailRes.error },
+        "Password reset email not dispatched (configure RESEND_API_KEY to send emails automatically)"
+      );
+    }
+
+    return reply.send(genericOk);
+  });
+
+  // Validate a password reset token before showing the new-password form
+  app.get<{ Params: { token: string } }>("/api/auth/reset-password/:token", async (req, reply) => {
+    if (!req.tenant) {
+      return reply.code(404).send({ error: "Unknown domain" });
+    }
+    const tokenHash = sha256Hex(req.params.token);
+    const row = await withRlsTx({ role: "auth_system" }, async (db) => {
+      const res = await db.query<{ email: string; full_name: string }>(
+        `SELECT u.email, u.full_name
+         FROM password_reset_tokens prt
+         JOIN users u ON u.id = prt.user_id
+         WHERE prt.token_hash = $1
+           AND prt.used_at IS NULL
+           AND prt.expires_at > now()
+           AND u.is_active = TRUE
+           AND (
+             ($2::uuid IS NULL AND prt.trainer_id IS NULL)
+             OR prt.trainer_id = $2::uuid
+           )
+         LIMIT 1`,
+        [tokenHash, req.tenant!.mode === "trainer" ? req.tenant!.trainerId : null]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!row) {
+      return reply.code(404).send({ error: "This password reset link is invalid or has expired." });
+    }
+    return reply.send({ valid: true, email: row.email, fullName: row.full_name });
+  });
+
+  // Consume password reset token, update password, revoke old sessions, and sign the user in
+  app.post<{ Params: { token: string } }>("/api/auth/reset-password/:token", async (req, reply) => {
+    if (!req.tenant) {
+      return reply.code(404).send({ error: "Unknown domain" });
+    }
+    const parsed = ResetPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Password must be at least 8 characters." });
+    }
+
+    const tokenHash = sha256Hex(req.params.token);
+    const passwordHash = await hashPassword(parsed.data.password);
+
+    const updatedUser = await withRlsTx({ role: "auth_system" }, async (db) => {
+      const tokRes = await db.query<{ id: string; user_id: string; trainer_id: string | null }>(
+        `SELECT prt.id, prt.user_id, prt.trainer_id
+         FROM password_reset_tokens prt
+         JOIN users u ON u.id = prt.user_id
+         WHERE prt.token_hash = $1
+           AND prt.used_at IS NULL
+           AND prt.expires_at > now()
+           AND u.is_active = TRUE
+           AND (
+             ($2::uuid IS NULL AND prt.trainer_id IS NULL)
+             OR prt.trainer_id = $2::uuid
+           )
+         FOR UPDATE OF prt`,
+        [tokenHash, req.tenant!.mode === "trainer" ? req.tenant!.trainerId : null]
+      );
+      const tok = tokRes.rows[0];
+      if (!tok) return null;
+
+      await db.query(`UPDATE password_reset_tokens SET used_at = now() WHERE id = $1`, [tok.id]);
+      const userRes = await db.query<{
+        id: string;
+        trainer_id: string | null;
+        role: "platform_admin" | "trainer" | "client";
+        email: string;
+        full_name: string;
+        avatar_url: string | null;
+        theme_color_hex: string | null;
+      }>(
+        `UPDATE users
+         SET password_hash = $2, updated_at = now()
+         WHERE id = $1
+         RETURNING id, trainer_id, role, email, full_name, avatar_url, theme_color_hex`,
+        [tok.user_id, passwordHash]
+      );
+      await db.query(`DELETE FROM sessions WHERE user_id = $1`, [tok.user_id]);
+      return userRes.rows[0] ?? null;
+    });
+
+    if (!updatedUser) {
+      return reply.code(404).send({ error: "This password reset link is invalid or has expired." });
+    }
+
+    const sessionToken = await createSessionForUser(req, reply, {
+      id: updatedUser.id,
+      trainerId: updatedUser.trainer_id,
+    });
+    return reply.send({
+      user: {
+        id: updatedUser.id,
+        trainerId: updatedUser.trainer_id,
+        role: updatedUser.role,
+        email: updatedUser.email,
+        fullName: updatedUser.full_name,
+        avatarUrl: updatedUser.avatar_url,
+        themeColorHex: updatedUser.theme_color_hex,
+      },
+      ...(isNativeClientRequest(req) ? { sessionToken } : {}),
+    });
+  });
+
   // Logout
   app.post("/api/auth/logout", async (req, reply) => {
     const rawToken = extractSessionToken(req);
@@ -416,7 +601,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   // Step 1: Trainer custom domain starts OAuth -> redirects to Google/Apple
   //         with redirect_uri pinned to https://auth.trainengine.app/api/auth/oauth/:provider/callback
   // ============================================================
-  app.get<{ Params: { provider: string }; Querystring: { invite?: string } }>(
+  app.get<{ Params: { provider: string }; Querystring: { invite?: string; native?: string } }>(
     "/api/auth/oauth/:provider/start",
     async (req, reply) => {
       const { provider } = req.params;
@@ -432,6 +617,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           trainerId: req.tenant.trainerId,
           returnHost: req.tenant.hostname,
           inviteToken: req.query.invite,
+          native: req.query.native === "1",
           exp: Date.now() + 10 * 60_000,
         },
         config.OAUTH_STATE_SECRET
@@ -478,10 +664,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     input: { provider: string; code?: string; state?: string; error?: string; rawAppleUser?: string }
   ) {
     const { provider, code, state, error, rawAppleUser } = input;
+    const payload = state ? verifyStatePayload<OAuthStatePayload>(state, config.OAUTH_STATE_SECRET) : null;
     if (error || !code || !state) {
+      if (payload?.native) {
+        const msg = encodeURIComponent(error === "access_denied" ? "Sign-in was cancelled." : error || "Sign-in could not be completed.");
+        return reply.redirect(`trainengine://auth/callback?error=${msg}&host=${encodeURIComponent(payload.returnHost)}`);
+      }
       return reply.code(400).send({ error: error || "Missing OAuth callback parameters" });
     }
-    const payload = verifyStatePayload<OAuthStatePayload>(state, config.OAUTH_STATE_SECRET);
     if (!payload || payload.exp < Date.now()) {
       return reply.code(400).send({ error: "Invalid or expired OAuth state" });
     }
@@ -667,19 +857,26 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       const msg = encodeURIComponent(
         "This studio is invite-only. Ask your coach for an invite link, or sign in with the email address already registered on your account."
       );
+      if (payload.native) {
+        return reply.redirect(`trainengine://auth/callback?error=${msg}&host=${encodeURIComponent(payload.returnHost)}`);
+      }
       return reply.redirect(`${proto}://${payload.returnHost}/login?error=${msg}`);
     }
     if (resolvedUser === "EMAIL_REQUIRED") {
       const msg = encodeURIComponent(
         "Your Apple account did not share an email address for initial sign-up."
       );
+      if (payload.native) {
+        return reply.redirect(`trainengine://auth/callback?error=${msg}&host=${encodeURIComponent(payload.returnHost)}`);
+      }
       return reply.redirect(`${proto}://${payload.returnHost}/login?error=${msg}`);
     }
     if (!resolvedUser) {
       return reply.code(400).send({ error: "Invalid trainer return domain" });
     }
 
-    return reply.redirect(`${proto}://${payload.returnHost}/api/auth/exchange?code=${exchangeCode}`);
+    const nativeFlag = payload.native ? "&native=1" : "";
+    return reply.redirect(`${proto}://${payload.returnHost}/api/auth/exchange?code=${exchangeCode}${nativeFlag}`);
   }
 
   app.get<{
@@ -708,8 +905,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     });
   });
 
-  // Step 3: Trainer custom domain exchanges one-time code for HttpOnly session cookie on its own domain
-  app.get<{ Querystring: { code?: string } }>("/api/auth/exchange", async (req, reply) => {
+  // Step 3: Trainer custom domain exchanges one-time code for HttpOnly session cookie (or native Bearer deep link)
+  app.get<{ Querystring: { code?: string; native?: string } }>("/api/auth/exchange", async (req, reply) => {
     const code = req.query.code;
     if (!code || !req.tenant) {
       return reply.code(400).send({ error: "Missing exchange code" });
@@ -726,13 +923,22 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     });
 
     if (!consumed) {
+      if (req.query.native === "1") {
+        const msg = encodeURIComponent("Sign-in link expired. Please try again.");
+        return reply.redirect(`trainengine://auth/callback?error=${msg}&host=${encodeURIComponent(req.tenant.hostname)}`);
+      }
       return reply.code(400).send({ error: "Invalid or expired exchange code" });
     }
 
-    await createSessionForUser(req, reply, {
+    const sessionToken = await createSessionForUser(req, reply, {
       id: consumed.user_id,
       trainerId: consumed.trainer_id,
     });
+    if (req.query.native === "1") {
+      return reply.redirect(
+        `trainengine://auth/callback?token=${encodeURIComponent(sessionToken)}&host=${encodeURIComponent(req.tenant.hostname)}`
+      );
+    }
     return reply.redirect("/");
   });
 }

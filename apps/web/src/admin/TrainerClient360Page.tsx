@@ -291,6 +291,12 @@ export function TrainerClient360Page() {
 
   const navigate = useNavigate();
   const [deleteClientOpen, setDeleteClientOpen] = useState(false);
+  const [resetLinkResult, setResetLinkResult] = useState<{
+    resetUrl: string;
+    emailed: boolean;
+    email: string;
+  } | null>(null);
+  const [copiedResetLink, setCopiedResetLink] = useState(false);
 
   const updateClientSex = useMutation({
     mutationFn: (sex: "female" | "male" | null) =>
@@ -318,6 +324,18 @@ export function TrainerClient360Page() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["trainer-clients"] });
       navigate("/admin/clients", { replace: true });
+    },
+  });
+
+  const generatePasswordReset = useMutation({
+    mutationFn: () =>
+      apiFetch<{ resetUrl: string; emailed: boolean; email: string }>(
+        `/api/trainer/clients/${clientId}/password-reset-link`,
+        { method: "POST" }
+      ),
+    onSuccess: (res) => {
+      setCopiedResetLink(false);
+      setResetLinkResult(res);
     },
   });
 
@@ -384,6 +402,17 @@ export function TrainerClient360Page() {
 
           <button
             type="button"
+            disabled={generatePasswordReset.isPending || data.client.is_active === false}
+            onClick={() => generatePasswordReset.mutate()}
+            title="Send or copy a password reset / setup link for this client"
+            className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-primary hover:text-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
+          >
+            <Icon name="key" size={16} />
+            <span>{generatePasswordReset.isPending ? "Generating…" : "Reset Password"}</span>
+          </button>
+
+          <button
+            type="button"
             disabled={toggleClientActive.isPending}
             onClick={() => toggleClientActive.mutate(data.client.is_active === false)}
             className={`h-9 px-4 rounded-full border text-xs font-semibold cursor-pointer transition-colors ${
@@ -405,6 +434,51 @@ export function TrainerClient360Page() {
           </button>
         </div>
       </div>
+
+      <ModalDialog
+        open={Boolean(resetLinkResult)}
+        onClose={() => setResetLinkResult(null)}
+        title="Client Password Reset Link"
+      >
+        {resetLinkResult && (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-on-surface-secondary leading-relaxed">
+              {resetLinkResult.emailed ? (
+                <>
+                  We emailed a 60-minute password reset link to{" "}
+                  <strong className="text-on-surface">{resetLinkResult.email}</strong>. You can also copy the link below directly.
+                </>
+              ) : (
+                <>
+                  Share this 60-minute one-time link with{" "}
+                  <strong className="text-on-surface">{resetLinkResult.email}</strong> so they can set or reset their password.
+                </>
+              )}
+            </p>
+            <div className="flex gap-2">
+              <input
+                readOnly
+                value={resetLinkResult.resetUrl}
+                className="flex-1 min-w-0 w-full h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-xs font-mono text-on-surface-secondary"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(resetLinkResult.resetUrl);
+                    setCopiedResetLink(true);
+                  } catch {
+                    // Best-effort clipboard
+                  }
+                }}
+                className="h-10 px-4 rounded-xl bg-primary text-on-primary text-xs font-semibold cursor-pointer shrink-0"
+              >
+                {copiedResetLink ? "Copied!" : "Copy Link"}
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
 
       <ModalDialog
         open={deleteClientOpen}

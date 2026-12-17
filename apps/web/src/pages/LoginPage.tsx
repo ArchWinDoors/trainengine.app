@@ -1,3 +1,4 @@
+import { Browser as CapacitorBrowser } from "@capacitor/browser";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
@@ -17,7 +18,7 @@ interface DiscoveredStudio {
 }
 
 export function LoginPage() {
-  const { tenant, nativeStudioHost, selectNativeStudio, clearNativeStudio, refreshSession } = useApp();
+  const { user, tenant, nativeStudioHost, selectNativeStudio, clearNativeStudio, refreshSession } = useApp();
   const navigate = useNavigate();
   const { token: inviteToken } = useParams();
   const [searchParams] = useSearchParams();
@@ -28,6 +29,26 @@ export function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(() => searchParams.get("error"));
   const [submitting, setSubmitting] = useState(false);
+
+  // Forgot Password mode state
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotSentMsg, setForgotSentMsg] = useState<string | null>(null);
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const [oauthOpening, setOauthOpening] = useState<"google" | "apple" | null>(null);
+
+  // Sync ?error= query changes (e.g. returning from native OAuth callback with an error)
+  useEffect(() => {
+    const qErr = searchParams.get("error");
+    if (qErr) setError(qErr);
+  }, [searchParams]);
+
+  // If user becomes authenticated (e.g. native Google/Apple OAuth deep-link callback), navigate straight in
+  useEffect(() => {
+    if (!user) return;
+    if (user.role === "platform_admin") navigate("/platform", { replace: true });
+    else if (user.role === "trainer") navigate("/admin", { replace: true });
+    else navigate("/app", { replace: true });
+  }, [user, navigate]);
 
   // Native iOS/Android Studio Finder state
   const [studioInput, setStudioInput] = useState("");
@@ -170,6 +191,54 @@ export function LoginPage() {
     }
   }
 
+  async function handleOAuthStart(provider: "google" | "apple") {
+    const query = new URLSearchParams();
+    if (inviteToken) query.set("invite", inviteToken);
+
+    if (inNativeApp) {
+      const host = nativeStudioHost || tenant?.hostname;
+      if (!host) {
+        setError("Select your coaching studio first.");
+        return;
+      }
+      query.set("native", "1");
+      const url = `https://${host}/api/auth/oauth/${provider}/start?${query.toString()}`;
+      setError(null);
+      setOauthOpening(provider);
+      try {
+        await CapacitorBrowser.open({ url, presentationStyle: "popover" });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not open sign-in browser.");
+      } finally {
+        setOauthOpening(null);
+      }
+      return;
+    }
+
+    const qs = query.toString();
+    window.location.href = `/api/auth/oauth/${provider}/start${qs ? `?${qs}` : ""}`;
+  }
+
+  async function handleForgotSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setForgotSentMsg(null);
+    setForgotSubmitting(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>("/api/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      setForgotSentMsg(
+        res.message || "If an active account exists for that email, a password reset link has been sent."
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to send password reset email");
+    } finally {
+      setForgotSubmitting(false);
+    }
+  }
+
   function switchDevHost(host: string) {
     setDevHost(host);
     window.location.reload();
@@ -177,8 +246,8 @@ export function LoginPage() {
 
   if (needsNativeStudio) {
     return (
-      <div className="min-h-dvh w-full bg-surface text-on-surface pt-safe pb-safe">
-        <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-10 flex flex-col justify-center gap-6">
+      <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface pt-safe pb-safe">
+        <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-8 sm:py-10 flex flex-col justify-center gap-6">
           <div className="flex flex-col items-center text-center gap-3">
             <img
               src="/brand/trainengine-dark.svg"
@@ -187,7 +256,7 @@ export function LoginPage() {
             />
           </div>
 
-          <section className="bg-surface-card border border-outline-subtle rounded-3xl p-6 flex flex-col gap-5">
+          <section className="bg-surface-card border border-outline-subtle rounded-3xl p-5 sm:p-6 flex flex-col gap-5">
             <div className="flex flex-col gap-1">
               <h1 className="text-lg font-semibold text-on-surface">Find Your Coaching Studio</h1>
               <p className="text-sm text-on-surface-secondary">
@@ -213,7 +282,7 @@ export function LoginPage() {
                 value={studioInput}
                 onChange={(e) => setStudioInput(e.target.value)}
                 placeholder="you@example.com or studio name"
-                className="w-full h-12 rounded-xl bg-surface-input border border-outline-subtle px-4 text-sm text-on-surface placeholder:text-on-surface-placeholder"
+                className="w-full min-w-0 h-12 rounded-xl bg-surface-input border border-outline-subtle px-4 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder"
               />
               <button
                 type="submit"
@@ -261,7 +330,7 @@ export function LoginPage() {
   }
 
   return (
-    <div className={`${isLight ? "theme-light" : ""} min-h-dvh w-full bg-surface text-on-surface pt-safe pb-safe transition-colors duration-200 relative`}>
+    <div className={`${isLight ? "theme-light" : ""} min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface pt-safe pb-safe transition-colors duration-200 relative`}>
       {allowToggle && (
         <button
           type="button"
@@ -327,41 +396,49 @@ export function LoginPage() {
       {/* Centered Obsidian Auth Card */}
       <section
         aria-label={inviteToken ? "Accept studio invitation" : "Sign in"}
-        className="bg-surface-card border border-outline-subtle rounded-3xl p-6 flex flex-col gap-5"
+        className="bg-surface-card border border-outline-subtle rounded-3xl p-5 sm:p-6 flex flex-col gap-5"
       >
         <div className="flex flex-col gap-1">
           <h2 className="text-lg font-semibold text-on-surface">
-            {inviteToken
-              ? "Accept your invitation"
-              : isPlatform
-              ? "Management Console Sign In"
-              : "Welcome back"}
+            {forgotMode
+              ? "Reset your password"
+              : inviteToken
+                ? "Accept your invitation"
+                : isPlatform
+                  ? "Management Console Sign In"
+                  : "Welcome back"}
           </h2>
           <p className="text-sm text-on-surface-secondary">
-            {isPlatform
-              ? "Manage personal trainers, domains, and platform maintenance."
-              : "Sign in to view your training plan, workouts, and daily habits."}
+            {forgotMode
+              ? "Enter your account email and we'll send you a link to set a new password. Also works if you originally signed up with Google or Apple."
+              : isPlatform
+                ? "Manage personal trainers, domains, and platform maintenance."
+                : "Sign in to view your training plan, workouts, and daily habits."}
           </p>
         </div>
 
         {/* OAuth Buttons on Trainer White-Label Domains */}
-        {!isPlatform && (
+        {!isPlatform && !forgotMode && (
           <>
             <div className="flex flex-col gap-2.5">
-              <a
-                href={`/api/auth/oauth/google/start${inviteToken ? `?invite=${inviteToken}` : ""}`}
-                className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+              <button
+                type="button"
+                disabled={oauthOpening !== null}
+                onClick={() => void handleOAuthStart("google")}
+                className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Icon name="passkey" size={20} />
-                <span>Continue with Google</span>
-              </a>
-              <a
-                href={`/api/auth/oauth/apple/start${inviteToken ? `?invite=${inviteToken}` : ""}`}
-                className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                <span>{oauthOpening === "google" ? "Opening Google…" : "Continue with Google"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={oauthOpening !== null}
+                onClick={() => void handleOAuthStart("apple")}
+                className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Icon name="phone_iphone" size={20} />
-                <span>Continue with Apple</span>
-              </a>
+                <span>{oauthOpening === "apple" ? "Opening Apple…" : "Continue with Apple"}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-3">
@@ -381,6 +458,53 @@ export function LoginPage() {
           </div>
         )}
 
+        {forgotMode ? (
+          <form onSubmit={handleForgotSubmit} className="flex flex-col gap-3.5">
+            {forgotSentMsg && (
+              <div className="px-3.5 py-3 rounded-xl bg-success-tint border border-success/30 text-success text-sm leading-relaxed">
+                {forgotSentMsg}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="forgot-email" className="text-xs font-medium text-on-surface-secondary">
+                Account Email
+              </label>
+              <input
+                id="forgot-email"
+                name="email"
+                type="email"
+                autoComplete="username"
+                spellCheck={false}
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={isPlatform ? "admin@trainengine.app" : "you@example.com"}
+                className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={forgotSubmitting}
+              className="w-full h-[52px] mt-1 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-pressed disabled:opacity-60 text-on-primary text-[15px] font-semibold transition-colors cursor-pointer"
+            >
+              {forgotSubmitting ? "Sending Reset Link…" : "Send Reset Link"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setForgotMode(false);
+                setForgotSentMsg(null);
+                setError(null);
+              }}
+              className="w-full h-10 rounded-full text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+            >
+              Back to Sign In
+            </button>
+          </form>
+        ) : (
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           {inviteToken ? (
             <div className="flex flex-col gap-1.5">
@@ -395,7 +519,7 @@ export function LoginPage() {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Alex Taylor"
-                className="w-full h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
+                className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
               />
             </div>
           ) : (
@@ -414,15 +538,30 @@ export function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder={isPlatform ? "admin@trainengine.app" : "you@example.com"}
-                className="w-full h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
+                className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
               />
             </div>
           )}
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="login-password" className="text-xs font-medium text-on-surface-secondary">
-              {inviteToken ? "Create Password" : "Password"}
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="login-password" className="text-xs font-medium text-on-surface-secondary">
+                {inviteToken ? "Create Password" : "Password"}
+              </label>
+              {!inviteToken && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMode(true);
+                    setForgotSentMsg(null);
+                    setError(null);
+                  }}
+                  className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
             <div className="flex items-center bg-surface-input border border-outline-subtle rounded-xl px-3.5 h-11 focus-within:border-primary">
               <input
                 id="login-password"
@@ -435,7 +574,7 @@ export function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="bg-transparent border-0 p-0 text-sm text-on-surface focus:outline-none w-full"
+                className="bg-transparent border-0 p-0 text-base sm:text-sm text-on-surface focus:outline-none w-full min-w-0"
               />
               <button
                 type="button"
@@ -456,6 +595,7 @@ export function LoginPage() {
             {submitting ? "Signing in…" : inviteToken ? "Activate Account" : "Sign In"}
           </button>
         </form>
+        )}
 
         {/* Dev-Only Quick Host Switcher & Demo Credentials */}
         {import.meta.env.DEV && (

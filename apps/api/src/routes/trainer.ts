@@ -21,6 +21,7 @@ import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
+import { sendPasswordResetEmail } from "../lib/email.js";
 import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
 import {
   ALLOWED_TECHNIQUE_VIDEO_MIME,
@@ -278,6 +279,69 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       }
 
       return reply.send({ client: updated });
+    }
+  );
+
+  // Generate (and email via Resend if configured) a 60-minute password reset/setup link for a client
+  app.post<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/password-reset-link",
+    trainerOnly,
+    async (req, reply) => {
+      if (!req.tenant) {
+        return reply.code(404).send({ error: "Unknown domain" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const { clientId } = req.params;
+
+      const client = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query<{ id: string; email: string; full_name: string; is_active: boolean }>(
+          `SELECT id, email, full_name, is_active
+           FROM users
+           WHERE id = $1 AND trainer_id = $2 AND role = 'client'
+           LIMIT 1`,
+          [clientId, trainerId]
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!client) return reply.code(404).send({ error: "Client not found" });
+      if (!client.is_active) {
+        return reply.code(400).send({ error: "Reactivate this client before sending a password reset link." });
+      }
+
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = sha256Hex(rawToken);
+      await withRlsTx({ role: "auth_system" }, async (db) => {
+        await db.query(
+          `UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`,
+          [client.id]
+        );
+        await db.query(
+          `INSERT INTO password_reset_tokens (user_id, trainer_id, token_hash, expires_at)
+           VALUES ($1, $2, $3, now() + interval '60 minutes')`,
+          [client.id, trainerId, tokenHash]
+        );
+      });
+
+      const proto =
+        config.NODE_ENV === "production" ||
+        String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase() === "https"
+          ? "https"
+          : "http";
+      const resetUrl = `${proto}://${req.tenant.hostname}/reset-password/${rawToken}`;
+
+      const mailRes = await sendPasswordResetEmail({
+        to: client.email,
+        recipientName: client.full_name,
+        brandName: req.tenant.brandName,
+        primaryColorHex: req.tenant.tokens.primary,
+        resetUrl,
+      });
+
+      return reply.send({
+        resetUrl,
+        emailed: mailRes.sent,
+        email: client.email,
+      });
     }
   );
 

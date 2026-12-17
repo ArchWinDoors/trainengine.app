@@ -846,7 +846,7 @@ export function ClientWorkoutsPage() {
   }
 
   return (
-    <div className="w-full max-w-2xl mx-auto px-4 pt-5 flex flex-col gap-4">
+    <div className="w-full max-w-2xl mx-auto px-3 sm:px-4 pt-5 flex flex-col gap-4">
       {finishedBanner && (
         <div className="px-4 py-3 rounded-2xl bg-success-tint border border-success/30 text-success text-sm flex flex-wrap items-center justify-between gap-2">
           <span>{finishedBanner}</span>
@@ -879,7 +879,7 @@ export function ClientWorkoutsPage() {
                 if (activeSection) setActiveSectionId(null);
               }}
               aria-label={activeSection ? "Back to workout overview" : "Elapsed workout time"}
-              className="h-10 px-3.5 rounded-full bg-surface-pill-glass/90 backdrop-blur-lg border border-outline flex items-center gap-1.5 font-mono text-sm tabular-nums cursor-pointer hover:border-primary/60 transition-colors"
+              className="h-10 px-3 sm:px-3.5 rounded-full bg-surface-pill-glass/90 backdrop-blur-lg border border-outline flex items-center gap-1 sm:gap-1.5 font-mono text-xs sm:text-sm tabular-nums cursor-pointer hover:border-primary/60 transition-colors shrink-0"
             >
               <Icon
                 name={activeSection ? "chevron_left" : "expand_more"}
@@ -889,11 +889,11 @@ export function ClientWorkoutsPage() {
               <span>{fmtTime(elapsedSec)}</span>
             </button>
 
-            <h1 className="text-base font-semibold truncate">
+            <h1 className="text-sm sm:text-base font-semibold truncate min-w-0 flex-1 text-center">
               {activeSection ? activeSection.title : routine.title}
             </h1>
 
-            <div className="flex items-center gap-1.5 relative" ref={overflowRef}>
+            <div className="flex items-center gap-1.5 relative shrink-0" ref={overflowRef}>
               <button
                 type="button"
                 onClick={() => setTimerModalOpen(true)}
@@ -1009,10 +1009,10 @@ export function ClientWorkoutsPage() {
                     className="rounded-[22px] overflow-hidden border border-outline-subtle bg-surface-card"
                   >
                     {/* Section Header Band */}
-                    <div className="bg-surface-card-header/70 px-4 py-3.5 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
+                    <div className="bg-surface-card-header/70 px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                         <SectionThumbMosaic exercises={sec.exercises} />
-                        <h2 className="text-base font-bold truncate">{sec.title}</h2>
+                        <h2 className="text-sm sm:text-base font-bold truncate">{sec.title}</h2>
                       </div>
 
                       {repositionMode ? (
@@ -1377,14 +1377,22 @@ export function ClientWorkoutsPage() {
 
                     {/* Dynamic Logging Grid (#242528) */}
                     {!isCollapsed && (
-                    <div className="p-3 sm:p-3.5 flex flex-col gap-2">
+                    <div className="p-2.5 sm:p-3.5 flex flex-col gap-2">
                       <div
-                        className="grid items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted text-center"
-                        style={{ gridTemplateColumns: `28px repeat(${cols.length}, minmax(0, 1fr)) 36px` }}
+                        className="grid items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted text-center"
+                        style={{ gridTemplateColumns: `24px repeat(${cols.length}, minmax(0, 1fr)) 32px` }}
                       >
                         <span>Set</span>
                         {cols.map((c) => (
-                          <span key={c}>{c === "time" ? "Time (s)" : c === "weight" ? "Weight (kg)" : c}</span>
+                          <span key={c} className="truncate">
+                            {c === "time"
+                              ? "Time (s)"
+                              : c === "weight"
+                                ? cols.length >= 3
+                                  ? "Wt (kg)"
+                                  : "Weight (kg)"
+                                : c}
+                          </span>
                         ))}
                         <span />
                       </div>
@@ -1396,8 +1404,8 @@ export function ClientWorkoutsPage() {
                         return (
                           <div
                             key={row.setNumber}
-                            className="grid items-center gap-1.5"
-                            style={{ gridTemplateColumns: `28px repeat(${cols.length}, minmax(0, 1fr)) 36px` }}
+                            className="grid items-center gap-1 sm:gap-1.5"
+                            style={{ gridTemplateColumns: `24px repeat(${cols.length}, minmax(0, 1fr)) 32px` }}
                           >
                             <span className="h-7 rounded-md bg-surface-card-header text-xs font-semibold flex items-center justify-center tabular-nums">
                               {row.setNumber}
@@ -1413,7 +1421,7 @@ export function ClientWorkoutsPage() {
                                       : "reps";
                               if (c === "time") {
                                 return (
-                                  <div key={c} className="relative flex items-center">
+                                  <div key={c} className="relative flex items-center min-w-0">
                                     <input
                                       type="text"
                                       inputMode="numeric"
@@ -1428,7 +1436,7 @@ export function ClientWorkoutsPage() {
                                           e.target.value.replace(/[^0-9]/g, "")
                                         )
                                       }
-                                      className={`w-full h-10 pl-2 pr-9 rounded-xl bg-surface-input border text-center text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
+                                      className={`w-full min-w-0 h-10 pl-1.5 pr-8 sm:pl-2 sm:pr-9 rounded-xl bg-surface-input border text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                         isTimingThisRow
                                           ? "border-primary text-primary"
                                           : "border-outline-subtle " +
@@ -1447,7 +1455,7 @@ export function ClientWorkoutsPage() {
                                           ? `Pause set ${row.setNumber} timer`
                                           : `Start ${row.timeSeconds}s timer for set ${row.setNumber}`
                                       }
-                                      className={`absolute right-1.5 w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                                      className={`absolute right-1 sm:right-1.5 w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
                                         isTimingThisRow
                                           ? "bg-primary text-on-primary"
                                           : "bg-surface-card-header hover:bg-primary hover:text-on-primary text-primary"
@@ -1464,18 +1472,19 @@ export function ClientWorkoutsPage() {
                               if (c === "reps" || c === "weight") {
                                 const step = c === "weight" ? 2.5 : 1;
                                 const stepField = c === "weight" ? "weightKg" : "reps";
+                                const stepBtnWidth = cols.length >= 3 ? "w-5 sm:w-7" : "w-6 sm:w-7";
                                 return (
                                   <div
                                     key={c}
-                                    className="flex items-center h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden"
+                                    className="flex items-center min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden"
                                   >
                                     <button
                                       type="button"
                                       onClick={() => stepCellValue(ex.exerciseId, row.setNumber, stepField, -step)}
                                       aria-label={`Decrease ${c} for set ${row.setNumber}`}
-                                      className="w-7 h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0"
+                                      className={`${stepBtnWidth} h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0`}
                                     >
-                                      <Icon name="remove" size={14} />
+                                      <Icon name="remove" size={13} />
                                     </button>
                                     <input
                                       type="text"
@@ -1492,7 +1501,7 @@ export function ClientWorkoutsPage() {
                                             : e.target.value.replace(/[^0-9.]/g, "")
                                         )
                                       }
-                                      className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-base font-semibold tabular-nums focus:outline-none ${
+                                      className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none px-0.5 ${
                                         row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
                                       }`}
                                     />
@@ -1500,9 +1509,9 @@ export function ClientWorkoutsPage() {
                                       type="button"
                                       onClick={() => stepCellValue(ex.exerciseId, row.setNumber, stepField, step)}
                                       aria-label={`Increase ${c} for set ${row.setNumber}`}
-                                      className="w-7 h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0"
+                                      className={`${stepBtnWidth} h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0`}
                                     >
-                                      <Icon name="add" size={14} />
+                                      <Icon name="add" size={13} />
                                     </button>
                                   </div>
                                 );
@@ -1522,7 +1531,7 @@ export function ClientWorkoutsPage() {
                                       e.target.value.replace(/[^0-9.]/g, "")
                                     )
                                   }
-                                  className={`h-10 rounded-xl bg-surface-input border border-outline-subtle text-center text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
+                                  className={`w-full min-w-0 h-10 px-1 rounded-xl bg-surface-input border border-outline-subtle text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                     row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
                                   }`}
                                 />
@@ -1533,27 +1542,27 @@ export function ClientWorkoutsPage() {
                               onClick={() => void toggleSet(ex, row)}
                               aria-pressed={row.isCompleted}
                               aria-label={`Complete set ${row.setNumber}`}
-                              className={`w-9 h-9 rounded-full flex items-center justify-center mx-auto transition-colors cursor-pointer ${
+                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center mx-auto transition-colors cursor-pointer ${
                                 row.isCompleted
                                   ? "bg-primary text-on-primary"
                                   : "bg-surface-card-header border border-outline-strong text-on-surface-muted hover:border-primary"
                               }`}
                             >
-                              <Icon name="check" size={18} />
+                              <Icon name="check" size={17} />
                             </button>
                           </div>
                         );
                       })}
 
-                      <div className="flex items-center gap-2 pt-2">
+                      <div className="flex items-center gap-1.5 sm:gap-2 pt-2">
                         {/* Add Set (+ / -) Pill */}
-                        <div className="flex-1 min-w-0 h-10 rounded-full bg-surface-card-header border border-outline-subtle flex items-center overflow-hidden">
+                        <div className="flex-1 min-w-0 h-9 sm:h-10 rounded-full bg-surface-card-header border border-outline-subtle flex items-center overflow-hidden">
                           <button
                             type="button"
                             onClick={() => addSet(ex.exerciseId)}
-                            className="flex-1 min-w-0 h-full px-3.5 flex items-center gap-2 text-xs sm:text-sm font-semibold text-on-surface hover:bg-surface-card-elevated cursor-pointer transition-colors"
+                            className="flex-1 min-w-0 h-full px-2.5 sm:px-3.5 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold text-on-surface hover:bg-surface-card-elevated cursor-pointer transition-colors"
                           >
-                            <Icon name="add_circle" size={18} className="text-on-surface-secondary shrink-0" />
+                            <Icon name="add_circle" size={17} className="text-on-surface-secondary shrink-0" />
                             <span className="truncate">Add Set</span>
                           </button>
                           <button
@@ -1562,9 +1571,9 @@ export function ClientWorkoutsPage() {
                             onClick={() => removeLastSet(ex.exerciseId)}
                             title="Remove last set"
                             aria-label={`Remove a set from ${ex.name}`}
-                            className="w-9 h-full border-l border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated disabled:opacity-30 cursor-pointer shrink-0 transition-colors"
+                            className="w-8 sm:w-9 h-full border-l border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated disabled:opacity-30 cursor-pointer shrink-0 transition-colors"
                           >
-                            <Icon name="remove" size={16} />
+                            <Icon name="remove" size={15} />
                           </button>
                         </div>
                         {cols.includes("weight") && (
@@ -1576,21 +1585,21 @@ export function ClientWorkoutsPage() {
                             title="Quick weight picker"
                             aria-label={`Quick weight picker for ${ex.name}`}
                             aria-expanded={weightPickerExId === ex.id}
-                            className={`w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
+                            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
                               weightPickerExId === ex.id
                                 ? "bg-primary border-primary text-on-primary"
                                 : "bg-surface-card-header border-outline-subtle hover:bg-surface-card-elevated text-on-surface-secondary hover:text-on-surface"
                             }`}
                           >
-                            <Icon name="fitness_center" size={17} />
+                            <Icon name="fitness_center" size={16} />
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => setInspectEx({ id: ex.exerciseId, yt: ex.techniqueVideo, tab: "history" })}
-                          className="h-10 px-3.5 sm:px-4 rounded-full bg-surface-card-header hover:bg-surface-card-elevated border border-outline-subtle text-xs sm:text-sm font-semibold text-on-surface inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                          className="h-9 sm:h-10 px-2.5 sm:px-4 rounded-full bg-surface-card-header hover:bg-surface-card-elevated border border-outline-subtle text-xs sm:text-sm font-semibold text-on-surface inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shrink-0 transition-colors"
                         >
-                          <Icon name="show_chart" size={17} className="text-on-surface-secondary" />
+                          <Icon name="show_chart" size={16} className="text-on-surface-secondary" />
                           <span>History</span>
                         </button>
                         <button
@@ -1599,13 +1608,13 @@ export function ClientWorkoutsPage() {
                           disabled={allDone}
                           aria-label={`Complete all sets for ${ex.name}`}
                           title="Complete all sets"
-                          className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                          className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                             allDone
                               ? "bg-primary-tint text-primary border-primary-border"
                               : "bg-surface-card-header border-outline-subtle hover:bg-primary hover:border-primary hover:text-on-primary text-on-surface-secondary"
                           }`}
                         >
-                          <Icon name="done_all" size={18} />
+                          <Icon name="done_all" size={17} />
                         </button>
                       </div>
 
@@ -1694,11 +1703,11 @@ export function ClientWorkoutsPage() {
                 </button>
 
                 {nextSection ? (
-                  <div className="flex gap-2.5">
+                  <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => setActiveSectionId(null)}
-                      className="h-12 px-5 rounded-full bg-surface-card border border-outline-subtle text-sm font-semibold text-on-surface hover:border-primary cursor-pointer"
+                      className="h-12 px-4 sm:px-5 rounded-full bg-surface-card border border-outline-subtle text-sm font-semibold text-on-surface hover:border-primary cursor-pointer shrink-0"
                     >
                       Overview
                     </button>
@@ -1708,10 +1717,10 @@ export function ClientWorkoutsPage() {
                         setActiveSectionId(nextSection.id);
                         window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
-                      className="flex-1 h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 min-w-0 h-12 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <span>Next: {nextSection.title}</span>
-                      <Icon name="arrow_forward" size={18} />
+                      <span className="truncate">Next: {nextSection.title}</span>
+                      <Icon name="arrow_forward" size={18} className="shrink-0" />
                     </button>
                   </div>
                 ) : (
@@ -2218,13 +2227,13 @@ export function ClientWorkoutsPage() {
                 value={customTimerSec}
                 onChange={(e) => setCustomTimerSec(e.target.value)}
                 placeholder="Seconds"
-                className="flex-1 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
+                className="flex-1 min-w-0 w-full h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
               />
               <button
                 type="submit"
-                className="h-10 px-4 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                className="h-10 px-3.5 sm:px-4 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
               >
-                Start Exercise Timer
+                Start Timer
               </button>
             </form>
           </div>
@@ -2264,21 +2273,21 @@ export function ClientWorkoutsPage() {
       <ModalDialog open={addSectionOpen} onClose={() => setAddSectionOpen(false)} title="Add Section">
         <form onSubmit={handleAddSectionSubmit} className="flex flex-col gap-4">
           <div className="grid grid-cols-3 gap-2">
-            <label className="col-span-2 flex flex-col gap-1">
+            <label className="col-span-2 flex flex-col gap-1 min-w-0">
               <span className="text-xs text-on-surface-secondary">Section Name</span>
               <input
                 value={newSectionTitle}
                 onChange={(e) => setNewSectionTitle(e.target.value)}
                 placeholder="e.g. Finisher, Core, Cooldown"
-                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                className="w-full min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-xs text-on-surface-secondary">Format</span>
               <select
                 value={newSectionType}
                 onChange={(e) => setNewSectionType(e.target.value as "regular" | "superset" | "circuit")}
-                className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-sm"
+                className="w-full min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle px-2 text-sm"
               >
                 <option value="regular">Regular</option>
                 <option value="superset">Superset</option>
@@ -2363,20 +2372,20 @@ export function ClientWorkoutsPage() {
         {editingSection && (
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-3 gap-2">
-              <label className="col-span-2 flex flex-col gap-1">
+              <label className="col-span-2 flex flex-col gap-1 min-w-0">
                 <span className="text-xs text-on-surface-secondary">Section Name</span>
                 <input
                   value={editingSection.title}
                   onChange={(e) => updateSectionMeta(editingSection.id, { title: e.target.value })}
-                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                  className="w-full min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
                 />
               </label>
-              <label className="flex flex-col gap-1">
+              <label className="flex flex-col gap-1 min-w-0">
                 <span className="text-xs text-on-surface-secondary">Format</span>
                 <select
                   value={editingSection.section_type}
                   onChange={(e) => updateSectionMeta(editingSection.id, { section_type: e.target.value })}
-                  className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-sm"
+                  className="w-full min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle px-2 text-sm"
                 >
                   <option value="regular">Regular</option>
                   <option value="superset">Superset</option>

@@ -9,17 +9,17 @@ export function NotFoundPage() {
   const hostname = tenant?.hostname ?? window.location.host;
 
   return (
-    <div className="min-h-dvh bg-surface text-on-surface flex flex-col">
-      <header className="w-full max-w-4xl mx-auto px-6 py-4 border-b border-outline-subtle flex items-center justify-between gap-4">
-        <Link to="/" className="flex items-center gap-3 font-bold text-base">
-          <span className="w-9 h-9 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface pt-safe pb-safe flex flex-col">
+      <header className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+        <Link to="/" className="flex items-center gap-2.5 sm:gap-3 font-bold text-sm sm:text-base min-w-0">
+          <span className="w-9 h-9 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center shrink-0">
             <Icon name="fitness_center" size={20} filled />
           </span>
-          <span>{brandName}</span>
+          <span className="truncate">{brandName}</span>
         </Link>
         <Link
           to="/"
-          className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+          className="h-9 px-3.5 sm:px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
         >
           <Icon name="home" size={16} />
           <span>Back to Hub</span>

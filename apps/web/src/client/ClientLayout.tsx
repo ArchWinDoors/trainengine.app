@@ -35,7 +35,7 @@ export function ClientLayout() {
   }
 
   return (
-    <div className="min-h-dvh bg-surface text-on-surface flex">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface flex">
       {/* Desktop Collapsible Left Navigation Rail */}
       <aside
         className={`hidden md:flex flex-col shrink-0 border-r border-outline-subtle bg-[#151517] px-3 py-5 sticky top-0 h-dvh justify-between transition-[width] duration-200 ${
@@ -141,14 +141,14 @@ export function ClientLayout() {
       />
 
       {/* Main Content Canvas */}
-      <div className="flex-1 min-w-0 pt-safe pb-[calc(env(safe-area-inset-bottom,0px)+7rem)] md:pb-10">
+      <div className="flex-1 min-w-0 max-w-full overflow-x-clip pt-safe pb-[calc(env(safe-area-inset-bottom,0px)+7rem)] md:pb-10">
         <Outlet />
       </div>
 
       {/* Mobile Floating 5-Tab Glass Pill Navigation Bar */}
       <nav
         aria-label="Primary"
-        className="md:hidden fixed bottom-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] left-0 right-0 z-30 px-4 pointer-events-none"
+        className="md:hidden fixed bottom-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] left-0 right-0 z-30 px-3 sm:px-4 pointer-events-none"
       >
         <div className="max-w-[398px] mx-auto h-16 rounded-full bg-surface-pill-glass/80 backdrop-blur-[20px] border border-outline px-2 flex items-center justify-between pointer-events-auto shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
           {NAV_ITEMS.map((item) => (

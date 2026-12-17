@@ -12,12 +12,13 @@
     "mobile:open:ios": "npx cap open ios"
   },
   "dependencies": {
-    "@capacitor/app": "^9.0.2",
-    "@capacitor/core": "^9.2.0",
-    "@capacitor/haptics": "^9.0.0",
-    "@capacitor/preferences": "^9.0.2",
-    "@capacitor/status-bar": "^9.0.2",
-    "@capgo/capacitor-health": "^9.0.1",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/preferences": "^8.0.1",
+    "@capacitor/status-bar": "^8.0.4",
+    "@capgo/capacitor-health": "^8.14.1",
     "@tanstack/react-query": "^5.69.0",
     "@trainengine/shared": "*",
     "react": "^19.0.0",
@@ -26,7 +27,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.1",
-    "@capacitor/ios": "^9.2.0",
+    "@capacitor/ios": "^8.7.1",
     "@tailwindcss/vite": "^4.0.15",
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",

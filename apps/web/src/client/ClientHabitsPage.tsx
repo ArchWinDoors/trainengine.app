@@ -292,7 +292,7 @@ export function ClientHabitsPage() {
               setNoteExpanded(false);
             }}
             aria-label="Back to habits"
-            className="w-10 h-10 rounded-full bg-surface-card border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface cursor-pointer"
+            className="w-10 h-10 rounded-full bg-surface-card border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface cursor-pointer shrink-0"
           >
             <Icon name="chevron_left" size={22} />
           </button>
@@ -303,7 +303,7 @@ export function ClientHabitsPage() {
           <button
             type="button"
             onClick={() => openRingLoggerForDate(todayIso, todayLoggedVal)}
-            className="h-9 px-3.5 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+            className="h-9 px-3 sm:px-3.5 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
           >
             Log Today
           </button>
@@ -623,14 +623,14 @@ export function ClientHabitsPage() {
       </section>
 
       {/* 7-Day Habit Matrix with REAL Completion Dots */}
-      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">Daily Habits</h2>
-          <div className="flex items-center gap-1.5 text-[11px] text-on-surface-muted">
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-3.5 sm:p-4 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm sm:text-base font-semibold truncate">Daily Habits</h2>
+          <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] text-on-surface-muted shrink-0">
             {weekDates.map((d) => (
               <span
                 key={d.iso}
-                className={`w-6 text-center py-0.5 rounded-md ${
+                className={`w-5 sm:w-6 text-center py-0.5 rounded-md ${
                   d.isToday ? "bg-surface-card-header text-on-surface font-semibold" : ""
                 }`}
               >
@@ -649,25 +649,25 @@ export function ClientHabitsPage() {
                 setSelectedHabitId(h.id);
                 setCalendarMonth(todayIso.slice(0, 7));
               }}
-              className="py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-card-elevated/40 rounded-xl px-1 transition-colors cursor-pointer"
+              className="py-3 sm:py-3.5 flex items-center justify-between gap-2 sm:gap-3 text-left hover:bg-surface-card-elevated/40 rounded-xl px-1 transition-colors cursor-pointer"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle text-primary flex items-center justify-center shrink-0">
-                  <Icon name={h.icon_key || "target"} size={20} />
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-surface-card-elevated border border-outline-subtle text-primary flex items-center justify-center shrink-0">
+                  <Icon name={h.icon_key || "target"} size={18} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold truncate">{h.title}</div>
-                  <div className="text-xs text-on-surface-secondary tabular-nums">
+                  <div className="text-xs sm:text-sm font-semibold truncate">{h.title}</div>
+                  <div className="text-[11px] sm:text-xs text-on-surface-secondary tabular-nums truncate">
                     {Number(h.logged_value)}/{Number(h.target_value)} {h.unit}
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 {weekDates.map((d) => {
                   const done = Boolean(h.recentLogs?.[d.iso]?.completed);
                   const partial = Boolean(!done && (h.recentLogs?.[d.iso]?.value ?? 0) > 0);
                   return (
-                    <span key={d.iso} className="w-6 flex justify-center">
+                    <span key={d.iso} className="w-5 sm:w-6 flex justify-center">
                       <span
                         className={`w-2.5 h-2.5 rounded-full ${
                           done
@@ -763,20 +763,20 @@ export function ClientHabitsPage() {
           }}
           className="flex flex-col gap-3.5"
         >
-          <label className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1 min-w-0">
             <span className="text-xs font-medium text-on-surface-secondary">Activity Name</span>
             <input
               required
               placeholder="e.g. Evening Walk, Mowing the Lawn, Lap Swim"
               value={actTitle}
               onChange={(e) => setActTitle(e.target.value)}
-              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-on-surface-secondary">Duration (minutes)</span>
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <label className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-medium text-on-surface-secondary truncate">Duration (min)</span>
               <input
                 required
                 type="number"
@@ -784,11 +784,11 @@ export function ClientHabitsPage() {
                 max={1440}
                 value={actDuration}
                 onChange={(e) => setActDuration(e.target.value)}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+                className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-on-surface-secondary">Distance km (optional)</span>
+            <label className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-medium text-on-surface-secondary truncate">Distance km</span>
               <input
                 type="number"
                 step="0.1"
@@ -796,32 +796,32 @@ export function ClientHabitsPage() {
                 placeholder="e.g. 3.5"
                 value={actDistance}
                 onChange={(e) => setActDistance(e.target.value)}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+                className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
               />
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-xs font-medium text-on-surface-secondary">Intensity</span>
               <select
                 value={actIntensity}
                 onChange={(e) => setActIntensity(e.target.value as "light" | "moderate" | "vigorous")}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm capitalize"
+                className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm capitalize"
               >
                 <option value="light">Light</option>
                 <option value="moderate">Moderate</option>
                 <option value="vigorous">Vigorous</option>
               </select>
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-xs font-medium text-on-surface-secondary">Date</span>
               <input
                 type="date"
                 value={actDate}
                 max={todayIso}
                 onChange={(e) => setActDate(e.target.value)}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm font-mono"
+                className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-2.5 text-sm font-mono"
               />
             </label>
           </div>
@@ -860,18 +860,18 @@ export function ClientHabitsPage() {
           }}
           className="flex flex-col gap-3.5"
         >
-          <label className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1 min-w-0">
             <span className="text-xs font-medium text-on-surface-secondary">Habit Name</span>
             <input
               required
               placeholder="e.g. 20 Min Walk, Morning Stretch, 3L Water"
               value={newHabitTitle}
               onChange={(e) => setNewHabitTitle(e.target.value)}
-              className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
             />
           </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-xs font-medium text-on-surface-secondary">Daily Target</span>
               <input
                 required
@@ -880,17 +880,17 @@ export function ClientHabitsPage() {
                 min="0.1"
                 value={newHabitTarget}
                 onChange={(e) => setNewHabitTarget(e.target.value)}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm tabular-nums"
+                className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="text-xs font-medium text-on-surface-secondary">Unit</span>
               <input
                 required
                 placeholder="min, cups, L, steps"
                 value={newHabitUnit}
                 onChange={(e) => setNewHabitUnit(e.target.value)}
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+                className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
               />
             </label>
           </div>

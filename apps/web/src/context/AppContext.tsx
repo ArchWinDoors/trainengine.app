@@ -1,4 +1,5 @@
 import { App as CapacitorApp } from "@capacitor/app";
+import { Browser as CapacitorBrowser } from "@capacitor/browser";
 import {
   deriveBrandTokens,
   type DerivedBrandTokens,
@@ -314,6 +315,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void CapacitorApp.addListener("appUrlOpen", ({ url }) => {
       try {
         const parsed = new URL(url);
+
+        // Native OAuth return from SFSafariViewController: trainengine://auth/callback?token=...&host=...
+        if (parsed.protocol === "trainengine:") {
+          void CapacitorBrowser.close().catch(() => undefined);
+          const token = parsed.searchParams.get("token");
+          const host = parsed.searchParams.get("host");
+          const oauthErr = parsed.searchParams.get("error");
+          if (host) {
+            setNativeStudioHost(host);
+            setNativeStudioHostState(host);
+          }
+          if (token) {
+            setNativeAuthToken(token);
+            setLoading(true);
+            void refreshSession();
+          } else if (oauthErr) {
+            window.location.href = `/login?error=${encodeURIComponent(oauthErr)}`;
+          }
+          return;
+        }
+
         if (parsed.hostname && parsed.hostname !== "trainengine.app" && parsed.hostname !== "auth.trainengine.app") {
           setNativeStudioHost(parsed.hostname);
           setNativeStudioHostState(parsed.hostname);

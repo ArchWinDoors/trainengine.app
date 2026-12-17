@@ -88,6 +88,14 @@ export const AcceptInviteSchema = z.object({
   fullName: z.string().trim().min(1).max(120).optional(),
 });
 
+export const ForgotPasswordSchema = z.object({
+  email: z.string().trim().email(),
+});
+
+export const ResetPasswordSchema = z.object({
+  password: z.string().min(8).max(128),
+});
+
 export const CreateTrainerSchema = z.object({
   slug: SlugSchema,
   businessName: z.string().trim().min(2).max(120),
