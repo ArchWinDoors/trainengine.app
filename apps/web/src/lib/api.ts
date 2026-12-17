@@ -1,3 +1,5 @@
+import { getNativeAuthToken, isNativeApp, resolveApiUrl } from "./native";
+
 const DEV_HOST_STORAGE_KEY = "te_dev_host";
 
 export function getDevHost(): string | null {
@@ -23,21 +25,30 @@ export class ApiError extends Error {
 
 export async function apiFetch<T = unknown>(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit & { forcePlatformOrigin?: boolean } = {}
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+  const { forcePlatformOrigin, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers);
+  if (fetchInit.body && !(fetchInit.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const devHost = getDevHost();
   if (devHost && import.meta.env.DEV) {
     headers.set("X-Dev-Host", devHost);
   }
+  if (isNativeApp()) {
+    headers.set("X-TrainEngine-Client", "native");
+    const token = getNativeAuthToken();
+    if (token && !headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
 
-  const res = await fetch(path, {
-    ...init,
+  const url = resolveApiUrl(path, { forcePlatformOrigin });
+  const res = await fetch(url, {
+    ...fetchInit,
     headers,
-    credentials: "include",
+    credentials: isNativeApp() ? "omit" : "include",
   });
 
   const text = await res.text();

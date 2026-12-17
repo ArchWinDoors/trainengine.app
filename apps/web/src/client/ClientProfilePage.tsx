@@ -6,6 +6,16 @@ import { ModalDialog } from "../components/ModalDialog";
 import { AVATAR_PRESETS, AvatarPresetSvg, UserAvatar, type AvatarCategory } from "../components/UserAvatar";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { isNativeApp } from "../lib/native";
+import {
+  connectAndSyncNativeHealth,
+  getHealthPlatformName,
+  getLastNativeHealthSync,
+  isNativeHealthSyncEnabled,
+  setNativeHealthSyncEnabled,
+  syncNativeHealthData,
+  type NativeHealthSyncSummary,
+} from "../lib/nativeHealth";
 
 const THEME_SWATCHES = [
   { name: "Emerald", hex: "#34D399" },
@@ -65,11 +75,57 @@ export function ClientProfilePage() {
   const [weightNote, setWeightNote] = useState("");
   const [showWeightHistory, setShowWeightHistory] = useState(false);
 
-  // Health Sync (Option 2) UI state
+  // Health Sync UI state (1-tap native Apple HealthKit / Health Connect + Web webhook fallback)
+  const inNativeApp = isNativeApp();
+  const healthPlatformName = getHealthPlatformName();
+  const [nativeHealthConnected, setNativeHealthConnected] = useState<boolean>(() => isNativeHealthSyncEnabled());
+  const [nativeLastSync, setNativeLastSync] = useState<NativeHealthSyncSummary | null>(() => getLastNativeHealthSync());
+  const [nativeSyncBusy, setNativeSyncBusy] = useState(false);
+  const [nativeSyncErr, setNativeSyncErr] = useState<string | null>(null);
+
   const [healthModalOpen, setHealthModalOpen] = useState(false);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [testSyncMsg, setTestSyncMsg] = useState<string | null>(null);
+
+  async function handleConnectNativeHealth() {
+    setNativeSyncErr(null);
+    setNativeSyncBusy(true);
+    try {
+      const summary = await connectAndSyncNativeHealth();
+      setNativeHealthConnected(true);
+      setNativeLastSync(summary);
+      qc.invalidateQueries({ queryKey: ["client-steps"] });
+      qc.invalidateQueries({ queryKey: ["client-body-weight"] });
+      qc.invalidateQueries({ queryKey: ["client-activities"] });
+    } catch (err) {
+      setNativeSyncErr((err as Error).message || `Could not connect ${healthPlatformName}`);
+    } finally {
+      setNativeSyncBusy(false);
+    }
+  }
+
+  async function handleManualNativeHealthSync() {
+    setNativeSyncErr(null);
+    setNativeSyncBusy(true);
+    try {
+      const summary = await syncNativeHealthData(14);
+      setNativeLastSync(summary);
+      qc.invalidateQueries({ queryKey: ["client-steps"] });
+      qc.invalidateQueries({ queryKey: ["client-body-weight"] });
+      qc.invalidateQueries({ queryKey: ["client-activities"] });
+    } catch (err) {
+      setNativeSyncErr((err as Error).message || "Sync failed");
+    } finally {
+      setNativeSyncBusy(false);
+    }
+  }
+
+  function handleDisconnectNativeHealth() {
+    setNativeHealthSyncEnabled(false);
+    setNativeHealthConnected(false);
+    setNativeSyncErr(null);
+  }
 
   const { data: stepsData } = useQuery({
     queryKey: ["client-steps"],
@@ -652,60 +708,140 @@ export function ClientProfilePage() {
         </div>
       </section>
 
-      {/* Option 2: Apple Health / Shortcuts & Health Sync Card */}
-      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
-              <Icon name="favorite" size={20} />
+      {/* Health Sync Card: 1-Tap Native Apple HealthKit / Health Connect in App, Webhook Fallback on Web */}
+      {inNativeApp ? (
+        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                <Icon name="favorite" size={20} filled />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold truncate">{healthPlatformName}</h2>
+                <p className="text-xs text-on-surface-secondary">
+                  1-tap automatic sync for Steps, Body Weight &amp; External Workouts
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-bold truncate">Apple Health &amp; Health Sync</h2>
-              <p className="text-xs text-on-surface-secondary">
-                Auto-sync Steps, Body Weight &amp; Workouts via iOS Shortcuts or Health Auto Export
-              </p>
-            </div>
-          </div>
-          <span
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
-              syncStatus?.enabled
-                ? "bg-success-tint text-success"
-                : "bg-surface-card-elevated text-on-surface-muted"
-            }`}
-          >
-            {syncStatus?.enabled ? "Connected" : "Off"}
-          </span>
-        </div>
-
-        {syncStatus?.lastSyncedAt && (
-          <div className="rounded-xl bg-surface-card-elevated border border-outline-subtle px-3.5 py-2.5 text-xs text-on-surface-secondary flex flex-wrap items-center justify-between gap-2">
-            <span>Last synced {new Date(syncStatus.lastSyncedAt).toLocaleString()}</span>
-            <span className="text-primary font-semibold tabular-nums">
-              {[
-                syncStatus.lastSyncSummary?.latestSteps
-                  ? `${syncStatus.lastSyncSummary.latestSteps.toLocaleString()} steps`
-                  : null,
-                syncStatus.lastSyncSummary?.latestWeightKg
-                  ? `${syncStatus.lastSyncSummary.latestWeightKg} kg`
-                  : null,
-                syncStatus.lastSyncSummary?.activitiesSynced
-                  ? `+${syncStatus.lastSyncSummary.activitiesSynced} activities`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || "Synced"}
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                nativeHealthConnected
+                  ? "bg-success-tint text-success"
+                  : "bg-surface-card-elevated text-on-surface-muted"
+              }`}
+            >
+              {nativeHealthConnected ? "Connected" : "Off"}
             </span>
           </div>
-        )}
 
-        <button
-          type="button"
-          onClick={() => setHealthModalOpen(true)}
-          className="h-10 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-sm font-semibold text-on-surface cursor-pointer transition-colors"
-        >
-          {syncStatus?.enabled ? "Manage Health Sync & Setup Guide" : "Set Up Apple Health / Shortcut Sync"}
-        </button>
-      </section>
+          {nativeSyncErr && (
+            <div className="rounded-xl bg-destructive-tint border border-destructive/30 px-3.5 py-2.5 text-xs text-destructive">
+              {nativeSyncErr}
+            </div>
+          )}
+
+          {nativeLastSync && (
+            <div className="rounded-xl bg-surface-card-elevated border border-outline-subtle px-3.5 py-2.5 text-xs text-on-surface-secondary flex flex-wrap items-center justify-between gap-2">
+              <span>Last synced {new Date(nativeLastSync.syncedAt).toLocaleString()}</span>
+              <span className="text-primary font-semibold tabular-nums">
+                {[
+                  nativeLastSync.latestSteps ? `${nativeLastSync.latestSteps.toLocaleString()} steps` : null,
+                  nativeLastSync.latestWeightKg ? `${nativeLastSync.latestWeightKg} kg` : null,
+                  nativeLastSync.activitiesSynced > 0 ? `+${nativeLastSync.activitiesSynced} workouts` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "Up to date"}
+              </span>
+            </div>
+          )}
+
+          {nativeHealthConnected ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={nativeSyncBusy}
+                onClick={() => void handleManualNativeHealthSync()}
+                className="flex-1 h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Icon name="sync" size={18} />
+                <span>{nativeSyncBusy ? "Syncing…" : `Sync ${healthPlatformName} Now`}</span>
+              </button>
+              <button
+                type="button"
+                disabled={nativeSyncBusy}
+                onClick={handleDisconnectNativeHealth}
+                className="h-11 px-4 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer transition-colors"
+              >
+                Disconnect
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={nativeSyncBusy}
+              onClick={() => void handleConnectNativeHealth()}
+              className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Icon name="favorite" size={18} />
+              <span>{nativeSyncBusy ? "Connecting…" : `Connect ${healthPlatformName}`}</span>
+            </button>
+          )}
+        </section>
+      ) : (
+        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                <Icon name="favorite" size={20} />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold truncate">Apple Health &amp; Health Sync</h2>
+                <p className="text-xs text-on-surface-secondary">
+                  1-tap sync is built into the TrainEngine iOS app, or connect via Health Auto Export / webhook below
+                </p>
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                syncStatus?.enabled
+                  ? "bg-success-tint text-success"
+                  : "bg-surface-card-elevated text-on-surface-muted"
+              }`}
+            >
+              {syncStatus?.enabled ? "Connected" : "Off"}
+            </span>
+          </div>
+
+          {syncStatus?.lastSyncedAt && (
+            <div className="rounded-xl bg-surface-card-elevated border border-outline-subtle px-3.5 py-2.5 text-xs text-on-surface-secondary flex flex-wrap items-center justify-between gap-2">
+              <span>Last synced {new Date(syncStatus.lastSyncedAt).toLocaleString()}</span>
+              <span className="text-primary font-semibold tabular-nums">
+                {[
+                  syncStatus.lastSyncSummary?.latestSteps
+                    ? `${syncStatus.lastSyncSummary.latestSteps.toLocaleString()} steps`
+                    : null,
+                  syncStatus.lastSyncSummary?.latestWeightKg
+                    ? `${syncStatus.lastSyncSummary.latestWeightKg} kg`
+                    : null,
+                  syncStatus.lastSyncSummary?.activitiesSynced
+                    ? `+${syncStatus.lastSyncSummary.activitiesSynced} activities`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "Synced"}
+              </span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setHealthModalOpen(true)}
+            className="h-10 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-sm font-semibold text-on-surface cursor-pointer transition-colors"
+          >
+            {syncStatus?.enabled ? "Manage Webhook Health Sync" : "Set Up Webhook Health Sync"}
+          </button>
+        </section>
+      )}
 
       {/* Curated Avatar Picker Modal */}
       <ModalDialog

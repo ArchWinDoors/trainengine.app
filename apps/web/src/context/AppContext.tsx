@@ -1,3 +1,4 @@
+import { App as CapacitorApp } from "@capacitor/app";
 import {
   deriveBrandTokens,
   type DerivedBrandTokens,
@@ -8,6 +9,20 @@ import {
 } from "@trainengine/shared";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
+import {
+  getNativeStudioHost,
+  hydrateNativeStorage,
+  initNativeShell,
+  isNativeApp,
+  resolveNativeMediaUrl,
+  setNativeAuthToken,
+  setNativeStudioHost,
+} from "../lib/native";
+import {
+  getLastNativeHealthSync,
+  isNativeHealthSyncEnabled,
+  syncNativeHealthData,
+} from "../lib/nativeHealth";
 
 export interface SessionUser {
   id: string;
@@ -31,6 +46,9 @@ interface AppContextValue {
   user: SessionUser | null;
   maintenance: MaintenanceInfo | null;
   loading: boolean;
+  nativeStudioHost: string | null;
+  selectNativeStudio: (host: string) => Promise<void>;
+  clearNativeStudio: () => Promise<void>;
   refreshSession: () => Promise<void>;
   applyBrandTokens: (
     tokens: DerivedBrandTokens,
@@ -104,11 +122,27 @@ function resolveEffectiveTokens(
   return tenant?.tokens ?? null;
 }
 
+function normalizeTenantMedia(t: TenantBootstrap): TenantBootstrap {
+  if (!isNativeApp()) return t;
+  return {
+    ...t,
+    logoUrl: resolveNativeMediaUrl(t.logoUrl),
+    logoLightUrl: resolveNativeMediaUrl(t.logoLightUrl),
+    iconUrl: resolveNativeMediaUrl(t.iconUrl),
+    iconLightUrl: resolveNativeMediaUrl(t.iconLightUrl),
+    faviconUrl: resolveNativeMediaUrl(t.faviconUrl),
+    heroBannerUrl: resolveNativeMediaUrl(t.heroBannerUrl),
+  };
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [tenant, setTenant] = useState<TenantBootstrap | null>(() => window.__TENANT__ ?? null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [maintenance, setMaintenance] = useState<MaintenanceInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const [nativeStudioHost, setNativeStudioHostState] = useState<string | null>(() =>
+    isNativeApp() ? getNativeStudioHost() : null
+  );
 
   const applyBrandTokens = useCallback(
     (
@@ -173,15 +207,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSession = useCallback(async () => {
     try {
+      await hydrateNativeStorage();
+      if (isNativeApp()) {
+        const host = getNativeStudioHost();
+        setNativeStudioHostState(host);
+        if (!host) {
+          // Native app launched without a studio selected yet -> show Studio Finder on LoginPage
+          setTenant({
+            mode: "platform",
+            hostname: "trainengine.app",
+            trainerId: null,
+            slug: null,
+            brandName: "TrainEngine",
+            logoUrl: "/brand/trainengine-dark.svg",
+            logoLightUrl: "/brand/trainengine-light.svg",
+            iconUrl: "/brand/trainengine-sq-dark.svg",
+            iconLightUrl: "/brand/trainengine-sq-light.svg",
+            faviconUrl: "/brand/trainengine-sq-dark.svg",
+            heroBannerUrl: null,
+            websiteTheme: "dark",
+            allowThemeToggle: false,
+            showPoweredBy: false,
+            allowSelfSignup: false,
+            landingEnabled: false,
+            landing: {},
+            tokens: deriveBrandTokens("#34D399", "#11C28A"),
+          });
+          setUser(null);
+          return;
+        }
+      }
+
       const [brandRes, meRes] = await Promise.all([
         apiFetch<{ tenant: TenantBootstrap; maintenance?: MaintenanceInfo }>("/api/public/brand"),
         apiFetch<{ user: SessionUser | null }>("/api/auth/me"),
       ]);
-      setTenant(brandRes.tenant);
+      const normalizedTenant = normalizeTenantMedia(brandRes.tenant);
+      setTenant(normalizedTenant);
       setUser(meRes.user);
-      const effective = resolveEffectiveTokens(brandRes.tenant, meRes.user);
+      const effective = resolveEffectiveTokens(normalizedTenant, meRes.user);
       if (effective) writeCssBrandVars(effective);
-      document.title = brandRes.tenant.brandName;
+      document.title = normalizedTenant.brandName;
       if (brandRes.maintenance) setMaintenance(brandRes.maintenance);
     } catch {
       // Domain may be unconfigured or offline
@@ -190,15 +256,95 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const selectNativeStudio = useCallback(
+    async (host: string) => {
+      setNativeStudioHost(host);
+      setNativeStudioHostState(getNativeStudioHost());
+      setLoading(true);
+      await refreshSession();
+    },
+    [refreshSession]
+  );
+
+  const clearNativeStudio = useCallback(async () => {
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore network errors when switching studio
+    }
+    setNativeAuthToken(null);
+    setNativeStudioHost(null);
+    setNativeStudioHostState(null);
+    setUser(null);
+    await refreshSession();
+  }, [refreshSession]);
+
   useEffect(() => {
+    void initNativeShell();
     if (window.__TENANT__?.tokens && !document.getElementById("te-brand-vars")) {
       writeCssBrandVars(window.__TENANT__.tokens);
     }
     void refreshSession();
   }, [refreshSession]);
 
+  // Native background Apple Health / Health Connect auto-sync + Universal Link handling
+  useEffect(() => {
+    if (!isNativeApp()) return;
+
+    const maybeAutoSyncHealth = () => {
+      if (user?.role !== "client" || !isNativeHealthSyncEnabled()) return;
+      const last = getLastNativeHealthSync();
+      const minsAgo = last?.syncedAt ? (Date.now() - new Date(last.syncedAt).getTime()) / 60_000 : Infinity;
+      if (minsAgo >= 15) {
+        void syncNativeHealthData(7).catch(() => undefined);
+      }
+    };
+
+    maybeAutoSyncHealth();
+
+    let stateHandle: { remove: () => Promise<void> } | null = null;
+    let urlHandle: { remove: () => Promise<void> } | null = null;
+
+    void CapacitorApp.addListener("appStateChange", ({ isActive }) => {
+      if (isActive) maybeAutoSyncHealth();
+    }).then((h) => {
+      stateHandle = h;
+    });
+
+    void CapacitorApp.addListener("appUrlOpen", ({ url }) => {
+      try {
+        const parsed = new URL(url);
+        if (parsed.hostname && parsed.hostname !== "trainengine.app" && parsed.hostname !== "auth.trainengine.app") {
+          setNativeStudioHost(parsed.hostname);
+          setNativeStudioHostState(parsed.hostname);
+          void refreshSession().then(() => {
+            if (parsed.pathname && parsed.pathname !== "/") {
+              window.location.href = `${parsed.pathname}${parsed.search}`;
+            }
+          });
+        }
+      } catch {
+        // Ignore malformed deep links
+      }
+    }).then((h) => {
+      urlHandle = h;
+    });
+
+    return () => {
+      void stateHandle?.remove();
+      void urlHandle?.remove();
+    };
+  }, [user?.role, refreshSession]);
+
   const logout = useCallback(async () => {
-    await apiFetch("/api/auth/logout", { method: "POST" });
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore offline logout errors
+    }
+    if (isNativeApp()) {
+      setNativeAuthToken(null);
+    }
     setUser(null);
     if (tenant?.tokens) {
       writeCssBrandVars(tenant.tokens);
@@ -212,6 +358,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         user,
         maintenance,
         loading,
+        nativeStudioHost,
+        selectNativeStudio,
+        clearNativeStudio,
         refreshSession,
         applyBrandTokens,
         updateUserPreferences,

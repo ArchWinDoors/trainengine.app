@@ -1529,4 +1529,93 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(delRes.statusCode, 200);
     assert.equal(delRes.json().deleted, true);
   });
+
+  it("supports native Capacitor iOS Studio Discovery, Bearer auth, and 1-tap Native Health Sync", async () => {
+    // 1. Discover studio by client email from root platform domain
+    const discoverRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/discover-studio",
+      headers: { "x-dev-host": "trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com" },
+    });
+    assert.equal(discoverRes.statusCode, 200);
+    const studios = discoverRes.json().studios as Array<{ slug: string; hostname: string }>;
+    assert.ok(studios.some((s) => s.slug === "apex"), "Should discover Apex studio for ivy.chen@gmail.com");
+
+    // 2. Native login returns a Bearer sessionToken when X-TrainEngine-Client: native is set
+    const nativeLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        "x-trainengine-client": "native",
+      },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    assert.equal(nativeLogin.statusCode, 200);
+    const bearer = nativeLogin.json().sessionToken as string;
+    assert.ok(bearer && bearer.length >= 32, "Native login should issue opaque Bearer sessionToken");
+
+    // 3. Authenticate using Authorization: Bearer header (no cookie)
+    const meBearer = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        authorization: `Bearer ${bearer}`,
+      },
+    });
+    assert.equal(meBearer.statusCode, 200);
+    assert.equal(meBearer.json().user.email, "ivy.chen@gmail.com");
+
+    // 4. Sync Apple Health steps, weight, and workout via native 1-tap endpoint
+    const syncRes = await app.inject({
+      method: "POST",
+      url: "/api/client/health-sync/native",
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        authorization: `Bearer ${bearer}`,
+      },
+      payload: {
+        source: "apple_health",
+        steps: [{ date: "2026-12-17", steps: 11240 }],
+        weights: [{ date: "2026-12-17", weightKg: 62.4, bodyFatPct: 21.5 }],
+        activities: [
+          {
+            date: "2026-12-17",
+            title: "Outdoor Walk",
+            durationMinutes: 35,
+            distanceKm: 3.2,
+          },
+        ],
+      },
+    });
+    assert.equal(syncRes.statusCode, 200);
+    assert.equal(syncRes.json().synced.stepsSynced, 1);
+    assert.equal(syncRes.json().synced.latestSteps, 11240);
+    assert.equal(syncRes.json().synced.weightsSynced, 1);
+    assert.equal(syncRes.json().synced.latestWeightKg, 62.4);
+    assert.equal(syncRes.json().synced.activitiesSynced, 1);
+
+    // 5. Logout revokes Bearer token cleanly
+    const logoutRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        authorization: `Bearer ${bearer}`,
+      },
+    });
+    assert.equal(logoutRes.statusCode, 200);
+
+    const meAfterLogout = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        authorization: `Bearer ${bearer}`,
+      },
+    });
+    assert.equal(meAfterLogout.json().user, null);
+  });
 });

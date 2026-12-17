@@ -3,9 +3,21 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
 import { ApiError, apiFetch, getDevHost, setDevHost } from "../lib/api";
+import { isNativeApp, setNativeAuthToken } from "../lib/native";
+
+interface DiscoveredStudio {
+  trainerId: string;
+  slug: string;
+  brandName: string;
+  hostname: string;
+  logoUrl: string | null;
+  logoLightUrl: string | null;
+  iconUrl: string | null;
+  primaryColorHex: string;
+}
 
 export function LoginPage() {
-  const { tenant, refreshSession } = useApp();
+  const { tenant, nativeStudioHost, selectNativeStudio, clearNativeStudio, refreshSession } = useApp();
   const navigate = useNavigate();
   const { token: inviteToken } = useParams();
   const [searchParams] = useSearchParams();
@@ -16,6 +28,15 @@ export function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(() => searchParams.get("error"));
   const [submitting, setSubmitting] = useState(false);
+
+  // Native iOS/Android Studio Finder state
+  const [studioInput, setStudioInput] = useState("");
+  const [studioLoading, setStudioLoading] = useState(false);
+  const [studioMatches, setStudioMatches] = useState<DiscoveredStudio[]>([]);
+  const [studioError, setStudioError] = useState<string | null>(null);
+
+  const inNativeApp = isNativeApp();
+  const needsNativeStudio = inNativeApp && !nativeStudioHost;
 
   const isPlatform = tenant?.mode === "platform";
   const brandName = tenant?.brandName ?? "TrainEngine";
@@ -80,6 +101,40 @@ export function LoginPage() {
     ? (tenant?.iconLightUrl || tenant?.iconUrl || null)
     : (tenant?.iconUrl || tenant?.iconLightUrl || null);
 
+  async function handleDiscoverStudio(e: React.FormEvent) {
+    e.preventDefault();
+    const raw = studioInput.trim();
+    if (!raw) return;
+    setStudioError(null);
+    setStudioLoading(true);
+    try {
+      const payload = raw.includes("@") ? { email: raw } : { query: raw };
+      const res = await apiFetch<{ studios: DiscoveredStudio[] }>("/api/auth/discover-studio", {
+        method: "POST",
+        forcePlatformOrigin: true,
+        body: JSON.stringify(payload),
+      });
+      if (res.studios.length === 0) {
+        setStudioError(
+          raw.includes("@")
+            ? "No active coaching studio was found for that email. Try entering your trainer's studio name or domain (e.g. knightfall.trainengine.app)."
+            : "No coaching studio matched that name or domain. Double-check with your coach."
+        );
+        setStudioMatches([]);
+      } else if (res.studios.length === 1) {
+        if (raw.includes("@")) setEmail(raw);
+        await selectNativeStudio(res.studios[0].hostname);
+      } else {
+        if (raw.includes("@")) setEmail(raw);
+        setStudioMatches(res.studios);
+      }
+    } catch (err) {
+      setStudioError(err instanceof ApiError ? err.message : "Could not reach TrainEngine servers");
+    } finally {
+      setStudioLoading(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -87,19 +142,21 @@ export function LoginPage() {
     try {
       let role: string;
       if (inviteToken) {
-        const res = await apiFetch<{ user: { role: string } }>(
+        const res = await apiFetch<{ user: { role: string }; sessionToken?: string }>(
           `/api/auth/invite/${inviteToken}/accept`,
           {
             method: "POST",
             body: JSON.stringify({ password, fullName: fullName || undefined }),
           }
         );
+        if (res.sessionToken) setNativeAuthToken(res.sessionToken);
         role = res.user.role;
       } else {
-        const res = await apiFetch<{ user: { role: string } }>("/api/auth/login", {
+        const res = await apiFetch<{ user: { role: string }; sessionToken?: string }>("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({ email, password }),
         });
+        if (res.sessionToken) setNativeAuthToken(res.sessionToken);
         role = res.user.role;
       }
       await refreshSession();
@@ -116,6 +173,91 @@ export function LoginPage() {
   function switchDevHost(host: string) {
     setDevHost(host);
     window.location.reload();
+  }
+
+  if (needsNativeStudio) {
+    return (
+      <div className="min-h-dvh w-full bg-surface text-on-surface pt-safe pb-safe">
+        <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-10 flex flex-col justify-center gap-6">
+          <div className="flex flex-col items-center text-center gap-3">
+            <img
+              src="/brand/trainengine-dark.svg"
+              alt="TrainEngine"
+              className="h-12 w-auto max-w-[260px] object-contain"
+            />
+          </div>
+
+          <section className="bg-surface-card border border-outline-subtle rounded-3xl p-6 flex flex-col gap-5">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-lg font-semibold text-on-surface">Find Your Coaching Studio</h1>
+              <p className="text-sm text-on-surface-secondary">
+                Enter the email address your coach invited you with — or type your studio's name.
+              </p>
+            </div>
+
+            {studioError && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-xs leading-relaxed"
+              >
+                {studioError}
+              </div>
+            )}
+
+            <form onSubmit={handleDiscoverStudio} className="flex flex-col gap-3.5">
+              <input
+                type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                required
+                value={studioInput}
+                onChange={(e) => setStudioInput(e.target.value)}
+                placeholder="you@example.com or studio name"
+                className="w-full h-12 rounded-xl bg-surface-input border border-outline-subtle px-4 text-sm text-on-surface placeholder:text-on-surface-placeholder"
+              />
+              <button
+                type="submit"
+                disabled={studioLoading}
+                className="w-full h-12 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <span>{studioLoading ? "Finding Studio…" : "Continue"}</span>
+                <Icon name="arrow_forward" size={18} />
+              </button>
+            </form>
+
+            {studioMatches.length > 1 && (
+              <div className="flex flex-col gap-2 pt-2 border-t border-outline-subtle">
+                <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+                  Choose Your Studio
+                </div>
+                {studioMatches.map((st) => (
+                  <button
+                    key={st.trainerId}
+                    type="button"
+                    onClick={() => void selectNativeStudio(st.hostname)}
+                    className="w-full p-3 rounded-2xl bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-bold text-xs"
+                        style={{ backgroundColor: st.primaryColorHex, color: "#111112" }}
+                      >
+                        {st.brandName.slice(0, 2).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{st.brandName}</div>
+                        <div className="text-xs text-on-surface-muted truncate">{st.hostname}</div>
+                      </div>
+                    </div>
+                    <Icon name="chevron_right" size={18} className="text-on-surface-muted shrink-0" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
+    );
   }
 
   return (
@@ -169,6 +311,16 @@ export function LoginPage() {
               </>
             )}
           </>
+        )}
+        {inNativeApp && nativeStudioHost && (
+          <button
+            type="button"
+            onClick={() => void clearNativeStudio()}
+            className="mt-1 h-7 px-3 rounded-full bg-surface-card border border-outline-subtle text-[11px] font-medium text-on-surface-secondary hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Icon name="swap_horiz" size={14} />
+            <span>Switch Studio</span>
+          </button>
         )}
       </div>
 

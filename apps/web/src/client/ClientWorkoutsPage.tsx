@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
+import { triggerHaptic } from "../lib/native";
 import type { TechniqueVideoInfo } from "../lib/uploadTechniqueVideo";
 import { ExerciseDetailModal } from "./ExerciseDetailModal";
 import { TrainingStatisticsPanel } from "./TrainingStatisticsPanel";
@@ -650,6 +651,7 @@ export function ClientWorkoutsPage() {
   async function toggleSet(ex: RoutineExercise, row: SetRowState) {
     if (!activeSessionId) return;
     const nextCompleted = !row.isCompleted;
+    triggerHaptic(nextCompleted ? "medium" : "light");
     setSetsByEx((prev) => ({
       ...prev,
       [ex.exerciseId]: (prev[ex.exerciseId] ?? []).map((r) =>
@@ -784,6 +786,7 @@ export function ClientWorkoutsPage() {
         body: JSON.stringify({ durationSeconds: elapsedSec, discard }),
       }
     );
+    if (!discard) triggerHaptic("success");
     qc.invalidateQueries({ queryKey: ["client-workouts-history"] });
     qc.invalidateQueries({ queryKey: ["client-statistics"] });
     qc.invalidateQueries({ queryKey: ["client-home"] });

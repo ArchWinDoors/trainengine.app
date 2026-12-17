@@ -21,15 +21,20 @@ import {
 } from "../lib/crypto.js";
 import {
   clearSessionCookie,
-  SESSION_COOKIE_NAME,
+  extractSessionToken,
   setSessionCookie,
 } from "../middleware/auth.js";
+
+function isNativeClientRequest(req: FastifyRequest): boolean {
+  const hdr = req.headers["x-trainengine-client"];
+  return typeof hdr === "string" && hdr.toLowerCase() === "native";
+}
 
 async function createSessionForUser(
   req: FastifyRequest,
   reply: FastifyReply,
   user: { id: string; trainerId: string | null }
-) {
+): Promise<string> {
   const rawToken = generateOpaqueToken(32);
   const tokenHash = sha256Hex(rawToken);
   const expiresAt = new Date(Date.now() + config.SESSION_TTL_DAYS * 86_400_000);
@@ -51,6 +56,7 @@ async function createSessionForUser(
   });
 
   setSessionCookie(reply, rawToken);
+  return rawToken;
 }
 
 interface OAuthStatePayload {
@@ -133,7 +139,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: "Invalid email or password" });
     }
 
-    await createSessionForUser(req, reply, { id: userRow.id, trainerId: userRow.trainer_id });
+    const sessionToken = await createSessionForUser(req, reply, { id: userRow.id, trainerId: userRow.trainer_id });
     return reply.send({
       user: {
         id: userRow.id,
@@ -144,6 +150,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         avatarUrl: userRow.avatar_url,
         themeColorHex: userRow.theme_color_hex,
       },
+      ...(isNativeClientRequest(req) ? { sessionToken } : {}),
     });
   });
 
@@ -179,7 +186,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return user;
       });
 
-      await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
+      const sessionToken = await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
       return reply.code(201).send({
         user: {
           id: created.id,
@@ -189,6 +196,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           fullName: created.full_name,
           avatarUrl: null,
         },
+        ...(isNativeClientRequest(req) ? { sessionToken } : {}),
       });
     } catch (err: unknown) {
       if ((err as { code?: string }).code === "23505") {
@@ -269,7 +277,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: "Invite not found or expired" });
     }
 
-    await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
+    const sessionToken = await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
     return reply.code(201).send({
       user: {
         id: created.id,
@@ -279,12 +287,121 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         fullName: created.full_name,
         avatarUrl: null,
       },
+      ...(isNativeClientRequest(req) ? { sessionToken } : {}),
     });
+  });
+
+  // Discover white-label studio(s) by email or studio slug/domain (powers the native TrainEngine iOS/Android app)
+  app.post("/api/auth/discover-studio", async (req, reply) => {
+    const body = (req.body ?? {}) as { email?: unknown; query?: unknown };
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const query = typeof body.query === "string" ? body.query.trim().toLowerCase() : "";
+
+    if (!email && !query) {
+      return reply.code(400).send({ error: "Enter your email address or studio name" });
+    }
+
+    const studios = await withRlsTx({ role: "auth_system" }, async (db) => {
+      type StudioRow = {
+        trainer_id: string;
+        slug: string;
+        brand_name: string;
+        hostname: string | null;
+        logo_url: string | null;
+        logo_light_url: string | null;
+        icon_url: string | null;
+        primary_color_hex: string;
+      };
+
+      const rows: StudioRow[] = [];
+      if (email && email.includes("@")) {
+        const res = await db.query<StudioRow>(
+          `SELECT DISTINCT ON (t.id)
+                  t.id AS trainer_id,
+                  t.slug,
+                  b.brand_name,
+                  (
+                    SELECT d.hostname
+                    FROM trainer_domains d
+                    WHERE d.trainer_id = t.id
+                    ORDER BY d.is_primary DESC, (d.domain_type = 'subdomain') DESC, d.created_at ASC
+                    LIMIT 1
+                  ) AS hostname,
+                  b.logo_url,
+                  b.logo_light_url,
+                  b.icon_url,
+                  b.primary_color_hex
+           FROM trainers t
+           JOIN trainer_branding b ON b.trainer_id = t.id
+           WHERE t.status = 'active'
+             AND (
+               EXISTS (
+                 SELECT 1 FROM users u
+                 WHERE u.trainer_id = t.id AND LOWER(u.email) = $1 AND u.is_active = TRUE
+               )
+               OR EXISTS (
+                 SELECT 1 FROM client_invites ci
+                 WHERE ci.trainer_id = t.id AND LOWER(ci.email) = $1
+                   AND ci.accepted_at IS NULL AND ci.expires_at > now()
+               )
+             )
+           ORDER BY t.id`,
+          [email]
+        );
+        rows.push(...res.rows);
+      } else {
+        const cleanHost = query.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim();
+        const slugLike = cleanHost.split(".")[0] || cleanHost;
+        const res = await db.query<StudioRow>(
+          `SELECT DISTINCT ON (t.id)
+                  t.id AS trainer_id,
+                  t.slug,
+                  b.brand_name,
+                  (
+                    SELECT d.hostname
+                    FROM trainer_domains d
+                    WHERE d.trainer_id = t.id
+                    ORDER BY d.is_primary DESC, (d.domain_type = 'subdomain') DESC, d.created_at ASC
+                    LIMIT 1
+                  ) AS hostname,
+                  b.logo_url,
+                  b.logo_light_url,
+                  b.icon_url,
+                  b.primary_color_hex
+           FROM trainers t
+           JOIN trainer_branding b ON b.trainer_id = t.id
+           LEFT JOIN trainer_domains td ON td.trainer_id = t.id
+           WHERE t.status = 'active'
+             AND (
+               LOWER(t.slug) = $1
+               OR LOWER(td.hostname) = $2
+               OR LOWER(b.brand_name) LIKE $3
+             )
+           ORDER BY t.id
+           LIMIT 10`,
+          [slugLike, cleanHost, `%${query}%`]
+        );
+        rows.push(...res.rows);
+      }
+
+      return rows.map((r) => ({
+        trainerId: r.trainer_id,
+        slug: r.slug,
+        brandName: r.brand_name,
+        hostname: r.hostname || `${r.slug}.${config.PLATFORM_DOMAIN}`,
+        logoUrl: r.logo_url,
+        logoLightUrl: r.logo_light_url,
+        iconUrl: r.icon_url,
+        primaryColorHex: r.primary_color_hex,
+      }));
+    });
+
+    return reply.send({ studios });
   });
 
   // Logout
   app.post("/api/auth/logout", async (req, reply) => {
-    const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+    const rawToken = extractSessionToken(req);
     if (rawToken) {
       await withRlsTx({ role: "auth_system" }, async (db) => {
         await db.query(`DELETE FROM sessions WHERE token_hash = $1`, [sha256Hex(rawToken)]);

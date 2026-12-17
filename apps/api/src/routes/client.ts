@@ -2348,6 +2348,130 @@ export async function registerClientRoutes(app: FastifyInstance) {
     return reply.send({ ok: true, synced: summary });
   });
 
+  // Authenticated 1-Tap Native HealthKit (iOS) / Health Connect (Android) Sync Endpoint
+  app.post("/api/client/health-sync/native", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        source: z.enum(["apple_health", "health_connect"]).default("apple_health"),
+        steps: z
+          .array(
+            z.object({
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+              steps: z.number().int().min(0).max(250_000),
+            })
+          )
+          .max(60)
+          .optional(),
+        weights: z
+          .array(
+            z.object({
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+              weightKg: z.number().positive().max(500),
+              bodyFatPct: z.number().min(1).max(80).nullable().optional(),
+            })
+          )
+          .max(60)
+          .optional(),
+        activities: z
+          .array(
+            z.object({
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+              title: z.string().trim().min(1).max(120),
+              durationMinutes: z.number().int().min(1).max(1440),
+              distanceKm: z.number().nonnegative().max(500).nullable().optional(),
+              notes: z.string().trim().max(500).nullable().optional(),
+            })
+          )
+          .max(100)
+          .optional(),
+      })
+      .safeParse(req.body);
+
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid native health sync payload", details: parsed.error.flatten() });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const sourceLabel = d.source === "health_connect" ? "Google Health Connect" : "Apple Health";
+
+    const summary = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      let stepsSynced = 0;
+      let latestSteps: number | null = null;
+      for (const s of d.steps ?? []) {
+        await db.query(
+          `INSERT INTO step_logs (trainer_id, client_id, logged_date, steps)
+           VALUES ($1, $2, $3::date, $4)
+           ON CONFLICT (client_id, logged_date) DO UPDATE SET steps = GREATEST(step_logs.steps, EXCLUDED.steps)`,
+          [trainerId, clientId, s.date, s.steps]
+        );
+        stepsSynced++;
+        latestSteps = s.steps;
+      }
+
+      let weightsSynced = 0;
+      let latestWeightKg: number | null = null;
+      for (const w of d.weights ?? []) {
+        const rounded = Math.round(w.weightKg * 100) / 100;
+        await db.query(
+          `INSERT INTO body_weight_logs (trainer_id, client_id, logged_date, weight_kg, body_fat_pct, source, updated_at)
+           VALUES ($1, $2, $3::date, $4, $5, 'health_sync', now())
+           ON CONFLICT (client_id, logged_date) DO UPDATE
+           SET weight_kg = EXCLUDED.weight_kg,
+               body_fat_pct = COALESCE(EXCLUDED.body_fat_pct, body_weight_logs.body_fat_pct),
+               source = 'health_sync',
+               updated_at = now()`,
+          [trainerId, clientId, w.date, rounded, w.bodyFatPct ?? null]
+        );
+        weightsSynced++;
+        latestWeightKg = rounded;
+      }
+
+      let activitiesSynced = 0;
+      for (const act of d.activities ?? []) {
+        const dt = act.date ?? todayStr;
+        const mapped = mapHealthActivityType(act.title);
+        const dup = await db.query(
+          `SELECT id FROM client_activity_logs
+           WHERE client_id = $1 AND logged_date = $2::date AND title = $3 AND duration_minutes = $4
+           LIMIT 1`,
+          [clientId, dt, act.title, act.durationMinutes]
+        );
+        if (dup.rowCount && dup.rowCount > 0) continue;
+        await db.query(
+          `INSERT INTO client_activity_logs (
+             trainer_id, client_id, activity_type, title, icon_key, duration_minutes, distance_km, intensity, notes, logged_date
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'moderate', $8, $9::date)`,
+          [
+            trainerId,
+            clientId,
+            mapped.activityType,
+            act.title,
+            mapped.iconKey,
+            act.durationMinutes,
+            act.distanceKm ?? null,
+            act.notes || `Synced via ${sourceLabel}`,
+            dt,
+          ]
+        );
+        activitiesSynced++;
+      }
+
+      return {
+        stepsSynced,
+        latestSteps,
+        weightsSynced,
+        latestWeightKg,
+        activitiesSynced,
+        syncedAt: new Date().toISOString(),
+      };
+    });
+
+    return reply.send({ ok: true, synced: summary });
+  });
+
   // ============================================================
   // 7. CLIENT PERSONAL THEME & CURATED AVATAR PREFERENCES
   // ============================================================

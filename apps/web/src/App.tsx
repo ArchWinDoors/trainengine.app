@@ -18,6 +18,7 @@ import { ClientProfilePage } from "./client/ClientProfilePage";
 import { ClientWorkoutsPage } from "./client/ClientWorkoutsPage";
 import { NotFoundPage } from "./components/NotFoundPage";
 import { useApp } from "./context/AppContext";
+import { isNativeApp } from "./lib/native";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PrivacyPolicyPage } from "./pages/PrivacyPolicyPage";
@@ -55,6 +56,8 @@ function RoleHomeRedirect() {
     );
   }
   if (!user) {
+    // Native iOS/Android app always opens straight into the Studio Finder / Branded Sign-In
+    if (isNativeApp()) return <Navigate to="/login" replace />;
     // Platform root domain (trainengine.app) shows the platform landing page;
     // trainer portals with landingEnabled show their personalised studio landing page,
     // otherwise open directly into their white-label login.

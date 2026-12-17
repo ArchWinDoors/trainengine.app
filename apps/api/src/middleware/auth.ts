@@ -25,8 +25,19 @@ function normalizeSex(raw: string | null | undefined): "female" | "male" | null 
   return null;
 }
 
+export function extractSessionToken(req: FastifyRequest): string | null {
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+  if (cookieToken && cookieToken.trim().length > 0) return cookieToken.trim();
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === "string" && authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length >= 16) return bearer;
+  }
+  return null;
+}
+
 export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | null> {
-  const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+  const rawToken = extractSessionToken(req);
   if (!rawToken) return null;
 
   const tokenHash = sha256Hex(rawToken);

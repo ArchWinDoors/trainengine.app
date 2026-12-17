@@ -16,6 +16,8 @@
     "db:import-ivy": "npm --workspace=@trainengine/api run db:import-ivy",
     "db:import-catalog": "npm --workspace=@trainengine/api run db:import-catalog",
     "ai:generate-demos": "npm --workspace=@trainengine/api run ai:generate-demos",
+    "mobile:sync": "npm --workspace=@trainengine/shared run build && npm --workspace=@trainengine/web run mobile:sync",
+    "mobile:open:ios": "npm --workspace=@trainengine/web run mobile:open:ios",
     "test:api": "npm --workspace=@trainengine/api run test"
   },
   "engines": {

@@ -1,0 +1,27 @@
+import type { CapacitorConfig } from "@capacitor/cli";
+
+const config: CapacitorConfig = {
+  appId: "app.trainengine.mobile",
+  appName: "TrainEngine",
+  webDir: "dist",
+  backgroundColor: "#111112",
+  server: {
+    iosScheme: "https",
+    androidScheme: "https",
+    hostname: "app.trainengine.local",
+  },
+  ios: {
+    contentInset: "never",
+    preferredContentMode: "mobile",
+    allowsLinkPreview: false,
+  },
+  plugins: {
+    StatusBar: {
+      style: "DARK",
+      backgroundColor: "#111112",
+      overlaysWebView: true,
+    },
+  },
+};
+
+export default config;
