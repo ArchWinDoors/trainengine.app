@@ -11,6 +11,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:import-ivy": "tsx src/db/importIvyProgram.ts",
     "db:import-catalog": "tsx src/db/importExerciseCatalog.ts",
+    "db:copy-workout": "tsx src/db/copyWorkoutToTrainer.ts",
     "ai:generate-demos": "tsx src/db/generateExerciseDemos.ts",
     "test": "tsx --test test/*.test.ts"
   },

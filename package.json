@@ -15,6 +15,7 @@
     "db:seed": "npm --workspace=@trainengine/api run db:seed",
     "db:import-ivy": "npm --workspace=@trainengine/api run db:import-ivy",
     "db:import-catalog": "npm --workspace=@trainengine/api run db:import-catalog",
+    "db:copy-workout": "npm --workspace=@trainengine/api run db:copy-workout",
     "ai:generate-demos": "npm --workspace=@trainengine/api run ai:generate-demos",
     "mobile:sync": "npm --workspace=@trainengine/shared run build && npm --workspace=@trainengine/web run mobile:sync",
     "mobile:open:ios": "npm --workspace=@trainengine/web run mobile:open:ios",
