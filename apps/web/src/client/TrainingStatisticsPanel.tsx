@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import React, { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
+import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import { MuscleHeatmap, type MuscleGroupKey, type MuscleGroupStat } from "./MuscleHeatmap";
 
@@ -144,6 +145,7 @@ function buildMonthGrid(monthStr: string): Array<{ dateStr: string | null; dayNu
 }
 
 export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Props) {
+  const { user } = useApp();
   const [subView, setSubView] = useState<StatsSubView>("hub");
   const [month, setMonth] = useState<string>(() => getCurrentMonthStr());
   const [range, setRange] = useState<"30d" | "90d" | "custom" | "all">("30d");
@@ -182,7 +184,8 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [subView]);
 
-  const activeGender: "male" | "female" = genderOverride ?? statsData?.preferredGender ?? "female";
+  const activeGender: "male" | "female" =
+    genderOverride ?? user?.sex ?? statsData?.preferredGender ?? "female";
   const monthCells = buildMonthGrid(month);
   const activeDatesSet = new Set(statsData?.calendar.activeDates ?? []);
 

@@ -1,5 +1,5 @@
 import type { TrainerLandingService } from "@trainengine/shared";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
@@ -38,6 +38,64 @@ export function TrainerLandingPage() {
 
   const brandName = tenant?.brandName ?? "Coaching Studio";
   const landing = tenant?.landing ?? {};
+  const allowToggle = tenant?.allowThemeToggle !== false;
+  const storageKey = `te_site_theme_${tenant?.slug ?? "studio"}`;
+
+  const resolveDefaultTheme = (): "dark" | "light" => {
+    const mode = tenant?.websiteTheme ?? "dark";
+    if (mode === "light") return "light";
+    if (mode === "system" && typeof window !== "undefined") {
+      return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    }
+    return "dark";
+  };
+
+  const [siteTheme, setSiteTheme] = useState<"dark" | "light">(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (allowToggle && (saved === "light" || saved === "dark")) return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return resolveDefaultTheme();
+  });
+
+  useEffect(() => {
+    if (!allowToggle) {
+      setSiteTheme(resolveDefaultTheme());
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === "light" || saved === "dark") {
+        setSiteTheme(saved);
+        return;
+      }
+    } catch {
+      // Ignore
+    }
+    setSiteTheme(resolveDefaultTheme());
+  }, [tenant?.websiteTheme, allowToggle, storageKey]);
+
+  function toggleSiteTheme() {
+    setSiteTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      try {
+        localStorage.setItem(storageKey, next);
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }
+
+  const isLight = siteTheme === "light";
+  const activeLogoUrl = isLight
+    ? (tenant?.logoLightUrl || tenant?.logoUrl || null)
+    : (tenant?.logoUrl || tenant?.logoLightUrl || null);
+  const activeIconUrl = isLight
+    ? (tenant?.iconLightUrl || tenant?.iconUrl || null)
+    : (tenant?.iconUrl || tenant?.iconLightUrl || null);
   const tagline = landing.tagline || "Personal Training & Online Coaching";
   const headline = landing.headline || `Train Smarter With ${brandName}`;
   const subheadline =
@@ -63,21 +121,21 @@ export function TrainerLandingPage() {
   }, [brandName]);
 
   return (
-    <div className="min-h-dvh flex flex-col bg-surface text-on-surface">
+    <div className={`${isLight ? "theme-light" : ""} min-h-dvh flex flex-col bg-surface text-on-surface transition-colors duration-200`}>
       {/* Top Studio Navbar */}
-      <header className="border-b border-outline-subtle bg-surface/90 backdrop-blur-md sticky top-0 z-20">
+      <header className="border-b border-outline-subtle bg-surface/90 backdrop-blur-md sticky top-0 z-20 pt-safe">
         <div className="max-w-[1180px] mx-auto min-h-[72px] py-2 px-5 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-3 shrink-0 min-w-0">
-            {tenant?.logoUrl ? (
+            {activeLogoUrl ? (
               <img
-                src={tenant.logoUrl}
+                src={activeLogoUrl}
                 alt={brandName}
                 className="h-11 sm:h-12 w-auto max-w-[210px] object-contain"
               />
-            ) : tenant?.iconUrl ? (
+            ) : activeIconUrl ? (
               <>
                 <img
-                  src={tenant.iconUrl}
+                  src={activeIconUrl}
                   alt={brandName}
                   className="w-10 h-10 rounded-xl object-contain"
                 />
@@ -93,7 +151,7 @@ export function TrainerLandingPage() {
             )}
           </Link>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             {landing.aboutBody && (
               <a
                 href="#about"
@@ -108,6 +166,17 @@ export function TrainerLandingPage() {
             >
               Coaching
             </a>
+            {allowToggle && (
+              <button
+                type="button"
+                onClick={toggleSiteTheme}
+                aria-label={isLight ? "Switch to dark theme" : "Switch to light theme"}
+                title={isLight ? "Switch to dark theme" : "Switch to light theme"}
+                className="w-10 h-10 rounded-full bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface cursor-pointer transition-colors"
+              >
+                <Icon name={isLight ? "dark_mode" : "light_mode"} size={19} />
+              </button>
+            )}
             <Link
               to={primaryHref}
               className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -141,9 +210,9 @@ export function TrainerLandingPage() {
           <div className="absolute inset-0 bg-gradient-to-b from-surface/40 via-surface/75 to-surface pointer-events-none" />
 
           <div className="relative max-w-[1180px] mx-auto px-5 py-16 lg:py-24 flex flex-col items-center text-center gap-6">
-            {tenant?.logoUrl && (
+            {activeLogoUrl && (
               <img
-                src={tenant.logoUrl}
+                src={activeLogoUrl}
                 alt={brandName}
                 className="max-h-32 sm:max-h-40 w-auto max-w-[320px] object-contain"
               />

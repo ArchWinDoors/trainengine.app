@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
+import { ModalDialog } from "../components/ModalDialog";
 import { UserAvatar } from "../components/UserAvatar";
 import { apiFetch } from "../lib/api";
 
@@ -21,6 +22,8 @@ interface Client360Response {
     full_name: string;
     email: string;
     avatar_url?: string | null;
+    is_active?: boolean;
+    sex?: string | null;
     goal_summary: string | null;
     program_current_week?: number;
     program_total_weeks?: number;
@@ -286,6 +289,38 @@ export function TrainerClient360Page() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] }),
   });
 
+  const navigate = useNavigate();
+  const [deleteClientOpen, setDeleteClientOpen] = useState(false);
+
+  const updateClientSex = useMutation({
+    mutationFn: (sex: "female" | "male" | null) =>
+      apiFetch(`/api/trainer/clients/${clientId}/profile`, {
+        method: "PATCH",
+        body: JSON.stringify({ sex }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] }),
+  });
+
+  const toggleClientActive = useMutation({
+    mutationFn: (isActive: boolean) =>
+      apiFetch(`/api/trainer/clients/${clientId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
+      qc.invalidateQueries({ queryKey: ["trainer-clients"] });
+    },
+  });
+
+  const deleteClient = useMutation({
+    mutationFn: () => apiFetch(`/api/trainer/clients/${clientId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["trainer-clients"] });
+      navigate("/admin/clients", { replace: true });
+    },
+  });
+
   if (!data) {
     return <div className="py-12 text-center text-sm text-on-surface-muted">Loading client workspace…</div>;
   }
@@ -307,13 +342,100 @@ export function TrainerClient360Page() {
             textClass="text-sm"
           />
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">{data.client.full_name} — 360° Workspace</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight">{data.client.full_name} — 360° Workspace</h1>
+              {data.client.is_active === false && (
+                <span className="px-2.5 py-0.5 rounded-full bg-destructive-tint text-destructive border border-destructive/30 text-xs font-semibold">
+                  Deactivated
+                </span>
+              )}
+            </div>
             <p className="text-sm text-on-surface-secondary">
               {data.client.email} {data.client.goal_summary ? `· ${data.client.goal_summary}` : ""}
             </p>
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Client Figure / Sex preference for Muscle Heat Map & Demo Videos */}
+          <div className="inline-flex items-center gap-1 bg-surface-card p-1 rounded-full border border-outline-subtle">
+            {(["female", "male"] as const).map((g) => {
+              const currentSex = (data.client.sex ?? "").toLowerCase();
+              const selected = currentSex === g;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  disabled={updateClientSex.isPending}
+                  onClick={() => updateClientSex.mutate(g)}
+                  title={`Use ${g} figure for muscle map & exercise demos`}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold capitalize inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    selected
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  <Icon name={g} size={15} />
+                  <span>{g}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={toggleClientActive.isPending}
+            onClick={() => toggleClientActive.mutate(data.client.is_active === false)}
+            className={`h-9 px-4 rounded-full border text-xs font-semibold cursor-pointer transition-colors ${
+              data.client.is_active === false
+                ? "bg-success-tint border-success/30 text-success hover:bg-success hover:text-on-success"
+                : "bg-surface-card border-outline-subtle text-on-surface-secondary hover:border-warning hover:text-warning"
+            }`}
+          >
+            {data.client.is_active === false ? "Reactivate Client" : "Deactivate"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDeleteClientOpen(true)}
+            className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            <Icon name="delete_outline" size={16} />
+            <span>Delete</span>
+          </button>
+        </div>
       </div>
+
+      <ModalDialog
+        open={deleteClientOpen}
+        onClose={() => setDeleteClientOpen(false)}
+        title="Permanently Delete Client?"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-on-surface-secondary leading-relaxed">
+            Permanently remove <strong className="text-on-surface">{data.client.full_name}</strong> ({data.client.email})
+            and all their workouts, habits, check-ins, and logs? Use <strong>Deactivate</strong> instead if you only want
+            to revoke access without deleting their records.
+          </p>
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => setDeleteClientOpen(false)}
+              className="flex-1 h-11 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleteClient.isPending}
+              onClick={() => deleteClient.mutate()}
+              className="flex-1 h-11 rounded-full bg-destructive text-on-destructive text-sm font-semibold cursor-pointer"
+            >
+              {deleteClient.isPending ? "Deleting…" : "Delete Client"}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left 8 cols: Assigned Programs, Habits & Sessions */}

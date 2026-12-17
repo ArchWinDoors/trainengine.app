@@ -12,6 +12,7 @@ interface ClientsResponse {
     email: string;
     full_name: string;
     avatar_url?: string | null;
+    is_active: boolean;
     goal_summary: string | null;
     last_workout_at: string | null;
     unread_checkins: number;
@@ -32,10 +33,29 @@ export function TrainerClientsPage() {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; fullName: string; email: string } | null>(null);
 
   const { data } = useQuery({
     queryKey: ["trainer-clients"],
     queryFn: () => apiFetch<ClientsResponse>("/api/trainer/clients"),
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: ({ clientId, isActive }: { clientId: string; isActive: boolean }) =>
+      apiFetch(`/api/trainer/clients/${clientId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-clients"] }),
+  });
+
+  const deleteClientMutation = useMutation({
+    mutationFn: (clientId: string) =>
+      apiFetch(`/api/trainer/clients/${clientId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      setDeleteTarget(null);
+      qc.invalidateQueries({ queryKey: ["trainer-clients"] });
+    },
   });
 
   const inviteMutation = useMutation({
@@ -111,7 +131,14 @@ export function TrainerClientsPage() {
                       textClass="text-xs"
                     />
                     <div className="min-w-0">
-                      <div className="font-semibold truncate">{c.full_name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold truncate">{c.full_name}</span>
+                        {c.is_active === false && (
+                          <span className="px-2 py-0.5 rounded-full bg-destructive-tint text-destructive border border-destructive/30 text-[10px] font-semibold shrink-0">
+                            Deactivated
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-on-surface-secondary truncate">{c.email}</div>
                     </div>
                   </div>
@@ -130,13 +157,44 @@ export function TrainerClientsPage() {
                   )}
                 </td>
                 <td className="py-3.5 px-5 text-right">
-                  <Link
-                    to={`/admin/clients/${c.id}`}
-                    className="h-8 px-3.5 rounded-full bg-surface-card-elevated hover:bg-primary hover:text-on-primary text-xs font-semibold inline-flex items-center gap-1 transition-colors"
-                  >
-                    <span>Open 360°</span>
-                    <Icon name="chevron_right" size={16} />
-                  </Link>
+                  <div className="inline-flex items-center justify-end gap-1.5">
+                    <Link
+                      to={`/admin/clients/${c.id}`}
+                      className="h-8 px-3.5 rounded-full bg-surface-card-elevated hover:bg-primary hover:text-on-primary text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                    >
+                      <span>Open 360°</span>
+                      <Icon name="chevron_right" size={16} />
+                    </Link>
+                    <button
+                      type="button"
+                      disabled={toggleStatusMutation.isPending}
+                      onClick={() =>
+                        toggleStatusMutation.mutate({
+                          clientId: c.id,
+                          isActive: c.is_active === false,
+                        })
+                      }
+                      title={c.is_active === false ? "Reactivate client" : "Deactivate client"}
+                      className={`h-8 px-3 rounded-full border text-xs font-semibold cursor-pointer transition-colors ${
+                        c.is_active === false
+                          ? "bg-success-tint border-success/30 text-success hover:bg-success hover:text-on-success"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:border-warning hover:text-warning"
+                      }`}
+                    >
+                      {c.is_active === false ? "Reactivate" : "Deactivate"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeleteTarget({ id: c.id, fullName: c.full_name, email: c.email })
+                      }
+                      title={`Delete ${c.full_name}`}
+                      aria-label={`Delete ${c.full_name}`}
+                      className="w-8 h-8 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-destructive hover:text-destructive text-on-surface-muted flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Icon name="delete_outline" size={16} />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -203,6 +261,38 @@ export function TrainerClientsPage() {
               {inviteMutation.isPending ? "Generating…" : "Create Invite Link"}
             </button>
           </form>
+        )}
+      </ModalDialog>
+      <ModalDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Permanently Delete Client?"
+      >
+        {deleteTarget && (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-on-surface-secondary leading-relaxed">
+              This will permanently remove <strong className="text-on-surface">{deleteTarget.fullName}</strong> (
+              {deleteTarget.email}) along with their workout history, habits, check-ins, and sessions. If you only want
+              to pause access while keeping their history, click <strong>Deactivate</strong> instead.
+            </p>
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 h-11 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteClientMutation.isPending}
+                onClick={() => deleteClientMutation.mutate(deleteTarget.id)}
+                className="flex-1 h-11 rounded-full bg-destructive text-on-destructive text-sm font-semibold cursor-pointer"
+              >
+                {deleteClientMutation.isPending ? "Deleting…" : "Delete Client"}
+              </button>
+            </div>
+          </div>
         )}
       </ModalDialog>
     </div>

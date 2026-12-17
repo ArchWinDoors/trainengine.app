@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
@@ -19,6 +19,66 @@ export function LoginPage() {
 
   const isPlatform = tenant?.mode === "platform";
   const brandName = tenant?.brandName ?? "TrainEngine";
+  const allowToggle = !isPlatform && tenant?.allowThemeToggle !== false;
+  const storageKey = `te_site_theme_${tenant?.slug ?? "studio"}`;
+
+  const resolveDefaultTheme = (): "dark" | "light" => {
+    if (isPlatform) return "dark";
+    const mode = tenant?.websiteTheme ?? "dark";
+    if (mode === "light") return "light";
+    if (mode === "system" && typeof window !== "undefined") {
+      return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    }
+    return "dark";
+  };
+
+  const [siteTheme, setSiteTheme] = useState<"dark" | "light">(() => {
+    if (isPlatform) return "dark";
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (allowToggle && (saved === "light" || saved === "dark")) return saved;
+    } catch {
+      // Ignore
+    }
+    return resolveDefaultTheme();
+  });
+
+  useEffect(() => {
+    if (isPlatform) {
+      setSiteTheme("dark");
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (allowToggle && (saved === "light" || saved === "dark")) {
+        setSiteTheme(saved);
+        return;
+      }
+    } catch {
+      // Ignore
+    }
+    setSiteTheme(resolveDefaultTheme());
+  }, [isPlatform, tenant?.websiteTheme, allowToggle, storageKey]);
+
+  function toggleSiteTheme() {
+    setSiteTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      try {
+        localStorage.setItem(storageKey, next);
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }
+
+  const isLight = !isPlatform && siteTheme === "light";
+  const activeLogoUrl = isLight
+    ? (tenant?.logoLightUrl || tenant?.logoUrl || null)
+    : (tenant?.logoUrl || tenant?.logoLightUrl || null);
+  const activeIconUrl = isLight
+    ? (tenant?.iconLightUrl || tenant?.iconUrl || null)
+    : (tenant?.iconUrl || tenant?.iconLightUrl || null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -59,7 +119,19 @@ export function LoginPage() {
   }
 
   return (
-    <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-10 flex flex-col justify-center gap-6">
+    <div className={`${isLight ? "theme-light" : ""} min-h-dvh w-full bg-surface text-on-surface pt-safe pb-safe transition-colors duration-200 relative`}>
+      {allowToggle && (
+        <button
+          type="button"
+          onClick={toggleSiteTheme}
+          aria-label={isLight ? "Switch to dark theme" : "Switch to light theme"}
+          title={isLight ? "Switch to dark theme" : "Switch to light theme"}
+          className="fixed top-[calc(env(safe-area-inset-top,0px)+1rem)] right-4 z-20 w-10 h-10 rounded-full bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-on-surface-secondary hover:text-on-surface cursor-pointer transition-colors"
+        >
+          <Icon name={isLight ? "dark_mode" : "light_mode"} size={19} />
+        </button>
+      )}
+      <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-10 flex flex-col justify-center gap-6">
       {/* Top Brand Header */}
       <div className="flex flex-col items-center text-center gap-3">
         {isPlatform ? (
@@ -70,19 +142,19 @@ export function LoginPage() {
           />
         ) : (
           <>
-            {tenant?.logoUrl ? (
+            {activeLogoUrl ? (
               <>
                 <img
-                  src={tenant.logoUrl}
+                  src={activeLogoUrl}
                   alt={brandName}
                   className="max-h-28 w-auto max-w-[280px] object-contain"
                 />
                 <h1 className="sr-only">{brandName}</h1>
               </>
-            ) : tenant?.iconUrl ? (
+            ) : activeIconUrl ? (
               <>
                 <img
-                  src={tenant.iconUrl}
+                  src={activeIconUrl}
                   alt={brandName}
                   className="w-16 h-16 object-contain rounded-2xl"
                 />
@@ -315,5 +387,6 @@ export function LoginPage() {
         )}
       </footer>
     </main>
+    </div>
   );
 }

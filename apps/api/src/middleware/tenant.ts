@@ -47,9 +47,13 @@ export function buildPlatformTenant(hostname: string): TenantBootstrap {
     slug: null,
     brandName: "TrainEngine",
     logoUrl: "/brand/trainengine-dark.svg",
+    logoLightUrl: "/brand/trainengine-light.svg",
     iconUrl: "/brand/trainengine-sq-dark.svg",
+    iconLightUrl: "/brand/trainengine-sq-light.svg",
     faviconUrl: "/brand/trainengine-sq-dark.svg",
     heroBannerUrl: null,
+    websiteTheme: "dark",
+    allowThemeToggle: true,
     showPoweredBy: false,
     allowSelfSignup: false,
     landingEnabled: false,
@@ -84,9 +88,13 @@ export async function resolveTenantByHost(rawHost: string | undefined): Promise<
       allow_self_signup: boolean;
       brand_name: string;
       logo_url: string | null;
+      logo_light_url: string | null;
       icon_url: string | null;
+      icon_light_url: string | null;
       favicon_url: string | null;
       hero_banner_url: string | null;
+      website_theme: "dark" | "light" | "system" | null;
+      allow_theme_toggle: boolean | null;
       primary_color_hex: string;
       header_gradient_end_hex: string | null;
       show_powered_by: boolean;
@@ -99,9 +107,13 @@ export async function resolveTenantByHost(rawHost: string | undefined): Promise<
          t.allow_self_signup,
          b.brand_name,
          b.logo_url,
+         b.logo_light_url,
          b.icon_url,
+         b.icon_light_url,
          b.favicon_url,
          b.hero_banner_url,
+         b.website_theme,
+         b.allow_theme_toggle,
          b.primary_color_hex,
          b.header_gradient_end_hex,
          b.show_powered_by,
@@ -127,9 +139,13 @@ export async function resolveTenantByHost(rawHost: string | undefined): Promise<
     slug: resolved.slug,
     brandName: resolved.brand_name,
     logoUrl: resolved.logo_url,
+    logoLightUrl: resolved.logo_light_url,
     iconUrl: resolved.icon_url,
+    iconLightUrl: resolved.icon_light_url,
     faviconUrl: resolved.favicon_url,
     heroBannerUrl: resolved.hero_banner_url,
+    websiteTheme: resolved.website_theme ?? "dark",
+    allowThemeToggle: resolved.allow_theme_toggle ?? true,
     showPoweredBy: resolved.show_powered_by,
     allowSelfSignup: resolved.allow_self_signup,
     landingEnabled: Boolean(resolved.landing_enabled),

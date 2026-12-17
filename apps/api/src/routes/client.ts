@@ -609,8 +609,9 @@ export async function registerClientRoutes(app: FastifyInstance) {
         `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
         [clientId]
       );
+      const rawSex = (profRes.rows[0]?.sex ?? "").trim().toLowerCase();
       const preferredGender: "male" | "female" =
-        profRes.rows[0]?.sex?.toLowerCase() === "female" ? "female" : "male";
+        rawSex === "female" || rawSex === "f" || rawSex === "woman" ? "female" : "male";
 
       // 2. All completed workout sessions for calendar + weekly streak
       const allSessRes = await db.query<{
@@ -2360,6 +2361,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
           .regex(/^avatar:[a-z0-9-]+$/, "Must be a valid curated avatar preset")
           .nullable()
           .optional(),
+        sex: z.enum(["female", "male"]).nullable().optional(),
       })
       .safeParse(req.body);
     if (!parsed.success) {
@@ -2374,6 +2376,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
       ? `#${d.themeColorHex.replace(/^#/, "").toUpperCase()}`
       : null;
     const hasAvatar = d.avatarUrl !== undefined;
+    const hasSex = d.sex !== undefined;
 
     const updated = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
       const res = await db.query<{ avatar_url: string | null; theme_color_hex: string | null }>(
@@ -2385,13 +2388,37 @@ export async function registerClientRoutes(app: FastifyInstance) {
          RETURNING avatar_url, theme_color_hex`,
         [clientId, hasTheme, normalizedHex, hasAvatar, d.avatarUrl ?? null, trainerId]
       );
-      return res.rows[0] ?? null;
+      const userRow = res.rows[0];
+      if (!userRow) return null;
+
+      let currentSex: "female" | "male" | null = null;
+      if (hasSex) {
+        const sRes = await db.query<{ sex: string | null }>(
+          `INSERT INTO client_profiles (user_id, trainer_id, sex)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (user_id) DO UPDATE SET sex = EXCLUDED.sex, updated_at = now()
+           RETURNING sex`,
+          [clientId, trainerId, d.sex ?? null]
+        );
+        const s = (sRes.rows[0]?.sex ?? "").toLowerCase();
+        currentSex = s === "female" ? "female" : s === "male" ? "male" : null;
+      } else {
+        const sRes = await db.query<{ sex: string | null }>(
+          `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
+          [clientId]
+        );
+        const s = (sRes.rows[0]?.sex ?? "").toLowerCase();
+        currentSex = s === "female" ? "female" : s === "male" ? "male" : null;
+      }
+
+      return { ...userRow, sex: currentSex };
     });
 
     if (!updated) return reply.code(404).send({ error: "User not found" });
     return reply.send({
       avatarUrl: updated.avatar_url,
       themeColorHex: updated.theme_color_hex,
+      sex: updated.sex,
       tokens: updated.theme_color_hex ? deriveBrandTokens(updated.theme_color_hex) : null,
     });
   });

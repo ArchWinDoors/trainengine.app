@@ -1418,5 +1418,115 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       Array.isArray(stats.personalRecordsByMonth) && stats.personalRecordsByMonth.length >= 1,
       "Should record month-by-month personal records"
     );
+
+    // Verify female client preference updates /api/auth/me and muscle heatmap preferredGender
+    const setFemale = await app.inject({
+      method: "PATCH",
+      url: "/api/client/profile/preferences",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { sex: "female" },
+    });
+    assert.equal(setFemale.statusCode, 200);
+    assert.equal(setFemale.json().sex, "female");
+
+    const meAfterSex = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(meAfterSex.json().user.sex, "female");
+
+    const statsFemale = await app.inject({
+      method: "GET",
+      url: "/api/client/statistics?range=30d",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(statsFemale.statusCode, 200);
+    assert.equal(statsFemale.json().preferredGender, "female");
+
+    // Verify trainer dual logos + websiteTheme + client deactivate/delete lifecycle
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    assert.equal(trainerLogin.statusCode, 200);
+    const trainerCookie = trainerLogin.headers["set-cookie"] as string;
+
+    const brandPut = await app.inject({
+      method: "PUT",
+      url: "/api/trainer/branding",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        websiteTheme: "light",
+        allowThemeToggle: true,
+        logoLightUrl: "/brand/trainengine-light.svg",
+      },
+    });
+    assert.equal(brandPut.statusCode, 200);
+
+    const publicBrand = await app.inject({
+      method: "GET",
+      url: "/api/public/brand",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(publicBrand.statusCode, 200);
+    assert.equal(publicBrand.json().tenant.websiteTheme, "light");
+    assert.equal(publicBrand.json().tenant.logoLightUrl, "/brand/trainengine-light.svg");
+
+    // Reset branding back to dark default
+    await app.inject({
+      method: "PUT",
+      url: "/api/trainer/branding",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { websiteTheme: "dark", logoLightUrl: null },
+    });
+
+    // Invite -> accept -> deactivate (revokes session) -> reactivate -> permanently delete temp client
+    const tempEmail = `temp-remove-${Date.now()}@example.com`;
+    const invRes = await app.inject({
+      method: "POST",
+      url: "/api/trainer/clients/invite",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { email: tempEmail, fullName: "Temp Client" },
+    });
+    assert.equal(invRes.statusCode, 201);
+    const invToken = String(invRes.json().inviteUrl).split("/invite/")[1];
+
+    const acceptRes = await app.inject({
+      method: "POST",
+      url: `/api/auth/invite/${invToken}/accept`,
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { password: "TempPassword123!", fullName: "Temp Client" },
+    });
+    assert.equal(acceptRes.statusCode, 201);
+    const tempClientId = acceptRes.json().user.id as string;
+    const tempCookie = acceptRes.headers["set-cookie"] as string;
+
+    const deactRes = await app.inject({
+      method: "PATCH",
+      url: `/api/trainer/clients/${tempClientId}/status`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { isActive: false },
+    });
+    assert.equal(deactRes.statusCode, 200);
+    assert.equal(deactRes.json().client.is_active, false);
+
+    // Deactivated client's existing session cookie must be invalidated immediately
+    const revokedMe = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: tempCookie },
+    });
+    assert.equal(revokedMe.json().user, null);
+
+    const delRes = await app.inject({
+      method: "DELETE",
+      url: `/api/trainer/clients/${tempClientId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(delRes.statusCode, 200);
+    assert.equal(delRes.json().deleted, true);
   });
 });

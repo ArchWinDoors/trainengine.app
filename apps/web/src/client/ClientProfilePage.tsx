@@ -87,8 +87,12 @@ export function ClientProfilePage() {
   });
 
   const savePreferences = useMutation({
-    mutationFn: (patch: { avatarUrl?: string | null; themeColorHex?: string | null }) =>
-      apiFetch<{ avatarUrl: string | null; themeColorHex: string | null }>(
+    mutationFn: (patch: {
+      avatarUrl?: string | null;
+      themeColorHex?: string | null;
+      sex?: "female" | "male" | null;
+    }) =>
+      apiFetch<{ avatarUrl: string | null; themeColorHex: string | null; sex: "female" | "male" | null }>(
         "/api/client/profile/preferences",
         {
           method: "PATCH",
@@ -99,7 +103,10 @@ export function ClientProfilePage() {
       updateUserPreferences({
         avatarUrl: res.avatarUrl,
         themeColorHex: res.themeColorHex,
+        sex: res.sex,
       });
+      qc.invalidateQueries({ queryKey: ["client-statistics"] });
+      qc.invalidateQueries({ queryKey: ["exercise-detail"] });
       setPrefSavedMsg("Saved!");
       setTimeout(() => setPrefSavedMsg(null), 1600);
     },
@@ -251,8 +258,8 @@ export function ClientProfilePage() {
         </button>
       </div>
 
-      {/* Athlete Card with Curated Avatar Picker */}
-      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex items-center justify-between gap-4">
+      {/* Athlete Card with Curated Avatar Picker & Anatomy Figure Preference */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
@@ -281,6 +288,36 @@ export function ClientProfilePage() {
             >
               Choose Avatar
             </button>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-on-surface">Demo &amp; Muscle Map Character</div>
+            <div className="text-[11px] text-on-surface-muted">
+              Used for your Muscle Distribution heat map and exercise demo videos
+            </div>
+          </div>
+          <div className="inline-flex bg-surface-card-elevated p-1 rounded-full border border-outline-subtle">
+            {(["female", "male"] as const).map((g) => {
+              const active = user?.sex === g;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  disabled={savePreferences.isPending}
+                  onClick={() => savePreferences.mutate({ sex: g })}
+                  className={`h-8 px-3.5 rounded-full text-xs font-semibold capitalize inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    active
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  <Icon name={g} size={15} />
+                  <span>{g}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

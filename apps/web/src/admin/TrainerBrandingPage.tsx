@@ -2,6 +2,7 @@ import {
   deriveBrandTokens,
   type TrainerLandingConfig,
   type TrainerLandingService,
+  type WebsiteThemeMode,
 } from "@trainengine/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useState } from "react";
@@ -15,8 +16,12 @@ interface BrandingResponse {
     brand_name: string;
     primary_color_hex: string;
     logo_url: string | null;
+    logo_light_url: string | null;
     icon_url: string | null;
+    icon_light_url: string | null;
     hero_banner_url: string | null;
+    website_theme: WebsiteThemeMode | null;
+    allow_theme_toggle: boolean | null;
     show_powered_by: boolean;
     support_email: string | null;
     landing_enabled: boolean;
@@ -61,8 +66,12 @@ export function TrainerBrandingPage() {
 
   const [brandName, setBrandName] = useState("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [logoLightUrl, setLogoLightUrl] = useState<string | null>(null);
   const [iconUrl, setIconUrl] = useState<string | null>(null);
+  const [iconLightUrl, setIconLightUrl] = useState<string | null>(null);
   const [heroBannerUrl, setHeroBannerUrl] = useState<string | null>(null);
+  const [websiteTheme, setWebsiteTheme] = useState<WebsiteThemeMode>("dark");
+  const [allowThemeToggle, setAllowThemeToggle] = useState(true);
   const [primaryHex, setPrimaryHex] = useState("#34D399");
   const [allowSelfSignup, setAllowSelfSignup] = useState(false);
   const [showPoweredBy, setShowPoweredBy] = useState(true);
@@ -85,7 +94,7 @@ export function TrainerBrandingPage() {
 
   const [newDomain, setNewDomain] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [uploadingSlot, setUploadingSlot] = useState<"logo" | "icon" | "hero" | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<"logo" | "logo-light" | "icon" | "icon-light" | "hero" | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
 
   const { data } = useQuery({
@@ -98,8 +107,12 @@ export function TrainerBrandingPage() {
     const b = data.branding;
     setBrandName(b.brand_name);
     setLogoUrl(b.logo_url ?? null);
+    setLogoLightUrl(b.logo_light_url ?? null);
     setIconUrl(b.icon_url ?? null);
+    setIconLightUrl(b.icon_light_url ?? null);
     setHeroBannerUrl(b.hero_banner_url ?? null);
+    setWebsiteTheme(b.website_theme ?? "dark");
+    setAllowThemeToggle(b.allow_theme_toggle ?? true);
     setPrimaryHex(b.primary_color_hex);
     setAllowSelfSignup(data.trainer.allow_self_signup);
     setShowPoweredBy(b.show_powered_by);
@@ -154,8 +167,12 @@ export function TrainerBrandingPage() {
         body: JSON.stringify({
           brandName,
           logoUrl: logoUrl?.trim() || null,
+          logoLightUrl: logoLightUrl?.trim() || null,
           iconUrl: iconUrl?.trim() || null,
+          iconLightUrl: iconLightUrl?.trim() || null,
           heroBannerUrl: heroBannerUrl?.trim() || null,
+          websiteTheme,
+          allowThemeToggle,
           primaryColorHex: primaryHex,
           allowSelfSignup,
           showPoweredBy,
@@ -166,8 +183,12 @@ export function TrainerBrandingPage() {
     },
     onSuccess: (res) => {
       applyBrandTokens(res.derivedTokens, brandName, logoUrl?.trim() || null, {
+        logoLightUrl: logoLightUrl?.trim() || null,
         iconUrl: iconUrl?.trim() || null,
+        iconLightUrl: iconLightUrl?.trim() || null,
         heroBannerUrl: heroBannerUrl?.trim() || null,
+        websiteTheme,
+        allowThemeToggle,
         landingEnabled,
         landing: buildLandingConfig(),
       });
@@ -176,7 +197,10 @@ export function TrainerBrandingPage() {
     },
   });
 
-  async function handleAssetUpload(slot: "logo" | "icon" | "hero", e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAssetUpload(
+    slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero",
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadErr(null);
@@ -191,29 +215,36 @@ export function TrainerBrandingPage() {
       });
       const json = (await res.json()) as {
         logoUrl?: string | null;
+        logoLightUrl?: string | null;
         iconUrl?: string | null;
+        iconLightUrl?: string | null;
         heroBannerUrl?: string | null;
         derivedTokens?: ReturnType<typeof deriveBrandTokens>;
         error?: string;
       };
       if (!res.ok) throw new Error(json.error || "Upload failed");
       setLogoUrl(json.logoUrl ?? null);
+      setLogoLightUrl(json.logoLightUrl ?? null);
       setIconUrl(json.iconUrl ?? null);
+      setIconLightUrl(json.iconLightUrl ?? null);
       setHeroBannerUrl(json.heroBannerUrl ?? null);
       if (json.derivedTokens) {
         applyBrandTokens(json.derivedTokens, brandName, json.logoUrl ?? null, {
+          logoLightUrl: json.logoLightUrl ?? null,
           iconUrl: json.iconUrl ?? null,
+          iconLightUrl: json.iconLightUrl ?? null,
           heroBannerUrl: json.heroBannerUrl ?? null,
         });
       }
       qc.invalidateQueries({ queryKey: ["trainer-branding"] });
-      setStatusMsg(
-        slot === "icon"
-          ? "Square app icon uploaded and applied!"
-          : slot === "hero"
-            ? "Landing page hero banner uploaded!"
-            : "Studio logo uploaded and applied across your portal!"
-      );
+      const labels: Record<typeof slot, string> = {
+        logo: "Dark-theme studio logo uploaded!",
+        "logo-light": "Light-theme studio logo uploaded!",
+        icon: "Dark-theme square icon uploaded!",
+        "icon-light": "Light-theme square icon uploaded!",
+        hero: "Landing page hero banner uploaded!",
+      };
+      setStatusMsg(labels[slot]);
     } catch (err) {
       setUploadErr((err as Error).message);
     } finally {
@@ -222,21 +253,31 @@ export function TrainerBrandingPage() {
     }
   }
 
-  async function handleRemoveAsset(slot: "logo" | "icon" | "hero") {
+  async function handleRemoveAsset(slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero") {
     setUploadErr(null);
     const res = await apiFetch<{
-      branding: { logo_url: string | null; icon_url: string | null; hero_banner_url: string | null };
+      branding: {
+        logo_url: string | null;
+        logo_light_url: string | null;
+        icon_url: string | null;
+        icon_light_url: string | null;
+        hero_banner_url: string | null;
+      };
       derivedTokens: ReturnType<typeof deriveBrandTokens>;
     }>(`/api/trainer/branding/logo?slot=${slot}`, { method: "DELETE" });
     setLogoUrl(res.branding.logo_url);
+    setLogoLightUrl(res.branding.logo_light_url);
     setIconUrl(res.branding.icon_url);
+    setIconLightUrl(res.branding.icon_light_url);
     setHeroBannerUrl(res.branding.hero_banner_url);
     applyBrandTokens(res.derivedTokens, brandName, res.branding.logo_url, {
+      logoLightUrl: res.branding.logo_light_url,
       iconUrl: res.branding.icon_url,
+      iconLightUrl: res.branding.icon_light_url,
       heroBannerUrl: res.branding.hero_banner_url,
     });
     qc.invalidateQueries({ queryKey: ["trainer-branding"] });
-    setStatusMsg(`Removed ${slot === "icon" ? "square icon" : slot === "hero" ? "hero banner" : "studio logo"}.`);
+    setStatusMsg(`Removed ${slot.replace("-", " ")}.`);
   }
 
   const addDomain = useMutation({
@@ -318,35 +359,35 @@ export function TrainerBrandingPage() {
                 </div>
               )}
 
-              {/* Full / Wide Logo Uploader */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-on-surface-secondary">
-                    Full / Wide Studio Logo (Wordmark, Crest, or Banner)
-                  </label>
-                  <span className="text-[11px] text-on-surface-muted">Any aspect ratio · SVG / PNG / WebP</span>
-                </div>
-                <div className="p-4 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-wrap items-center gap-4">
-                  <div className="h-24 w-48 rounded-xl bg-surface border border-outline-subtle flex items-center justify-center overflow-hidden p-2 shrink-0">
-                    {logoUrl ? (
-                      <img
-                        src={logoUrl}
-                        alt={brandName || "Studio logo"}
-                        className="max-h-full max-w-full w-auto h-auto object-contain"
-                      />
-                    ) : (
-                      <div className="flex flex-col items-center gap-1 text-on-surface-muted">
-                        <Icon name="image" size={24} />
-                        <span className="text-[10px]">No wide logo yet</span>
-                      </div>
-                    )}
+              {/* Full / Wide Logo Uploaders (Dark & Light Themes) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Dark Theme Logo */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-on-surface-secondary">
+                      Dark Theme Logo
+                    </label>
+                    <span className="text-[11px] text-on-surface-muted">SVG / PNG / WebP</span>
                   </div>
-
-                  <div className="flex-1 min-w-[180px] flex flex-col gap-2">
+                  <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-col gap-3">
+                    <div className="h-24 w-full rounded-xl bg-[#111112] border border-outline-subtle flex items-center justify-center overflow-hidden p-3">
+                      {logoUrl ? (
+                        <img
+                          src={logoUrl}
+                          alt={brandName || "Dark theme logo"}
+                          className="max-h-full max-w-full w-auto h-auto object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-1 text-on-surface-muted">
+                          <Icon name="dark_mode" size={22} />
+                          <span className="text-[11px]">Logo for dark backgrounds</span>
+                        </div>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                        <Icon name="upload" size={16} />
-                        <span>{uploadingSlot === "logo" ? "Uploading…" : "Upload Full Logo"}</span>
+                      <label className="h-9 px-3.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Icon name="upload" size={15} />
+                        <span>{uploadingSlot === "logo" ? "Uploading…" : "Upload Dark Logo"}</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -359,52 +400,140 @@ export function TrainerBrandingPage() {
                         <button
                           type="button"
                           onClick={() => void handleRemoveAsset("logo")}
-                          className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                          className="h-9 px-3 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
                         >
                           Remove
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-on-surface-muted leading-relaxed">
-                      Displayed at its natural proportions on your Sign-In screen, Landing Page header/hero, and expanded sidebar.
-                    </p>
+                  </div>
+                </div>
+
+                {/* Light Theme Logo */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-on-surface-secondary">
+                      Light Theme Logo
+                    </label>
+                    <span className="text-[11px] text-on-surface-muted">Optional · For light backgrounds</span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-col gap-3">
+                    <div className="h-24 w-full rounded-xl bg-[#F7F8FA] border border-outline flex items-center justify-center overflow-hidden p-3">
+                      {logoLightUrl ? (
+                        <img
+                          src={logoLightUrl}
+                          alt={brandName || "Light theme logo"}
+                          className="max-h-full max-w-full w-auto h-auto object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-1 text-[#71717A]">
+                          <Icon name="light_mode" size={22} />
+                          <span className="text-[11px]">Logo for light backgrounds</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="h-9 px-3.5 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Icon name="upload" size={15} />
+                        <span>{uploadingSlot === "logo-light" ? "Uploading…" : "Upload Light Logo"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={(e) => void handleAssetUpload("logo-light", e)}
+                          disabled={uploadingSlot !== null}
+                          className="sr-only"
+                        />
+                      </label>
+                      {logoLightUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveAsset("logo-light")}
+                          className="h-9 px-3 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Square App Icon Uploader */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-on-surface-secondary">
-                    Square App Icon (Optional)
-                  </label>
-                  <span className="text-[11px] text-on-surface-muted">1:1 mark · Mobile badge &amp; Favicon</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-wrap items-center gap-4">
-                  <div
-                    className="w-16 h-16 rounded-2xl border flex items-center justify-center overflow-hidden shrink-0"
-                    style={{
-                      backgroundColor: previewTokens.primaryTint,
-                      borderColor: previewTokens.primaryBorder,
-                      color: previewTokens.primary,
-                    }}
-                  >
-                    {iconUrl || logoUrl ? (
-                      <img
-                        src={(iconUrl || logoUrl)!}
-                        alt={brandName || "App icon"}
-                        className="w-full h-full object-contain p-1.5"
-                      />
-                    ) : (
-                      <Icon name="bolt" size={28} filled />
-                    )}
+              {/* Website Default Theme & Switcher */}
+              <div className="p-4 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-on-surface">Public Website &amp; Sign-In Theme</div>
+                    <div className="text-[11px] text-on-surface-muted">
+                      Choose the default theme for your studio landing page and login screen.
+                    </div>
                   </div>
+                  <div className="inline-flex bg-surface-card p-1 rounded-full border border-outline-subtle">
+                    {(
+                      [
+                        { id: "dark", label: "Dark", icon: "dark_mode" },
+                        { id: "light", label: "Light", icon: "light_mode" },
+                        { id: "system", label: "Auto", icon: "contrast" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setWebsiteTheme(opt.id)}
+                        className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          websiteTheme === opt.id
+                            ? "bg-primary text-on-primary"
+                            : "text-on-surface-secondary hover:text-on-surface"
+                        }`}
+                      >
+                        <Icon name={opt.icon} size={15} />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="flex items-center gap-2.5 text-xs text-on-surface-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowThemeToggle}
+                    onChange={(e) => setAllowThemeToggle(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[var(--brand-primary)]"
+                  />
+                  <span>Show Light / Dark theme switcher button on my studio website &amp; sign-in page</span>
+                </label>
+              </div>
 
-                  <div className="flex-1 min-w-[180px] flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="h-9 px-4 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                        <Icon name="upload" size={16} />
-                        <span>{uploadingSlot === "icon" ? "Uploading…" : "Upload Square Icon"}</span>
+              {/* Square App Icon Uploaders (Dark & Light) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-on-surface-secondary">
+                      Dark Square Icon (Optional)
+                    </label>
+                    <span className="text-[11px] text-on-surface-muted">1:1 · Favicon &amp; Dark</span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
+                    <div
+                      className="w-14 h-14 rounded-2xl border flex items-center justify-center overflow-hidden shrink-0"
+                      style={{
+                        backgroundColor: "#111112",
+                        borderColor: previewTokens.primaryBorder,
+                        color: previewTokens.primary,
+                      }}
+                    >
+                      {iconUrl || logoUrl ? (
+                        <img
+                          src={(iconUrl || logoUrl)!}
+                          alt={brandName || "Dark icon"}
+                          className="w-full h-full object-contain p-1.5"
+                        />
+                      ) : (
+                        <Icon name="bolt" size={24} filled />
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="h-8 px-3 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                        <Icon name="upload" size={14} />
+                        <span>{uploadingSlot === "icon" ? "…" : "Upload"}</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -417,15 +546,56 @@ export function TrainerBrandingPage() {
                         <button
                           type="button"
                           onClick={() => void handleRemoveAsset("icon")}
-                          className="h-9 px-3.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                          className="h-8 px-2.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
                         >
                           Remove
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-on-surface-muted">
-                      Used in circular mobile badges, browser tabs, and home-screen icons. Falls back to your full logo if left empty.
-                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-on-surface-secondary">
+                      Light Square Icon (Optional)
+                    </label>
+                    <span className="text-[11px] text-on-surface-muted">1:1 · Light Theme</span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
+                    <div className="w-14 h-14 rounded-2xl bg-[#F7F8FA] border border-outline flex items-center justify-center overflow-hidden shrink-0">
+                      {iconLightUrl || logoLightUrl ? (
+                        <img
+                          src={(iconLightUrl || logoLightUrl)!}
+                          alt={brandName || "Light icon"}
+                          className="w-full h-full object-contain p-1.5"
+                        />
+                      ) : (
+                        <Icon name="light_mode" size={22} className="text-[#71717A]" />
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="h-8 px-3 rounded-full bg-surface-card hover:bg-surface-card-header border border-outline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                        <Icon name="upload" size={14} />
+                        <span>{uploadingSlot === "icon-light" ? "…" : "Upload"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={(e) => void handleAssetUpload("icon-light", e)}
+                          disabled={uploadingSlot !== null}
+                          className="sr-only"
+                        />
+                      </label>
+                      {iconLightUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveAsset("icon-light")}
+                          className="h-8 px-2.5 rounded-full bg-surface-card border border-outline-subtle hover:border-destructive hover:text-destructive text-xs font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

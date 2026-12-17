@@ -4,6 +4,7 @@ import {
   type TenantBootstrap,
   type TrainerLandingConfig,
   type UserRole,
+  type WebsiteThemeMode,
 } from "@trainengine/shared";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
@@ -16,6 +17,7 @@ export interface SessionUser {
   fullName: string;
   avatarUrl: string | null;
   themeColorHex?: string | null;
+  sex?: "female" | "male" | null;
 }
 
 export interface MaintenanceInfo {
@@ -35,13 +37,21 @@ interface AppContextValue {
     brandName?: string,
     logoUrl?: string | null,
     extra?: {
+      logoLightUrl?: string | null;
       iconUrl?: string | null;
+      iconLightUrl?: string | null;
       heroBannerUrl?: string | null;
+      websiteTheme?: WebsiteThemeMode;
+      allowThemeToggle?: boolean;
       landingEnabled?: boolean;
       landing?: TrainerLandingConfig;
     }
   ) => void;
-  updateUserPreferences: (patch: { avatarUrl?: string | null; themeColorHex?: string | null }) => void;
+  updateUserPreferences: (patch: {
+    avatarUrl?: string | null;
+    themeColorHex?: string | null;
+    sex?: "female" | "male" | null;
+  }) => void;
   logout: () => Promise<void>;
 }
 
@@ -106,8 +116,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       brandName?: string,
       logoUrl?: string | null,
       extra?: {
+        logoLightUrl?: string | null;
         iconUrl?: string | null;
+        iconLightUrl?: string | null;
         heroBannerUrl?: string | null;
+        websiteTheme?: WebsiteThemeMode;
+        allowThemeToggle?: boolean;
         landingEnabled?: boolean;
         landing?: TrainerLandingConfig;
       }
@@ -120,9 +134,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               tokens,
               brandName: brandName ?? prev.brandName,
               logoUrl: logoUrl !== undefined ? logoUrl : prev.logoUrl,
+              logoLightUrl: extra?.logoLightUrl !== undefined ? extra.logoLightUrl : prev.logoLightUrl,
               iconUrl: extra?.iconUrl !== undefined ? extra.iconUrl : prev.iconUrl,
+              iconLightUrl: extra?.iconLightUrl !== undefined ? extra.iconLightUrl : prev.iconLightUrl,
               heroBannerUrl:
                 extra?.heroBannerUrl !== undefined ? extra.heroBannerUrl : prev.heroBannerUrl,
+              websiteTheme: extra?.websiteTheme !== undefined ? extra.websiteTheme : prev.websiteTheme,
+              allowThemeToggle:
+                extra?.allowThemeToggle !== undefined ? extra.allowThemeToggle : prev.allowThemeToggle,
               landingEnabled:
                 extra?.landingEnabled !== undefined ? extra.landingEnabled : prev.landingEnabled,
               landing: extra?.landing !== undefined ? extra.landing : prev.landing,
@@ -135,13 +154,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateUserPreferences = useCallback(
-    (patch: { avatarUrl?: string | null; themeColorHex?: string | null }) => {
+    (patch: { avatarUrl?: string | null; themeColorHex?: string | null; sex?: "female" | "male" | null }) => {
       setUser((prev) => {
         if (!prev) return prev;
         const next: SessionUser = {
           ...prev,
           avatarUrl: patch.avatarUrl !== undefined ? patch.avatarUrl : prev.avatarUrl,
           themeColorHex: patch.themeColorHex !== undefined ? patch.themeColorHex : prev.themeColorHex,
+          sex: patch.sex !== undefined ? patch.sex : prev.sex,
         };
         const effective = resolveEffectiveTokens(tenant, next);
         if (effective) writeCssBrandVars(effective);

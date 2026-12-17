@@ -100,3 +100,43 @@ dialog::backdrop {
 .text-primary:not([class*="bg-primary-tint"]):not([class*="bg-primary/"]) {
   color: var(--brand-primary-text, var(--brand-primary));
 }
+
+/* Light theme surface palette for trainer public websites & sign-in pages */
+.theme-light {
+  color-scheme: light;
+  --color-surface: #F7F8FA;
+  --color-on-surface: #111114;
+  --color-on-surface-secondary: #52525B;
+  --color-on-surface-muted: #71717A;
+  --color-on-surface-placeholder: #9CA3AF;
+  --color-on-surface-inverse: #FFFFFF;
+
+  --color-surface-card: #FFFFFF;
+  --color-surface-card-elevated: #F1F2F6;
+  --color-surface-card-header: #E8EAEF;
+  --color-surface-card-body: #F8F9FB;
+  --color-surface-input: #FFFFFF;
+  --color-surface-pill-glass: #FFFFFF;
+  --color-surface-pill-active: #EFEFF4;
+  --color-surface-modal-glass: #FFFFFF;
+
+  --color-outline-subtle: #E4E4E7;
+  --color-outline: #D4D4D8;
+  --color-outline-strong: #A1A1AA;
+
+  --brand-primary-tint: color-mix(in srgb, var(--brand-primary) 13%, #FFFFFF);
+  --brand-primary-border: color-mix(in srgb, var(--brand-primary) 34%, #FFFFFF);
+  --brand-on-primary-tint: color-mix(in srgb, var(--brand-primary) 72%, #111114);
+  --brand-primary-text: color-mix(in srgb, var(--brand-primary) 78%, #111114);
+}
+
+/* iOS PWA / Dynamic Island & Home Indicator Safe Areas */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.h-safe-top {
+  height: env(safe-area-inset-top, 0px);
+}

@@ -14,6 +14,15 @@ export interface AuthUser {
   fullName: string;
   avatarUrl: string | null;
   themeColorHex: string | null;
+  sex: "female" | "male" | null;
+}
+
+function normalizeSex(raw: string | null | undefined): "female" | "male" | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase();
+  if (s === "female" || s === "f" || s === "woman") return "female";
+  if (s === "male" || s === "m" || s === "man") return "male";
+  return null;
 }
 
 export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | null> {
@@ -30,10 +39,12 @@ export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | n
       full_name: string;
       avatar_url: string | null;
       theme_color_hex: string | null;
+      sex: string | null;
     }>(
-      `SELECT u.id, u.trainer_id, u.role, u.email, u.full_name, u.avatar_url, u.theme_color_hex
+      `SELECT u.id, u.trainer_id, u.role, u.email, u.full_name, u.avatar_url, u.theme_color_hex, cp.sex
        FROM sessions s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN client_profiles cp ON cp.user_id = u.id
        WHERE s.token_hash = $1
          AND s.expires_at > now()
          AND u.is_active = TRUE
@@ -63,6 +74,7 @@ export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | n
     fullName: row.full_name,
     avatarUrl: row.avatar_url,
     themeColorHex: row.theme_color_hex,
+    sex: normalizeSex(row.sex),
   };
 }
 

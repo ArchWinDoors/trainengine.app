@@ -3,6 +3,7 @@ import type { DerivedBrandTokens } from "./color.js";
 
 export type UserRole = "platform_admin" | "trainer" | "client";
 export type HostMode = "platform" | "auth" | "trainer";
+export type WebsiteThemeMode = "dark" | "light" | "system";
 
 export interface TrainerLandingService {
   title: string;
@@ -33,9 +34,13 @@ export interface TenantBootstrap {
   slug: string | null;
   brandName: string;
   logoUrl: string | null;
+  logoLightUrl?: string | null;
   iconUrl: string | null;
+  iconLightUrl?: string | null;
   faviconUrl: string | null;
   heroBannerUrl: string | null;
+  websiteTheme?: WebsiteThemeMode;
+  allowThemeToggle?: boolean;
   showPoweredBy: boolean;
   allowSelfSignup: boolean;
   landingEnabled: boolean;
@@ -154,9 +159,13 @@ export const TrainerLandingConfigSchema = z.object({
 export const UpdateBrandingSchema = z.object({
   brandName: z.string().trim().min(2).max(120).optional(),
   logoUrl: z.string().trim().max(500).nullable().optional(),
+  logoLightUrl: z.string().trim().max(500).nullable().optional(),
   iconUrl: z.string().trim().max(500).nullable().optional(),
+  iconLightUrl: z.string().trim().max(500).nullable().optional(),
   faviconUrl: z.string().trim().max(500).nullable().optional(),
   heroBannerUrl: z.string().trim().max(500).nullable().optional(),
+  websiteTheme: z.enum(["dark", "light", "system"]).optional(),
+  allowThemeToggle: z.boolean().optional(),
   primaryColorHex: HexColorSchema.optional(),
   headerGradientEndHex: HexColorSchema.nullable().optional(),
   showPoweredBy: z.boolean().optional(),

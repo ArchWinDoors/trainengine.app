@@ -247,6 +247,120 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send(data);
   });
 
+  // Deactivate or reactivate a client account (revokes active sessions when deactivating)
+  app.patch<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/status",
+    trainerOnly,
+    async (req, reply) => {
+      const parsed = z.object({ isActive: z.boolean() }).safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid status payload" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const { clientId } = req.params;
+
+      const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query<{ id: string; email: string; full_name: string; is_active: boolean }>(
+          `UPDATE users
+           SET is_active = $3, updated_at = now()
+           WHERE id = $1 AND trainer_id = $2 AND role = 'client'
+           RETURNING id, email, full_name, is_active`,
+          [clientId, trainerId, parsed.data.isActive]
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!updated) return reply.code(404).send({ error: "Client not found" });
+
+      if (!parsed.data.isActive) {
+        await withRlsTx({ role: "auth_system" }, async (db) => {
+          await db.query(`DELETE FROM sessions WHERE user_id = $1 AND trainer_id = $2`, [clientId, trainerId]);
+        });
+      }
+
+      return reply.send({ client: updated });
+    }
+  );
+
+  // Update client profile metadata (sex for anatomical demo/heatmap figure, goal summary)
+  app.patch<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId/profile",
+    trainerOnly,
+    async (req, reply) => {
+      const parsed = z
+        .object({
+          sex: z.enum(["female", "male"]).nullable().optional(),
+          goalSummary: z.string().trim().max(500).nullable().optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid client profile payload" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const { clientId } = req.params;
+      const d = parsed.data;
+
+      const profile = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const check = await db.query(
+          `SELECT id FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client' LIMIT 1`,
+          [clientId, trainerId]
+        );
+        if (!check.rows[0]) return null;
+
+        await db.query(
+          `INSERT INTO client_profiles (user_id, trainer_id)
+           VALUES ($1, $2)
+           ON CONFLICT (user_id) DO NOTHING`,
+          [clientId, trainerId]
+        );
+
+        const res = await db.query<{ sex: string | null; goal_summary: string | null }>(
+          `UPDATE client_profiles
+           SET sex = CASE WHEN $3::boolean THEN $4 ELSE sex END,
+               goal_summary = CASE WHEN $5::boolean THEN $6 ELSE goal_summary END,
+               updated_at = now()
+           WHERE user_id = $1 AND trainer_id = $2
+           RETURNING sex, goal_summary`,
+          [clientId, trainerId, d.sex !== undefined, d.sex ?? null, d.goalSummary !== undefined, d.goalSummary ?? null]
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!profile) return reply.code(404).send({ error: "Client not found" });
+      return reply.send({ profile });
+    }
+  );
+
+  // Permanently delete a client and all associated client records within this trainer's studio
+  app.delete<{ Params: { clientId: string } }>(
+    "/api/trainer/clients/:clientId",
+    trainerOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const { clientId } = req.params;
+
+      const existing = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query<{ id: string; email: string; full_name: string }>(
+          `SELECT id, email, full_name FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client' LIMIT 1`,
+          [clientId, trainerId]
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!existing) return reply.code(404).send({ error: "Client not found" });
+
+      await withRlsTx({ role: "platform_admin" }, async (db) => {
+        await db.query(`DELETE FROM client_invites WHERE trainer_id = $1 AND LOWER(email) = LOWER($2)`, [
+          trainerId,
+          existing.email,
+        ]);
+        await db.query(`DELETE FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client'`, [
+          clientId,
+          trainerId,
+        ]);
+      });
+
+      return reply.send({ deleted: true, clientId: existing.id, email: existing.email });
+    }
+  );
+
   // Post a Coach Note / Progress Update to a client
   app.post<{ Params: { clientId: string } }>("/api/trainer/clients/:clientId/notes", trainerOnly, async (req, reply) => {
     const parsed = CreateCoachNoteSchema.safeParse(req.body);
@@ -1457,9 +1571,13 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         `UPDATE trainer_branding
          SET brand_name = COALESCE($2, brand_name),
              logo_url = CASE WHEN $3::boolean THEN $4 ELSE logo_url END,
+             logo_light_url = CASE WHEN $19::boolean THEN $20 ELSE logo_light_url END,
              icon_url = CASE WHEN $5::boolean THEN $6 ELSE icon_url END,
+             icon_light_url = CASE WHEN $21::boolean THEN $22 ELSE icon_light_url END,
              favicon_url = CASE WHEN $7::boolean THEN $8 ELSE favicon_url END,
              hero_banner_url = CASE WHEN $9::boolean THEN $10 ELSE hero_banner_url END,
+             website_theme = COALESCE($23, website_theme),
+             allow_theme_toggle = COALESCE($24, allow_theme_toggle),
              primary_color_hex = COALESCE($11, primary_color_hex),
              on_primary_hex = COALESCE($12, on_primary_hex),
              header_gradient_end_hex = COALESCE($13, header_gradient_end_hex),
@@ -1489,6 +1607,12 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           d.supportEmail ?? null,
           d.landingEnabled ?? null,
           d.landingConfig !== undefined ? JSON.stringify(d.landingConfig) : null,
+          d.logoLightUrl !== undefined,
+          d.logoLightUrl ?? null,
+          d.iconLightUrl !== undefined,
+          d.iconLightUrl ?? null,
+          d.websiteTheme ?? null,
+          d.allowThemeToggle ?? null,
         ]
       );
       if (d.allowSelfSignup !== undefined) {
@@ -1507,11 +1631,20 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  // Upload custom studio artwork: slot = 'logo' (full/wide logo), 'icon' (square app icon), or 'hero' (landing banner)
+  // Upload custom studio artwork: slot = 'logo', 'logo-light', 'icon', 'icon-light', or 'hero'
   app.post<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const rawSlot = (req.query.slot || "logo").toLowerCase();
-    const slot = rawSlot === "icon" ? "icon" : rawSlot === "hero" ? "hero" : "logo";
+    const slot =
+      rawSlot === "icon"
+        ? "icon"
+        : rawSlot === "icon-light"
+          ? "icon-light"
+          : rawSlot === "logo-light"
+            ? "logo-light"
+            : rawSlot === "hero"
+              ? "hero"
+              : "logo";
 
     const file = await req.file();
     if (!file) {
@@ -1544,9 +1677,13 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       const sql =
         slot === "icon"
           ? `UPDATE trainer_branding SET icon_url = $2, favicon_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
-          : slot === "hero"
-            ? `UPDATE trainer_branding SET hero_banner_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
-            : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+          : slot === "icon-light"
+            ? `UPDATE trainer_branding SET icon_light_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+            : slot === "logo-light"
+              ? `UPDATE trainer_branding SET logo_light_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+              : slot === "hero"
+                ? `UPDATE trainer_branding SET hero_banner_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
       const res = await db.query(sql, [trainerId, mediaUrl]);
       return res.rows[0];
     });
@@ -1556,7 +1693,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       slot,
       url: mediaUrl,
       logoUrl: updated.logo_url,
+      logoLightUrl: updated.logo_light_url,
       iconUrl: updated.icon_url,
+      iconLightUrl: updated.icon_light_url,
       heroBannerUrl: updated.hero_banner_url,
       branding: updated,
       derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
@@ -1566,14 +1705,27 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   app.delete<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const rawSlot = (req.query.slot || "logo").toLowerCase();
-    const slot = rawSlot === "icon" ? "icon" : rawSlot === "hero" ? "hero" : "logo";
+    const slot =
+      rawSlot === "icon"
+        ? "icon"
+        : rawSlot === "icon-light"
+          ? "icon-light"
+          : rawSlot === "logo-light"
+            ? "logo-light"
+            : rawSlot === "hero"
+              ? "hero"
+              : "logo";
     const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const sql =
         slot === "icon"
           ? `UPDATE trainer_branding SET icon_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
-          : slot === "hero"
-            ? `UPDATE trainer_branding SET hero_banner_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
-            : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+          : slot === "icon-light"
+            ? `UPDATE trainer_branding SET icon_light_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+            : slot === "logo-light"
+              ? `UPDATE trainer_branding SET logo_light_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+              : slot === "hero"
+                ? `UPDATE trainer_branding SET hero_banner_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
       const res = await db.query(sql, [trainerId]);
       return res.rows[0];
     });

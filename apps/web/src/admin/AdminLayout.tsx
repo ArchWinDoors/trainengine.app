@@ -174,7 +174,7 @@ export function AdminLayout() {
           onClick={() => setDrawerOpen(false)}
         />
         <aside
-          className={`absolute top-0 left-0 bottom-0 w-[272px] max-w-[82vw] bg-[#151517] border-r border-outline-subtle p-4 flex flex-col justify-between shadow-2xl transition-transform duration-200 ease-out ${
+          className={`absolute top-0 left-0 bottom-0 w-[272px] max-w-[82vw] bg-[#151517] border-r border-outline-subtle px-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] flex flex-col justify-between shadow-2xl transition-transform duration-200 ease-out ${
             drawerOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
@@ -250,26 +250,28 @@ export function AdminLayout() {
       {/* Main Fluid Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Mobile/Tablet Top Bar with Slide-Out Menu Trigger */}
-        <header className="lg:hidden sticky top-0 z-30 bg-[#151517]/95 backdrop-blur border-b border-outline-subtle px-4 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="lg:hidden sticky top-0 z-30 bg-[#151517]/95 backdrop-blur border-b border-outline-subtle pt-safe">
+          <div className="px-4 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open side menu"
+                className="w-9 h-9 rounded-xl bg-surface-card border border-outline-subtle flex items-center justify-center text-on-surface cursor-pointer shrink-0"
+              >
+                <Icon name="menu" size={20} />
+              </button>
+              <span className="font-bold text-sm truncate">{tenant?.brandName ?? "Studio Admin"}</span>
+            </div>
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open side menu"
-              className="w-9 h-9 rounded-xl bg-surface-card border border-outline-subtle flex items-center justify-center text-on-surface cursor-pointer shrink-0"
+              onClick={() => void handleLogout()}
+              aria-label="Sign out"
+              className="w-8 h-8 rounded-full bg-surface-card text-on-surface-secondary hover:text-destructive flex items-center justify-center cursor-pointer shrink-0"
             >
-              <Icon name="menu" size={20} />
+              <Icon name="logout" size={16} />
             </button>
-            <span className="font-bold text-sm truncate">{tenant?.brandName ?? "Studio Admin"}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            aria-label="Sign out"
-            className="w-8 h-8 rounded-full bg-surface-card text-on-surface-secondary hover:text-destructive flex items-center justify-center cursor-pointer shrink-0"
-          >
-            <Icon name="logout" size={16} />
-          </button>
         </header>
 
         <main className="w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6 flex-1">
