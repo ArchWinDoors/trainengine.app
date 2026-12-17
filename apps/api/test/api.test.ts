@@ -1721,4 +1721,63 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.equal(nativeExpired.statusCode, 302);
     assert.ok(String(nativeExpired.headers.location).startsWith("trainengine://auth/callback?error="));
   });
+
+  it("allows a client to permanently delete their own account (App Store Guideline 5.1.1(v))", async () => {
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    const rawSetCookie = trainerLogin.headers["set-cookie"];
+    const trainerCookie = (Array.isArray(rawSetCookie) ? rawSetCookie[0] : String(rawSetCookie ?? "")).split(";")[0];
+
+    const tempEmail = `self-delete-${Date.now()}@example.com`;
+    const inviteRes = await app.inject({
+      method: "POST",
+      url: "/api/trainer/clients/invite",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { email: tempEmail, fullName: "Self Delete Athlete" },
+    });
+    assert.equal(inviteRes.statusCode, 201);
+    const inviteToken = String(inviteRes.json().inviteUrl).split("/invite/")[1];
+
+    const acceptRes = await app.inject({
+      method: "POST",
+      url: `/api/auth/invite/${inviteToken}/accept`,
+      headers: {
+        "x-dev-host": "apex.trainengine.app",
+        "x-trainengine-client": "native",
+      },
+      payload: { password: "DeleteMe123!", fullName: "Self Delete Athlete" },
+    });
+    assert.equal(acceptRes.statusCode, 201);
+    const clientBearer = acceptRes.json().sessionToken as string;
+
+    // Missing confirmation must be rejected
+    const badDel = await app.inject({
+      method: "DELETE",
+      url: "/api/client/account",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${clientBearer}` },
+      payload: { confirm: "NOPE" },
+    });
+    assert.equal(badDel.statusCode, 400);
+
+    // Valid confirmation deletes account and invalidates session
+    const okDel = await app.inject({
+      method: "DELETE",
+      url: "/api/client/account",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${clientBearer}` },
+      payload: { confirm: "DELETE" },
+    });
+    assert.equal(okDel.statusCode, 200);
+    assert.equal(okDel.json().deleted, true);
+
+    const meAfter = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${clientBearer}` },
+    });
+    assert.equal(meAfter.json().user, null);
+  });
 });

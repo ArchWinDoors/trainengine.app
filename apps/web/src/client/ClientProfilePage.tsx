@@ -5,8 +5,8 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { AVATAR_PRESETS, AvatarPresetSvg, UserAvatar, type AvatarCategory } from "../components/UserAvatar";
 import { useApp } from "../context/AppContext";
-import { apiFetch } from "../lib/api";
-import { isNativeApp } from "../lib/native";
+import { ApiError, apiFetch } from "../lib/api";
+import { isNativeApp, setNativeAuthToken } from "../lib/native";
 import {
   connectAndSyncNativeHealth,
   getHealthPlatformName,
@@ -87,6 +87,11 @@ export function ClientProfilePage() {
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [testSyncMsg, setTestSyncMsg] = useState<string | null>(null);
+
+  // Self-service account deletion state (App Store Guideline 5.1.1(v))
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteAccountErr, setDeleteAccountErr] = useState<string | null>(null);
 
   async function handleConnectNativeHealth() {
     setNativeSyncErr(null);
@@ -218,6 +223,24 @@ export function ClientProfilePage() {
       setFreshToken(null);
       setTestSyncMsg(null);
       qc.invalidateQueries({ queryKey: ["client-health-sync-status"] });
+    },
+  });
+
+  const deleteMyAccount = useMutation({
+    mutationFn: () =>
+      apiFetch<{ deleted: boolean }>("/api/client/account", {
+        method: "DELETE",
+        body: JSON.stringify({ confirm: "DELETE" }),
+      }),
+    onSuccess: async () => {
+      setNativeHealthSyncEnabled(false);
+      setNativeAuthToken(null);
+      setDeleteAccountOpen(false);
+      await logout();
+      navigate("/login", { replace: true });
+    },
+    onError: (err) => {
+      setDeleteAccountErr(err instanceof ApiError ? err.message : "Could not delete account. Please try again.");
     },
   });
 
@@ -842,6 +865,116 @@ export function ClientProfilePage() {
           </button>
         </section>
       )}
+
+      {/* Account & Privacy Card (App Store Guideline 5.1.1(v) Account Deletion + Legal Links) */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 sm:p-5 flex flex-col gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary flex items-center justify-center shrink-0">
+            <Icon name="shield" size={18} />
+          </div>
+          <div>
+            <h2 className="text-base font-bold leading-tight">Account &amp; Privacy</h2>
+            <p className="text-xs text-on-surface-secondary">
+              Manage your legal preferences and account data
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Link
+            to="/privacy"
+            className="h-9 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-primary text-on-surface-secondary hover:text-on-surface font-semibold inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Icon name="policy" size={15} />
+            <span>Privacy Policy</span>
+          </Link>
+          <Link
+            to="/terms"
+            className="h-9 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-primary text-on-surface-secondary hover:text-on-surface font-semibold inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Icon name="description" size={15} />
+            <span>Terms of Service</span>
+          </Link>
+        </div>
+
+        <div className="pt-2 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-on-surface-muted leading-relaxed">
+            Permanently remove your profile, workouts, habits, body weight, and check-ins.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteConfirmText("");
+              setDeleteAccountErr(null);
+              setDeleteAccountOpen(true);
+            }}
+            className="h-9 px-3.5 rounded-full bg-destructive-tint/80 hover:bg-destructive text-destructive hover:text-on-destructive border border-destructive/30 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+          >
+            <Icon name="delete_forever" size={16} />
+            <span>Delete My Account</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Self-Service Account Deletion Modal */}
+      <ModalDialog
+        open={deleteAccountOpen}
+        onClose={() => {
+          if (!deleteMyAccount.isPending) setDeleteAccountOpen(false);
+        }}
+        title="Permanently Delete Account?"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-on-surface-secondary leading-relaxed">
+            This will permanently delete your account (<strong className="text-on-surface">{user?.email}</strong>) and all
+            associated workout history, personal records, habits, body weight logs, and check-ins.{" "}
+            <strong className="text-destructive">This action cannot be undone.</strong>
+          </p>
+
+          {deleteAccountErr && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-xs"
+            >
+              {deleteAccountErr}
+            </div>
+          )}
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-on-surface-secondary">
+              Type <strong className="font-mono text-on-surface">DELETE</strong> to confirm
+            </span>
+            <input
+              type="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="DELETE"
+              className="w-full min-w-0 h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-base sm:text-sm font-mono text-on-surface focus:outline-none focus:border-destructive"
+            />
+          </label>
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={deleteMyAccount.isPending}
+              onClick={() => setDeleteAccountOpen(false)}
+              className="flex-1 h-11 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleteConfirmText.trim().toUpperCase() !== "DELETE" || deleteMyAccount.isPending}
+              onClick={() => deleteMyAccount.mutate()}
+              className="flex-1 h-11 rounded-full bg-destructive disabled:opacity-40 text-on-destructive text-sm font-semibold cursor-pointer transition-opacity"
+            >
+              {deleteMyAccount.isPending ? "Deleting…" : "Delete Account"}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
 
       {/* Curated Avatar Picker Modal */}
       <ModalDialog

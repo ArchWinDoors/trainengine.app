@@ -6,7 +6,7 @@ import { withRlsTx } from "../db/pool.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { resolveCdnUrl } from "../lib/s3.js";
 import { resolveTechniqueVideoPayload } from "../lib/techniqueVideo.js";
-import { requireRole } from "../middleware/auth.js";
+import { clearSessionCookie, requireRole } from "../middleware/auth.js";
 
 function sha256Hex(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
@@ -2545,5 +2545,35 @@ export async function registerClientRoutes(app: FastifyInstance) {
       sex: updated.sex,
       tokens: updated.theme_color_hex ? deriveBrandTokens(updated.theme_color_hex) : null,
     });
+  });
+
+  // ============================================================
+  // 8. SELF-SERVICE CLIENT ACCOUNT DELETION (App Store Guideline 5.1.1(v))
+  // ============================================================
+  app.delete("/api/client/account", clientOnly, async (req, reply) => {
+    const parsed = z.object({ confirm: z.literal("DELETE") }).safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Please confirm deletion by typing "DELETE".' });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+
+    const deleted = await withRlsTx({ role: "platform_admin" }, async (db) => {
+      const res = await db.query<{ id: string }>(
+        `DELETE FROM users
+         WHERE id = $1 AND trainer_id = $2 AND role = 'client'
+         RETURNING id`,
+        [clientId, trainerId]
+      );
+      return Boolean(res.rows[0]);
+    });
+
+    if (!deleted) {
+      return reply.code(404).send({ error: "Account not found" });
+    }
+
+    clearSessionCookie(reply);
+    return reply.send({ deleted: true });
   });
 }
