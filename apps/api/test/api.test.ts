@@ -1780,4 +1780,52 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(meAfter.json().user, null);
   });
+
+  it("delivers trainer coach notes to client Home dashboard despite users RLS", async () => {
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    const rawT = trainerLogin.headers["set-cookie"];
+    const trainerCookie = (Array.isArray(rawT) ? rawT[0] : String(rawT ?? "")).split(";")[0];
+
+    const clientsRes = await app.inject({
+      method: "GET",
+      url: "/api/trainer/clients",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const ivy = clientsRes.json().clients.find((c: { email: string }) => c.email === "ivy.chen@gmail.com");
+    assert.ok(ivy?.id);
+
+    const uniqueMsg = `Great progress this week! (${Date.now()})`;
+    const postNote = await app.inject({
+      method: "POST",
+      url: `/api/trainer/clients/${ivy.id}/notes`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { title: "Weekly Focus", body: uniqueMsg, isPinned: true },
+    });
+    assert.equal(postNote.statusCode, 201);
+
+    const clientLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    const rawC = clientLogin.headers["set-cookie"];
+    const clientCookie = (Array.isArray(rawC) ? rawC[0] : String(rawC ?? "")).split(";")[0];
+
+    const homeRes = await app.inject({
+      method: "GET",
+      url: "/api/client/home",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(homeRes.statusCode, 200);
+    const notes = homeRes.json().notes as Array<{ body: string; coach_name: string }>;
+    const matched = notes.find((n) => n.body === uniqueMsg);
+    assert.ok(matched, "Coach note should appear on client /api/client/home");
+    assert.equal(matched.coach_name, "Coach Marcus");
+  });
 });

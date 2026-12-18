@@ -34,6 +34,7 @@ interface HomeResponse {
     id: string;
     title: string | null;
     body: string;
+    is_pinned?: boolean;
     coach_name: string;
     created_at: string;
   }>;
@@ -254,23 +255,52 @@ export function ClientHomePage() {
 
         {/* Coach Notes Card */}
         <article className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
-              <Icon name="sticky_note_2" size={20} />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary shrink-0">
+                <Icon name="sticky_note_2" size={20} />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold">Coach Notes</h2>
+                {data?.notes[0] && (
+                  <p className="text-xs text-on-surface-secondary">
+                    Latest from {data.notes[0].coach_name}
+                  </p>
+                )}
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-semibold">Notes</h2>
-              {data?.notes[0] && (
-                <p className="text-xs text-on-surface-secondary">
-                  {data.notes[0].coach_name} · {new Date(data.notes[0].created_at).toLocaleDateString()}
-                </p>
-              )}
-            </div>
+            {(data?.notes.length ?? 0) > 0 && (
+              <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-medium text-on-surface-secondary tabular-nums">
+                {data!.notes.length}
+              </span>
+            )}
           </div>
           {data?.notes.length ? (
-            <p className="text-sm text-on-surface-secondary leading-relaxed">
-              {data.notes[0].body}
-            </p>
+            <div className="flex flex-col gap-2.5">
+              {data.notes.map((note) => (
+                <div
+                  key={note.id}
+                  className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-3.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {note.is_pinned && (
+                        <Icon name="push_pin" size={14} className="text-primary shrink-0" />
+                      )}
+                      <span className="text-xs font-semibold text-on-surface truncate">
+                        {note.title || note.coach_name}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-on-surface-muted tabular-nums shrink-0">
+                      {new Date(note.created_at).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="text-sm text-on-surface-secondary leading-relaxed whitespace-pre-line">
+                    {note.body}
+                  </p>
+                </div>
+              ))}
+            </div>
           ) : (
             <p className="text-sm text-on-surface-muted text-center py-3">
               Your coach hasn&apos;t added any notes yet. You&apos;ll see them here once they do!

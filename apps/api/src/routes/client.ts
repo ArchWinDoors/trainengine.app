@@ -61,43 +61,48 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const clientId = req.authUser!.id;
 
     const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
-      const [habits, checkins, resources, notes] = await Promise.all([
-        db.query(
-          `SELECT h.id, h.title, h.icon_key, h.target_value, h.unit,
-                  COALESCE(hl.value, 0) AS logged_value,
-                  COALESCE(hl.completed, FALSE) AS completed
-           FROM client_habits h
-           LEFT JOIN habit_logs hl ON hl.habit_id = h.id AND hl.logged_date = CURRENT_DATE
-           WHERE h.client_id = $1 AND h.is_active = TRUE
-           ORDER BY h.created_at ASC`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT a.id AS assignment_id, ct.id AS template_id, ct.title, ct.banner_image_url,
-                  jsonb_array_length(ct.questions) AS question_count,
-                  a.next_due_date,
-                  EXISTS (
-                    SELECT 1 FROM checkin_submissions cs
-                    WHERE cs.template_id = ct.id AND cs.client_id = $1 AND cs.submitted_date = CURRENT_DATE
-                  ) AS completed_today
-           FROM client_checkin_assignments a
-           JOIN checkin_templates ct ON ct.id = a.template_id
-           WHERE a.client_id = $1 AND a.is_active = TRUE`,
-          [clientId]
-        ),
-        db.query<{ bucket: string; count: number }>(
-          `SELECT bucket, COUNT(*)::int AS count FROM resources GROUP BY bucket`
-        ),
-        db.query(
-          `SELECT cn.id, cn.title, cn.body, cn.is_pinned, cn.read_at, cn.created_at, u.full_name AS coach_name
-           FROM coach_notes cn
-           JOIN users u ON u.id = cn.author_id
-           WHERE cn.client_id = $1
-           ORDER BY cn.is_pinned DESC, cn.created_at DESC
-           LIMIT 5`,
-          [clientId]
-        ),
-      ]);
+      const habits = await db.query(
+        `SELECT h.id, h.title, h.icon_key, h.target_value, h.unit,
+                COALESCE(hl.value, 0) AS logged_value,
+                COALESCE(hl.completed, FALSE) AS completed
+         FROM client_habits h
+         LEFT JOIN habit_logs hl ON hl.habit_id = h.id AND hl.logged_date = CURRENT_DATE
+         WHERE h.client_id = $1 AND h.is_active = TRUE
+         ORDER BY h.created_at ASC`,
+        [clientId]
+      );
+      const checkins = await db.query(
+        `SELECT a.id AS assignment_id, ct.id AS template_id, ct.title, ct.banner_image_url,
+                jsonb_array_length(ct.questions) AS question_count,
+                a.next_due_date,
+                EXISTS (
+                  SELECT 1 FROM checkin_submissions cs
+                  WHERE cs.template_id = ct.id AND cs.client_id = $1 AND cs.submitted_date = CURRENT_DATE
+                ) AS completed_today
+         FROM client_checkin_assignments a
+         JOIN checkin_templates ct ON ct.id = a.template_id
+         WHERE a.client_id = $1 AND a.is_active = TRUE`,
+        [clientId]
+      );
+      const resources = await db.query<{ bucket: string; count: number }>(
+        `SELECT bucket, COUNT(*)::int AS count FROM resources GROUP BY bucket`
+      );
+      const notes = await db.query<{
+        id: string;
+        title: string | null;
+        body: string;
+        is_pinned: boolean;
+        read_at: string | null;
+        created_at: string;
+        author_id: string;
+      }>(
+        `SELECT cn.id, cn.title, cn.body, cn.is_pinned, cn.read_at, cn.created_at, cn.author_id
+         FROM coach_notes cn
+         WHERE cn.client_id = $1
+         ORDER BY cn.is_pinned DESC, cn.created_at DESC
+         LIMIT 5`,
+        [clientId]
+      );
 
       const schedRes = await db.query<{
         program_current_week: number;
@@ -160,7 +165,27 @@ export async function registerClientRoutes(app: FastifyInstance) {
       };
     });
 
-    return reply.send(data);
+    // Resolve coach display names for notes (client RLS restricts users table to own row)
+    const authorIds = Array.from(new Set(data.notes.map((n) => n.author_id).filter(Boolean)));
+    const authorNames = new Map<string, string>();
+    if (authorIds.length > 0) {
+      await withRlsTx({ role: "auth_system" }, async (db) => {
+        const res = await db.query<{ id: string; full_name: string }>(
+          `SELECT id, full_name FROM users WHERE trainer_id = $1 AND id = ANY($2::uuid[])`,
+          [trainerId, authorIds]
+        );
+        for (const r of res.rows) authorNames.set(r.id, r.full_name);
+      });
+    }
+
+    const fallbackCoachName = req.tenant?.brandName ?? "Your Coach";
+    return reply.send({
+      ...data,
+      notes: data.notes.map(({ author_id, ...rest }) => ({
+        ...rest,
+        coach_name: authorNames.get(author_id) ?? fallbackCoachName,
+      })),
+    });
   });
 
   // ============================================================
