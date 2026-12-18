@@ -21,7 +21,7 @@ import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
-import { sendPasswordResetEmail } from "../lib/email.js";
+import { sendClientInviteEmail, sendPasswordResetEmail } from "../lib/email.js";
 import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
 import {
   ALLOWED_TECHNIQUE_VIDEO_MIME,
@@ -146,9 +146,20 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       (typeof fwdProto === "string" && fwdProto.split(",")[0].trim().toLowerCase() === "https");
     const proto = isHttps ? "https" : "http";
     const host = req.tenant?.hostname ?? config.PLATFORM_DOMAIN;
+    const inviteUrl = `${proto}://${host}/invite/${rawToken}`;
+
+    const mailRes = await sendClientInviteEmail({
+      to: invite.email,
+      recipientName: invite.full_name,
+      brandName: req.tenant?.brandName ?? "TrainEngine",
+      primaryColorHex: req.tenant?.tokens.primary ?? "#34D399",
+      inviteUrl,
+    });
+
     return reply.code(201).send({
       invite,
-      inviteUrl: `${proto}://${host}/invite/${rawToken}`,
+      inviteUrl,
+      emailed: mailRes.sent,
     });
   });
 

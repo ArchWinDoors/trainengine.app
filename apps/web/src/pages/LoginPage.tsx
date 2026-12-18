@@ -36,6 +36,46 @@ export function LoginPage() {
   const [forgotSubmitting, setForgotSubmitting] = useState(false);
   const [oauthOpening, setOauthOpening] = useState<"google" | "apple" | null>(null);
 
+  // Invite metadata lookup when visiting /invite/:token
+  const [inviteMeta, setInviteMeta] = useState<{ email: string; full_name: string | null } | null>(null);
+  const [inviteChecking, setInviteChecking] = useState(Boolean(inviteToken));
+  const [inviteInvalid, setInviteInvalid] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!inviteToken) {
+      setInviteMeta(null);
+      setInviteChecking(false);
+      setInviteInvalid(null);
+      return;
+    }
+    let active = true;
+    setInviteChecking(true);
+    setInviteInvalid(null);
+    apiFetch<{ invite: { email: string; full_name: string | null } }>(`/api/auth/invite/${inviteToken}`)
+      .then((res) => {
+        if (!active) return;
+        setInviteMeta(res.invite);
+        if (res.invite.full_name && !fullName) {
+          setFullName(res.invite.full_name);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setInviteMeta(null);
+        setInviteInvalid(
+          err instanceof ApiError
+            ? `${err.message}. Check that the full link wasn't cut off, or ask your coach for a fresh invite.`
+            : "This invite link is invalid or has expired."
+        );
+      })
+      .finally(() => {
+        if (active) setInviteChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inviteToken]);
+
   // Sync ?error= query changes (e.g. returning from native OAuth callback with an error)
   useEffect(() => {
     const qErr = searchParams.get("error");
@@ -43,12 +83,13 @@ export function LoginPage() {
   }, [searchParams]);
 
   // If user becomes authenticated (e.g. native Google/Apple OAuth deep-link callback), navigate straight in
+  // (Skip redirect when explicitly visiting /invite/:token so a trainer testing an invite link isn't bounced away)
   useEffect(() => {
-    if (!user) return;
+    if (!user || inviteToken) return;
     if (user.role === "platform_admin") navigate("/platform", { replace: true });
     else if (user.role === "trainer") navigate("/admin", { replace: true });
     else navigate("/app", { replace: true });
-  }, [user, navigate]);
+  }, [user, inviteToken, navigate]);
 
   // Native iOS/Android Studio Finder state
   const [studioInput, setStudioInput] = useState("");
@@ -411,11 +452,39 @@ export function LoginPage() {
           <p className="text-sm text-on-surface-secondary">
             {forgotMode
               ? "Enter your account email and we'll send you a link to set a new password. Also works if you originally signed up with Google or Apple."
-              : isPlatform
-                ? "Manage personal trainers, domains, and platform maintenance."
-                : "Sign in to view your training plan, workouts, and daily habits."}
+              : inviteToken && inviteMeta
+                ? `Activate your client account for ${inviteMeta.email}.`
+                : isPlatform
+                  ? "Manage personal trainers, domains, and platform maintenance."
+                  : "Sign in to view your training plan, workouts, and daily habits."}
           </p>
         </div>
+
+        {inviteToken && user && !inviteInvalid && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-primary-tint/50 border border-primary-border text-xs text-on-surface-secondary leading-relaxed">
+            Currently signed in as <strong className="text-on-surface">{user.email}</strong>. Activating this invite will switch this browser to the invited client account.
+          </div>
+        )}
+
+        {inviteToken && inviteChecking ? (
+          <div className="py-6 text-center text-sm text-on-surface-muted">Verifying invitation link…</div>
+        ) : inviteToken && inviteInvalid ? (
+          <div className="flex flex-col gap-3">
+            <div
+              role="alert"
+              className="px-3.5 py-3 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm leading-relaxed"
+            >
+              {inviteInvalid}
+            </div>
+            <Link
+              to="/login"
+              className="w-full h-11 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold inline-flex items-center justify-center text-on-surface"
+            >
+              Go to Sign In
+            </Link>
+          </div>
+        ) : (
+        <>
 
         {/* OAuth Buttons on Trainer White-Label Domains */}
         {!isPlatform && !forgotMode && (
@@ -595,6 +664,8 @@ export function LoginPage() {
             {submitting ? "Signing in…" : inviteToken ? "Activate Account" : "Sign In"}
           </button>
         </form>
+        )}
+        </>
         )}
 
         {/* Dev-Only Quick Host Switcher & Demo Credentials */}

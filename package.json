@@ -18,7 +18,10 @@
     "db:copy-workout": "npm --workspace=@trainengine/api run db:copy-workout",
     "ai:generate-demos": "npm --workspace=@trainengine/api run ai:generate-demos",
     "mobile:sync": "npm --workspace=@trainengine/shared run build && npm --workspace=@trainengine/web run mobile:sync",
+    "mobile:sync:android": "npm --workspace=@trainengine/shared run build && npm --workspace=@trainengine/web run mobile:sync:android",
+    "mobile:sync:all": "npm --workspace=@trainengine/shared run build && npm --workspace=@trainengine/web run mobile:sync:all",
     "mobile:open:ios": "npm --workspace=@trainengine/web run mobile:open:ios",
+    "mobile:open:android": "npm --workspace=@trainengine/web run mobile:open:android",
     "test:api": "npm --workspace=@trainengine/api run test"
   },
   "engines": {

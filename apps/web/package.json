@@ -9,7 +9,10 @@
     "preview": "vite preview --port 4173",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "mobile:sync": "npm run build && npx cap sync ios",
-    "mobile:open:ios": "npx cap open ios"
+    "mobile:sync:android": "npm run build && npx cap sync android",
+    "mobile:sync:all": "npm run build && npx cap sync",
+    "mobile:open:ios": "npx cap open ios",
+    "mobile:open:android": "npx cap open android"
   },
   "dependencies": {
     "@capacitor/app": "^8.1.2",
@@ -26,6 +29,7 @@
     "react-router-dom": "^7.4.0"
   },
   "devDependencies": {
+    "@capacitor/android": "8.7.1",
     "@capacitor/cli": "^8.7.1",
     "@capacitor/ios": "^8.7.1",
     "@tailwindcss/vite": "^4.0.15",

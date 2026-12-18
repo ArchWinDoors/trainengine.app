@@ -33,6 +33,8 @@ export function TrainerClientsPage() {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [createdEmailed, setCreatedEmailed] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; fullName: string; email: string } | null>(null);
 
   const { data } = useQuery({
@@ -59,13 +61,19 @@ export function TrainerClientsPage() {
   });
 
   const inviteMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<{ inviteUrl: string }>("/api/trainer/clients/invite", {
+    mutationFn: (override?: { email: string; fullName?: string | null }) =>
+      apiFetch<{ inviteUrl: string; emailed?: boolean }>("/api/trainer/clients/invite", {
         method: "POST",
-        body: JSON.stringify({ email, fullName: fullName || undefined }),
+        body: JSON.stringify({
+          email: override ? override.email : email,
+          fullName: (override ? override.fullName : fullName) || undefined,
+        }),
       }),
     onSuccess: (res) => {
       setCreatedUrl(res.inviteUrl);
+      setCreatedEmailed(Boolean(res.emailed));
+      setCopiedInvite(false);
+      setInviteOpen(true);
       setEmail("");
       setFullName("");
       qc.invalidateQueries({ queryKey: ["trainer-clients"] });
@@ -202,28 +210,77 @@ export function TrainerClientsPage() {
         </table>
       </div>
 
+      {(data?.pendingInvites?.length ?? 0) > 0 && (
+        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">Pending Invitations</h2>
+              <p className="text-xs text-on-surface-muted">
+                Clients who haven&apos;t activated their account yet
+              </p>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold tabular-nums text-on-surface-secondary">
+              {data!.pendingInvites.length}
+            </span>
+          </div>
+          <div className="divide-y divide-outline-subtle">
+            {data!.pendingInvites.map((inv) => (
+              <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate">{inv.full_name || inv.email}</div>
+                  <div className="text-xs text-on-surface-secondary truncate">
+                    {inv.email} · Expires {new Date(inv.expires_at).toLocaleDateString()}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={inviteMutation.isPending}
+                  onClick={() => inviteMutation.mutate({ email: inv.email, fullName: inv.full_name })}
+                  className="h-8 px-3.5 rounded-full bg-primary-tint border border-primary-border text-primary hover:bg-primary hover:text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                >
+                  <Icon name="send" size={14} />
+                  <span>Resend / New Link</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <ModalDialog open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite New Client">
         {createdUrl ? (
           <div className="flex flex-col gap-4">
             <div className="p-4 rounded-2xl bg-success-tint border border-success/30 text-success text-sm">
-              Branded invite link generated! Share this link with your client to onboard via Email or Google/Apple OAuth:
+              {createdEmailed
+                ? "Branded invite emailed to your client! You can also copy the full invite link below:"
+                : "Branded invite link generated! Use the button below to copy the full link for your client:"}
             </div>
-            <div className="p-3 rounded-xl bg-surface-input border border-outline-subtle font-mono text-xs break-all select-all">
-              {createdUrl}
-            </div>
+            <input
+              readOnly
+              value={createdUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full min-w-0 h-11 px-3 rounded-xl bg-surface-input border border-outline-subtle font-mono text-xs text-on-surface"
+            />
             <button
               type="button"
-              onClick={() => navigator.clipboard.writeText(createdUrl)}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(createdUrl);
+                  setCopiedInvite(true);
+                } catch {
+                  // Ignore clipboard errors
+                }
+              }}
               className="h-11 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer"
             >
-              Copy Invite Link
+              {copiedInvite ? "Copied Full Link!" : "Copy Invite Link"}
             </button>
           </div>
         ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              inviteMutation.mutate();
+              inviteMutation.mutate(undefined);
             }}
             className="flex flex-col gap-3.5"
           >
