@@ -719,7 +719,7 @@ export function ClientProfilePage() {
                 style={{ height: `${Math.max(8, Math.round((s.steps / maxSteps) * 100))}%` }}
               />
               <span className="text-[10px] text-on-surface-muted tabular-nums">
-                {s.logged_date.slice(5)}
+                {String(s.logged_date).slice(5, 10)}
               </span>
             </div>
           ))}
