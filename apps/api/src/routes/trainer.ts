@@ -12,7 +12,6 @@ import {
   UpsertTrainerExerciseOverrideSchema,
   UpsertWorkoutSchemaSchema,
 } from "@trainengine/shared";
-import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -21,6 +20,7 @@ import { config } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
+import { verifyCustomDomain } from "../lib/domainVerify.js";
 import { sendClientInviteEmail, sendPasswordResetEmail } from "../lib/email.js";
 import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
 import {
@@ -1861,29 +1861,29 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
     if (!domainRow) return reply.code(404).send({ error: "Domain not found" });
 
-    let verified = false;
-    let foundRecords: string[] = [];
-    try {
-      foundRecords = await dns.resolveCname(domainRow.hostname);
-      verified = foundRecords.some((r) => r.toLowerCase().replace(/\.$/, "") === expectedTarget);
-    } catch {
-      verified = false;
-    }
+    const result = await verifyCustomDomain(domainRow.hostname, expectedTarget, trainerId);
+    const { verified, sslActive, foundRecords, method } = result;
+    const nextStatus = sslActive ? "ssl_active" : verified ? "verified" : "pending";
 
     const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const res = await db.query(
         `UPDATE trainer_domains
-         SET verification_status = $2,
-             verified_at = CASE WHEN $2 = 'verified' THEN now() ELSE verified_at END
+         SET verification_status = CASE
+               WHEN $2 = 'ssl_active' THEN 'ssl_active'
+               WHEN $2 = 'verified' AND verification_status <> 'ssl_active' THEN 'verified'
+               WHEN $2 = 'pending' THEN 'pending'
+               ELSE verification_status
+             END,
+             verified_at = CASE WHEN $4 THEN now() ELSE verified_at END
          WHERE id = $1 AND trainer_id = $3
          RETURNING *`,
-        [domainRow.id, verified ? "verified" : "pending", trainerId]
+        [domainRow.id, nextStatus, trainerId, verified]
       );
       return res.rows[0];
     });
 
     if (verified) invalidateTenantCache(domainRow.hostname);
-    return reply.send({ domain: updated, verified, expectedTarget, foundRecords });
+    return reply.send({ domain: updated, verified, sslActive, method, expectedTarget, foundRecords });
   });
 
   // ============================================================

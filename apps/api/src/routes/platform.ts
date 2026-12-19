@@ -12,12 +12,12 @@ import {
   UpdateTrainerByPlatformSchema,
 } from "@trainengine/shared";
 import { execFile } from "node:child_process";
-import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { FastifyInstance } from "fastify";
+import { verifyCustomDomain } from "../lib/domainVerify.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -596,28 +596,27 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
       });
       if (!domainRow) return reply.code(404).send({ error: "Domain not found" });
 
-      let verified = false;
-      let foundRecords: string[] = [];
-      try {
-        foundRecords = await dns.resolveCname(domainRow.hostname);
-        verified = foundRecords.some((r) => r.toLowerCase().replace(/\.$/, "") === expectedTarget);
-      } catch {
-        verified = false;
-      }
+      const result = await verifyCustomDomain(domainRow.hostname, expectedTarget, req.params.id);
+      const { verified, sslActive, foundRecords, method } = result;
+      const nextStatus = sslActive ? "ssl_active" : verified ? "verified" : null;
 
       const updated = await withRlsTx({ role: "platform_admin" }, async (db) => {
         const res = await db.query(
           `UPDATE trainer_domains
-           SET verification_status = CASE WHEN $2 THEN 'verified' ELSE verification_status END,
-               verified_at = CASE WHEN $2 THEN now() ELSE verified_at END
+           SET verification_status = CASE
+                 WHEN $2 = 'ssl_active' THEN 'ssl_active'
+                 WHEN $2 = 'verified' AND verification_status <> 'ssl_active' THEN 'verified'
+                 ELSE verification_status
+               END,
+               verified_at = CASE WHEN $3 THEN now() ELSE verified_at END
            WHERE id = $1
            RETURNING id, hostname, domain_type AS "domainType", verification_status AS "verificationStatus", is_primary AS "isPrimary"`,
-          [domainRow.id, verified]
+          [domainRow.id, nextStatus, verified]
         );
         return res.rows[0];
       });
       if (verified) invalidateTenantCache(domainRow.hostname);
-      return reply.send({ domain: updated, verified, expectedTarget, foundRecords });
+      return reply.send({ domain: updated, verified, sslActive, method, expectedTarget, foundRecords });
     }
   );
 
