@@ -339,6 +339,7 @@ export const UpsertWorkoutSchemaSchema = z.object({
   heroImageUrl: z.string().trim().max(500).nullable().optional(),
   workoutNotes: z.string().trim().max(4000).nullable().optional(),
   isTemplate: z.boolean().default(true),
+  isStarter: z.boolean().optional().default(false),
   sections: z.array(WorkoutSchemaSectionInputSchema).default([]),
 });
 

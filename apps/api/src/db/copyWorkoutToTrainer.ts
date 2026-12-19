@@ -15,14 +15,22 @@ function normalizeTitle(s: string): string {
 }
 
 async function run() {
-  const fromQuery = parseArg("from", "knightfall");
-  const toQuery = parseArg("to", "jb");
-  const workoutQuery = parseArg("workout", "Session 1 — Push");
-  const assignQuery = parseArg("assign", "James");
+  const fromQuery = parseArg("from", "");
+  const toQuery = parseArg("to", "");
+  const workoutQuery = parseArg("workout", "");
+  const assignQuery = parseArg("assign", "");
   const forceNew = process.argv.includes("--force-new");
+  const isWildcardAssign = assignQuery === "*" || assignQuery.toLowerCase() === "all";
+  const markAsStarter = process.argv.includes("--starter") || isWildcardAssign;
+
+  if (!fromQuery || !toQuery || !workoutQuery) {
+    throw new Error(
+      'Missing required arguments. Usage:\n  npm run db:copy-workout -- --from=<source-slug> --to=<target-slug> --workout="<title>" [--assign="<client-or-*>"] [--starter]'
+    );
+  }
 
   console.log(
-    `[copy-workout] Source trainer="${fromQuery}" -> Target trainer="${toQuery}" | Workout="${workoutQuery}" | Assign="${assignQuery || "(none)"}"`
+    `[copy-workout] Source trainer="${fromQuery}" -> Target trainer="${toQuery}" | Workout="${workoutQuery}" | Assign="${assignQuery || "(none)"}" | Starter=${markAsStarter}`
   );
 
   await withRlsTx({ role: "platform_admin" }, async (db) => {
@@ -277,7 +285,18 @@ async function run() {
       );
     }
 
-    // 3. Assign to client if --assign was provided
+    // 3. If --starter or --assign="*" was requested, mark the plan as a Starter Plan so ALL future signups auto-receive it
+    if (markAsStarter) {
+      await db.query(
+        `UPDATE workout_schemas SET is_starter = TRUE, updated_at = now() WHERE id = $1`,
+        [targetSchemaId]
+      );
+      console.log(
+        `[copy-workout] Marked "${sourceSchema.title}" as a Starter Plan on ${targetTrainer.slug} — every new client signup will receive it automatically!`
+      );
+    }
+
+    // 4. Assign to existing client(s) if --assign was provided
     if (assignQuery) {
       const clientsRes = await db.query<{ id: string; full_name: string; email: string }>(
         `SELECT id, full_name, email
@@ -286,53 +305,84 @@ async function run() {
          ORDER BY created_at ASC`,
         [targetTrainer.id]
       );
-      const qLower = assignQuery.toLowerCase();
-      const targetClient =
-        clientsRes.rows.find((c) => c.email.toLowerCase() === qLower) ??
-        clientsRes.rows.find((c) => c.full_name.toLowerCase() === qLower) ??
-        clientsRes.rows.find(
-          (c) => c.full_name.toLowerCase().includes(qLower) || c.email.toLowerCase().includes(qLower)
-        );
 
-      if (!targetClient) {
-        throw new Error(
-          `Client "${assignQuery}" not found under ${targetTrainer.slug}. Active clients: ${
-            clientsRes.rows.map((c) => `${c.full_name} <${c.email}>`).join(", ") || "(none)"
-          }`
-        );
+      let targetClients: Array<{ id: string; full_name: string; email: string }> = [];
+      if (isWildcardAssign) {
+        targetClients = clientsRes.rows;
+        if (targetClients.length === 0) {
+          console.log(
+            `[copy-workout] No existing clients under ${targetTrainer.slug} yet — future signups will receive "${sourceSchema.title}" automatically.`
+          );
+        }
+      } else {
+        const qLower = assignQuery.toLowerCase();
+        const found =
+          clientsRes.rows.find((c) => c.email.toLowerCase() === qLower) ??
+          clientsRes.rows.find((c) => c.full_name.toLowerCase() === qLower) ??
+          clientsRes.rows.find(
+            (c) => c.full_name.toLowerCase().includes(qLower) || c.email.toLowerCase().includes(qLower)
+          );
+
+        if (!found) {
+          throw new Error(
+            `Client "${assignQuery}" not found under ${targetTrainer.slug}. Active clients: ${
+              clientsRes.rows.map((c) => `${c.full_name} <${c.email}>`).join(", ") || "(none)"
+            }`
+          );
+        }
+        targetClients = [found];
       }
 
-      const existingAssign = await db.query<{ id: string; is_active: boolean }>(
-        `SELECT id, is_active
-         FROM client_workout_assignments
-         WHERE trainer_id = $1 AND client_id = $2 AND schema_id = $3
-         LIMIT 1`,
-        [targetTrainer.id, targetClient.id, targetSchemaId]
-      );
+      let newlyAssigned = 0;
+      let alreadyAssigned = 0;
 
-      if (existingAssign.rows[0]) {
-        if (!existingAssign.rows[0].is_active) {
-          await db.query(`UPDATE client_workout_assignments SET is_active = TRUE WHERE id = $1`, [
-            existingAssign.rows[0].id,
-          ]);
-        }
-        console.log(
-          `[copy-workout] "${sourceSchema.title}" is already assigned to ${targetClient.full_name} (${targetClient.email}) under ${targetTrainer.slug}.`
-        );
-      } else {
-        const maxOrderRes = await db.query<{ next_order: number }>(
-          `SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
+      for (const targetClient of targetClients) {
+        const existingAssign = await db.query<{ id: string; is_active: boolean }>(
+          `SELECT id, is_active
            FROM client_workout_assignments
-           WHERE trainer_id = $1 AND client_id = $2 AND is_active = TRUE`,
-          [targetTrainer.id, targetClient.id]
+           WHERE trainer_id = $1 AND client_id = $2 AND schema_id = $3
+           LIMIT 1`,
+          [targetTrainer.id, targetClient.id, targetSchemaId]
         );
-        await db.query(
-          `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, sort_order, is_active)
-           VALUES ($1, $2, $3, $4, TRUE)`,
-          [targetTrainer.id, targetClient.id, targetSchemaId, maxOrderRes.rows[0].next_order]
-        );
+
+        if (existingAssign.rows[0]) {
+          if (!existingAssign.rows[0].is_active) {
+            await db.query(`UPDATE client_workout_assignments SET is_active = TRUE WHERE id = $1`, [
+              existingAssign.rows[0].id,
+            ]);
+            newlyAssigned += 1;
+          } else {
+            alreadyAssigned += 1;
+          }
+          if (!isWildcardAssign) {
+            console.log(
+              `[copy-workout] "${sourceSchema.title}" is already assigned to ${targetClient.full_name} (${targetClient.email}) under ${targetTrainer.slug}.`
+            );
+          }
+        } else {
+          const maxOrderRes = await db.query<{ next_order: number }>(
+            `SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
+             FROM client_workout_assignments
+             WHERE trainer_id = $1 AND client_id = $2 AND is_active = TRUE`,
+            [targetTrainer.id, targetClient.id]
+          );
+          await db.query(
+            `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, sort_order, is_active)
+             VALUES ($1, $2, $3, $4, TRUE)`,
+            [targetTrainer.id, targetClient.id, targetSchemaId, maxOrderRes.rows[0].next_order]
+          );
+          newlyAssigned += 1;
+          if (!isWildcardAssign) {
+            console.log(
+              `[copy-workout] Assigned "${sourceSchema.title}" to ${targetClient.full_name} (${targetClient.email}) under ${targetTrainer.slug}!`
+            );
+          }
+        }
+      }
+
+      if (isWildcardAssign && targetClients.length > 0) {
         console.log(
-          `[copy-workout] Assigned "${sourceSchema.title}" to ${targetClient.full_name} (${targetClient.email}) under ${targetTrainer.slug}!`
+          `[copy-workout] Wildcard assign complete for ${targetTrainer.slug}: ${newlyAssigned} newly assigned, ${alreadyAssigned} already assigned (${targetClients.length} total active clients).`
         );
       }
     }

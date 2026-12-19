@@ -909,10 +909,10 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
 
     const schemaId = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const sRes = await db.query<{ id: string }>(
-        `INSERT INTO workout_schemas (trainer_id, title, hero_image_url, workout_notes, is_template)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO workout_schemas (trainer_id, title, hero_image_url, workout_notes, is_template, is_starter)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id`,
-        [trainerId, d.title, d.heroImageUrl ?? null, d.workoutNotes ?? null, d.isTemplate]
+        [trainerId, d.title, d.heroImageUrl ?? null, d.workoutNotes ?? null, d.isTemplate, Boolean(d.isStarter)]
       );
       const id = sRes.rows[0].id;
 
@@ -1017,6 +1017,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         heroImageUrl: sRes.rows[0].hero_image_url,
         workoutNotes: sRes.rows[0].workout_notes,
         isTemplate: sRes.rows[0].is_template,
+        isStarter: Boolean(sRes.rows[0].is_starter),
         sections,
       };
     });
@@ -1052,10 +1053,19 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
              hero_image_url = $3,
              workout_notes = $4,
              is_template = $5,
+             is_starter = $6,
              updated_at = now()
-         WHERE id = $1 AND trainer_id = $6
+         WHERE id = $1 AND trainer_id = $7
          RETURNING id`,
-        [req.params.id, d.title, d.heroImageUrl ?? null, d.workoutNotes ?? null, d.isTemplate, trainerId]
+        [
+          req.params.id,
+          d.title,
+          d.heroImageUrl ?? null,
+          d.workoutNotes ?? null,
+          d.isTemplate,
+          Boolean(d.isStarter),
+          trainerId,
+        ]
       );
       if (sRes.rowCount === 0) return null;
 

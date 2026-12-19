@@ -22,6 +22,7 @@ import {
   verifyStatePayload,
 } from "../lib/crypto.js";
 import { sendPasswordResetEmail } from "../lib/email.js";
+import { assignStarterWorkoutsToClient } from "../lib/starterWorkouts.js";
 import {
   clearSessionCookie,
   extractSessionToken,
@@ -190,6 +191,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return user;
       });
 
+      await assignStarterWorkoutsToClient(req.tenant.trainerId, created.id);
       const sessionToken = await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
       return reply.code(201).send({
         user: {
@@ -281,6 +283,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: "Invite not found or expired" });
     }
 
+    await assignStarterWorkoutsToClient(req.tenant.trainerId, created.id);
     const sessionToken = await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
     return reply.code(201).send({
       user: {
@@ -794,6 +797,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         [payload.trainerId, provider, providerUserId]
       );
       let userId = linked.rows[0]?.user_id;
+      let isNewClient = false;
 
       // 2. Otherwise match existing user by email
       if (!userId && email) {
@@ -835,6 +839,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         if (inviteId) {
           await db.query(`UPDATE client_invites SET accepted_at = now() WHERE id = $1`, [inviteId]);
         }
+        isNewClient = true;
       }
 
       await db.query(
@@ -849,8 +854,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
          VALUES ($1, $2, $3, $4, now() + interval '60 seconds')`,
         [exchangeCode, userId, payload.trainerId, payload.returnHost]
       );
-      return { userId };
+      return { userId, isNewClient };
     });
+
+    if (typeof resolvedUser === "object" && resolvedUser?.isNewClient && payload.trainerId) {
+      await assignStarterWorkoutsToClient(payload.trainerId, resolvedUser.userId);
+    }
 
     const proto = getPublicProtocol(req);
     if (resolvedUser === "INVITE_REQUIRED") {

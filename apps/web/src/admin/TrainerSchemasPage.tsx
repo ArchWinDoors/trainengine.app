@@ -19,6 +19,7 @@ interface LibraryExercise {
 interface SavedSchemaSummary {
   id: string;
   title: string;
+  is_starter?: boolean;
   exercise_count: number;
   assigned_clients: number;
   assigned_client_list?: Array<{ id: string; fullName: string }>;
@@ -123,6 +124,7 @@ interface SchemaDetailResponse {
     title: string;
     workoutNotes: string | null;
     isTemplate: boolean;
+    isStarter?: boolean;
     sections: Array<{
       id: string;
       title: string;
@@ -178,6 +180,7 @@ export function TrainerSchemasPage() {
   const [loadingSchemaId, setLoadingSchemaId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
+  const [isStarter, setIsStarter] = useState(false);
   const [sections, setSections] = useState<DraftSection[]>(() => [makeDefaultSection("Workout")]);
   const [activeSectionIdx, setActiveSectionIdx] = useState(0);
   const [savedPlansMinimized, setSavedPlansMinimized] = useState(false);
@@ -256,6 +259,7 @@ export function TrainerSchemasPage() {
     setEditingId(null);
     setTitle("");
     setNotes("");
+    setIsStarter(false);
     setSections([makeDefaultSection("Workout")]);
     setActiveSectionIdx(0);
     setCollapsedExKeys({});
@@ -289,6 +293,7 @@ export function TrainerSchemasPage() {
       setEditingId(s.id);
       setTitle(s.title);
       setNotes(s.workoutNotes ?? "");
+      setIsStarter(Boolean(s.isStarter));
       const loadedSections: DraftSection[] =
         s.sections.length > 0
           ? s.sections.map((sec) => ({
@@ -337,6 +342,7 @@ export function TrainerSchemasPage() {
         title: title.trim(),
         workoutNotes: notes.trim() || null,
         isTemplate: true,
+        isStarter,
         sections: sections.map((sec, sIdx) => ({
           title: sec.title.trim() || `Section ${sIdx + 1}`,
           sectionType: sec.sectionType,
@@ -1014,6 +1020,14 @@ export function TrainerSchemasPage() {
                           >
                             <div className="font-semibold truncate flex items-center gap-1.5">
                               <span className="truncate">{s.title}</span>
+                              {s.is_starter && (
+                                <span
+                                  title="Automatically assigned to every new client on signup"
+                                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold shrink-0"
+                                >
+                                  Starter
+                                </span>
+                              )}
                               {isEditing && (
                                 <span className="px-1.5 py-0.5 rounded bg-primary text-on-primary text-[10px] font-bold shrink-0">
                                   Editing
@@ -1378,6 +1392,22 @@ export function TrainerSchemasPage() {
                 onChange={(e) => setNotes(e.target.value)}
                 className="w-full rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
               />
+            </label>
+            <label className="flex items-start gap-2.5 rounded-xl bg-surface-card-elevated/70 border border-outline-subtle px-3.5 py-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={isStarter}
+                onChange={(e) => setIsStarter(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded accent-primary cursor-pointer shrink-0"
+              />
+              <span className="flex flex-col gap-0.5 text-xs">
+                <span className="font-semibold text-on-surface">
+                  Starter Plan (Auto-assign on client signup)
+                </span>
+                <span className="text-on-surface-muted">
+                  Every new client who registers or accepts an invite in this studio will automatically receive this workout plan.
+                </span>
+              </span>
             </label>
           </div>
 

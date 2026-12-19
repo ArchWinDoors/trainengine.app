@@ -1828,4 +1828,92 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     assert.ok(matched, "Coach note should appear on client /api/client/home");
     assert.equal(matched.coach_name, "Coach Marcus");
   });
+
+  it("auto-assigns Starter Workout Plans to newly self-registered clients", async () => {
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    const rawT = trainerLogin.headers["set-cookie"];
+    const trainerCookie = (Array.isArray(rawT) ? rawT[0] : String(rawT ?? "")).split(";")[0];
+
+    // Ensure self-signup is enabled on Apex for this test
+    await app.inject({
+      method: "PUT",
+      url: "/api/trainer/branding",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: { allowSelfSignup: true },
+    });
+
+    const exRes = await app.inject({
+      method: "GET",
+      url: "/api/trainer/exercises",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const firstExId = exRes.json().exercises[0].id as string;
+
+    // Create a Starter workout plan
+    const starterTitle = `Starter Push Session ${Date.now()}`;
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/trainer/schemas",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      payload: {
+        title: starterTitle,
+        isTemplate: true,
+        isStarter: true,
+        sections: [
+          {
+            title: "Main",
+            sectionType: "regular",
+            exercises: [{ exerciseId: firstExId, prescribedSets: 3, repRangeLabel: "8-10" }],
+          },
+        ],
+      },
+    });
+    assert.equal(createRes.statusCode, 201);
+    const starterSchemaId = createRes.json().id as string;
+    let bearer: string | null = null;
+    try {
+      // Register a brand-new client via public self-signup
+      const regEmail = `starter-test-${Date.now()}@example.com`;
+      const regRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/register",
+        headers: { "x-dev-host": "apex.trainengine.app", "x-trainengine-client": "native" },
+        payload: { fullName: "Starter Tester", email: regEmail, password: "StarterPass123!" },
+      });
+      assert.equal(regRes.statusCode, 201);
+      bearer = regRes.json().sessionToken as string;
+
+      // New client immediately has the starter plan assigned
+      const wkRes = await app.inject({
+        method: "GET",
+        url: "/api/client/workouts",
+        headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${bearer}` },
+      });
+      assert.equal(wkRes.statusCode, 200);
+      const assigned = (wkRes.json().workouts as Array<{ schema_id: string; title: string }>).find(
+        (w) => w.schema_id === starterSchemaId
+      );
+      assert.ok(assigned, "Newly registered client should automatically receive Starter Plan");
+      assert.equal(assigned.title, starterTitle);
+    } finally {
+      if (bearer) {
+        await app.inject({
+          method: "DELETE",
+          url: "/api/client/account",
+          headers: { "x-dev-host": "apex.trainengine.app", authorization: `Bearer ${bearer}` },
+          payload: { confirm: "DELETE" },
+        });
+      }
+      await app.inject({
+        method: "DELETE",
+        url: `/api/trainer/schemas/${starterSchemaId}`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      });
+    }
+  });
 });
