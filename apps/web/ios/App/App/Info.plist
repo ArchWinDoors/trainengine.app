@@ -68,6 +68,10 @@
 	<string>TrainEngine reads your Apple Health steps, body weight, and external workouts so your personal trainer can track your daily activity and progress automatically.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>TrainEngine may optionally save completed training sessions to Apple Health when enabled.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>TrainEngine uses the camera to scan food barcodes and photograph meals for nutrition tracking.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>TrainEngine accesses your photo library when you upload a meal photo or scan a barcode image for nutrition tracking.</string>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleLightContent</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
