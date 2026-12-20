@@ -713,7 +713,7 @@ export function ClientNutritionPage() {
           className="h-11 rounded-2xl bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle px-2.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-on-surface cursor-pointer transition-colors"
         >
           <Icon name="barcode_scanner" size={17} className="text-primary shrink-0" />
-          <span className="truncate">Scan Barcode</span>
+          <span className="truncate">Scan</span>
         </button>
         <button
           type="button"
