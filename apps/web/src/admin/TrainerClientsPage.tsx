@@ -60,6 +60,8 @@ export function TrainerClientsPage() {
 
   // Onboarding form state
   const [onboardingModalOpen, setOnboardingModalOpen] = useState(false);
+  const [obTargetMode, setObTargetMode] = useState<"existing" | "new">("existing");
+  const [obSelectedClientId, setObSelectedClientId] = useState("");
   const [obEmail, setObEmail] = useState("");
   const [obFullName, setObFullName] = useState("");
   const [createdObUrl, setCreatedObUrl] = useState<string | null>(null);
@@ -92,6 +94,7 @@ export function TrainerClientsPage() {
       setCreatedObEmailed(Boolean(res.emailed));
       setCopiedObUrl(false);
       setOnboardingModalOpen(true);
+      setObSelectedClientId("");
       setObEmail("");
       setObFullName("");
       qc.invalidateQueries({ queryKey: ["trainer-onboarding-list"] });
@@ -161,12 +164,16 @@ export function TrainerClientsPage() {
             type="button"
             onClick={() => {
               setCreatedObUrl(null);
+              setObSelectedClientId("");
+              setObEmail("");
+              setObFullName("");
+              setObTargetMode((data?.clients?.length ?? 0) > 0 ? "existing" : "new");
               setOnboardingModalOpen(true);
             }}
             className="h-11 px-4 rounded-full bg-surface-card border border-outline-subtle hover:border-primary hover:text-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
           >
             <Icon name="assignment" size={18} />
-            <span>Send Onboarding Form</span>
+            <span>Onboard Client</span>
           </button>
           <button
             type="button"
@@ -247,6 +254,22 @@ export function TrainerClientsPage() {
                       <span>Open 360°</span>
                       <Icon name="chevron_right" size={16} />
                     </Link>
+                    <button
+                      type="button"
+                      disabled={createOnboardingMutation.isPending}
+                      onClick={() =>
+                        createOnboardingMutation.mutate({
+                          email: c.email,
+                          fullName: c.full_name,
+                          clientId: c.id,
+                        })
+                      }
+                      title={`Send onboarding questionnaire & waiver to ${c.full_name}`}
+                      className="h-8 px-3 rounded-full bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:border-primary hover:text-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Icon name="assignment" size={14} />
+                      <span>Onboard</span>
+                    </button>
                     <button
                       type="button"
                       disabled={toggleStatusMutation.isPending}
@@ -523,7 +546,7 @@ export function TrainerClientsPage() {
       <ModalDialog
         open={onboardingModalOpen}
         onClose={() => setOnboardingModalOpen(false)}
-        title="Send Client Onboarding Form"
+        title="Onboard Client"
       >
         {createdObUrl ? (
           <div className="flex flex-col gap-4">
@@ -557,46 +580,112 @@ export function TrainerClientsPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              createOnboardingMutation.mutate(undefined);
+              if (obTargetMode === "existing") {
+                const chosen = (data?.clients ?? []).find((c) => c.id === obSelectedClientId);
+                if (!chosen) return;
+                createOnboardingMutation.mutate({
+                  email: chosen.email,
+                  fullName: chosen.full_name,
+                  clientId: chosen.id,
+                });
+              } else {
+                createOnboardingMutation.mutate(undefined);
+              }
             }}
             className="flex flex-col gap-3.5"
           >
             <p className="text-xs text-on-surface-secondary leading-relaxed">
-              Send a branded onboarding questionnaire &amp; touch-signable liability waiver to any prospect or existing
-              client. No login required — responses automatically link to their profile.
+              Send a branded onboarding questionnaire &amp; touch-signable liability waiver to an enrolled client or new
+              prospect. No login required — responses link straight to their profile.
             </p>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ob-name" className="text-xs text-on-surface-secondary">
-                Client / Prospect Name
-              </label>
-              <input
-                id="ob-name"
-                value={obFullName}
-                onChange={(e) => setObFullName(e.target.value)}
-                placeholder="Alex Morgan"
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ob-email" className="text-xs text-on-surface-secondary">
-                Email Address *
-              </label>
-              <input
-                id="ob-email"
-                type="email"
-                required
-                value={obEmail}
-                onChange={(e) => setObEmail(e.target.value)}
-                placeholder="alex@example.com"
-                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
-              />
-            </div>
+
+            {(data?.clients?.length ?? 0) > 0 && (
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-input border border-outline-subtle">
+                <button
+                  type="button"
+                  onClick={() => setObTargetMode("existing")}
+                  className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    obTargetMode === "existing"
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  Enrolled Client
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setObTargetMode("new")}
+                  className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    obTargetMode === "new"
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-secondary hover:text-on-surface"
+                  }`}
+                >
+                  New Email / Prospect
+                </button>
+              </div>
+            )}
+
+            {obTargetMode === "existing" && (data?.clients?.length ?? 0) > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ob-existing-client" className="text-xs text-on-surface-secondary">
+                  Select Enrolled Client *
+                </label>
+                <select
+                  id="ob-existing-client"
+                  required
+                  value={obSelectedClientId}
+                  onChange={(e) => setObSelectedClientId(e.target.value)}
+                  className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+                >
+                  <option value="">Choose a client…</option>
+                  {(data?.clients ?? []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name} ({c.email})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="ob-name" className="text-xs text-on-surface-secondary">
+                    Client / Prospect Name
+                  </label>
+                  <input
+                    id="ob-name"
+                    value={obFullName}
+                    onChange={(e) => setObFullName(e.target.value)}
+                    placeholder="Alex Morgan"
+                    className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="ob-email" className="text-xs text-on-surface-secondary">
+                    Email Address *
+                  </label>
+                  <input
+                    id="ob-email"
+                    type="email"
+                    required
+                    value={obEmail}
+                    onChange={(e) => setObEmail(e.target.value)}
+                    placeholder="alex@example.com"
+                    className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+                  />
+                </div>
+              </>
+            )}
+
             <button
               type="submit"
-              disabled={createOnboardingMutation.isPending}
-              className="h-12 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer mt-1"
+              disabled={
+                createOnboardingMutation.isPending ||
+                (obTargetMode === "existing" && (data?.clients?.length ?? 0) > 0 && !obSelectedClientId)
+              }
+              className="h-12 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer mt-1 disabled:opacity-40"
             >
-              {createOnboardingMutation.isPending ? "Sending…" : "Send Onboarding Form"}
+              {createOnboardingMutation.isPending ? "Sending…" : "Onboard Client"}
             </button>
           </form>
         )}

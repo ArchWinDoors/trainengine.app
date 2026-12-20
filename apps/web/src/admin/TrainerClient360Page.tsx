@@ -624,7 +624,7 @@ export function TrainerClient360Page() {
                   className="h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Icon name="send" size={15} />
-                  <span>{sendOnboardingForm.isPending ? "Sending…" : "Send Onboarding Form"}</span>
+                  <span>{sendOnboardingForm.isPending ? "Sending…" : "Onboard Client"}</span>
                 </button>
               </div>
             );
