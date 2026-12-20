@@ -4,6 +4,17 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
 
+interface HabitTemplateRow {
+  id: string;
+  title: string;
+  icon_key: string;
+  target_value: string | number;
+  unit: string;
+  frequency: string;
+  default_coach_cue: string | null;
+  category_name: string | null;
+}
+
 interface HabitRow {
   id: string;
   title: string;
@@ -164,7 +175,8 @@ export function ClientHabitsPage() {
 
   const { data: habitsData } = useQuery({
     queryKey: ["client-habits"],
-    queryFn: () => apiFetch<{ habits: HabitRow[] }>("/api/client/habits"),
+    queryFn: () =>
+      apiFetch<{ habits: HabitRow[]; habitTemplates?: HabitTemplateRow[] }>("/api/client/habits"),
   });
 
   const { data: detailData } = useQuery({
@@ -860,6 +872,43 @@ export function ClientHabitsPage() {
           }}
           className="flex flex-col gap-3.5"
         >
+          {(habitsData?.habitTemplates?.length ?? 0) > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-on-surface-secondary">
+                Quick-Fill from Goal Templates
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {habitsData!.habitTemplates!.map((tpl) => {
+                  const selected = newHabitTitle.trim().toLowerCase() === tpl.title.trim().toLowerCase();
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setNewHabitTitle(tpl.title);
+                        setNewHabitTarget(String(Number(tpl.target_value) || 1));
+                        setNewHabitUnit(tpl.unit);
+                        setNewHabitIcon(tpl.icon_key || "check_circle");
+                        setNewHabitNote(tpl.default_coach_cue || "");
+                      }}
+                      className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        selected
+                          ? "bg-primary-tint border-primary text-primary"
+                          : "bg-surface-input border-outline-subtle text-on-surface-secondary hover:text-on-surface hover:border-primary"
+                      }`}
+                    >
+                      <Icon name={tpl.icon_key || "check_circle"} size={14} />
+                      <span>{tpl.title}</span>
+                      <span className="text-[10px] opacity-75 tabular-nums">
+                        {Number(tpl.target_value)} {tpl.unit}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <label className="flex flex-col gap-1 min-w-0">
             <span className="text-xs font-medium text-on-surface-secondary">Habit Name</span>
             <input

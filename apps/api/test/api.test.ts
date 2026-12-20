@@ -2200,8 +2200,8 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
               workoutNotes: "Back-friendly session",
               sections: [
                 {
-                  title: "Workout",
-                  sectionType: "regular",
+                  title: "Warmup / Mobility",
+                  sectionType: "warmup",
                   exercises: [
                     {
                       exerciseId: ex1.id,

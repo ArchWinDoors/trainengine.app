@@ -40,7 +40,7 @@ interface Client360Response {
   }>;
   checkinAssignments?: Array<{ id: string; template_id: string; cadence: string; title: string }>;
   recentSessions: Array<{ id: string; routine_title: string; status: string; started_at: string; duration_seconds: number | null }>;
-  habits: Array<{ id: string; title: string; target_value: string; unit: string; completed_last_7d: number }>;
+  habits: Array<{ id: string; title: string; icon_key?: string; target_value: string; unit: string; completed_last_7d: number }>;
   activities?: Array<{
     id: string;
     activity_type: string;
@@ -105,6 +105,24 @@ export function TrainerClient360Page() {
       apiFetch<{ templates: Array<{ id: string; title: string }> }>("/api/trainer/checkin-templates"),
   });
 
+  const { data: goalTemplatesData } = useQuery({
+    queryKey: ["trainer-goal-categories"],
+    queryFn: () =>
+      apiFetch<{
+        categories: Array<{ id: string; name: string; icon_key: string }>;
+        habitTemplates: Array<{
+          id: string;
+          title: string;
+          icon_key: string;
+          target_value: string | number;
+          unit: string;
+          frequency: string;
+          default_coach_cue: string | null;
+          category_name: string | null;
+        }>;
+      }>("/api/trainer/goal-categories"),
+  });
+
   const postNote = useMutation({
     mutationFn: () =>
       apiFetch(`/api/trainer/clients/${clientId}/notes`, {
@@ -118,19 +136,43 @@ export function TrainerClient360Page() {
   });
 
   const addHabit = useMutation({
-    mutationFn: () =>
+    mutationFn: (override?: {
+      title: string;
+      targetValue: number;
+      unit: string;
+      iconKey?: string;
+      frequency?: string;
+      coachNote?: string | null;
+    }) =>
       apiFetch(`/api/trainer/clients/${clientId}/habits`, {
         method: "POST",
-        body: JSON.stringify({
-          title: habitTitle,
-          targetValue: Number(habitTarget || 1),
-          unit: habitUnit,
-        }),
+        body: JSON.stringify(
+          override
+            ? {
+                title: override.title,
+                targetValue: override.targetValue,
+                unit: override.unit,
+                iconKey: override.iconKey || "check_circle",
+                frequency: override.frequency || "daily",
+                coachNote: override.coachNote ?? undefined,
+              }
+            : {
+                title: habitTitle,
+                targetValue: Number(habitTarget || 1),
+                unit: habitUnit,
+              }
+        ),
       }),
-    onSuccess: () => {
-      setHabitTitle("");
+    onSuccess: (_res, vars) => {
+      if (!vars) setHabitTitle("");
       qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
     },
+  });
+
+  const removeHabit = useMutation({
+    mutationFn: (habitId: string) =>
+      apiFetch(`/api/trainer/clients/${clientId}/habits/${habitId}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] }),
   });
 
   const saveAssignments = useMutation({
@@ -1120,39 +1162,104 @@ export function TrainerClient360Page() {
 
           <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4">
             <h2 className="text-lg font-semibold">Daily Goals &amp; Habits</h2>
-            <div className="grid sm:grid-cols-2 gap-2.5">
-              {data.habits.map((h) => (
-                <div
-                  key={h.id}
-                  className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex items-center justify-between"
-                >
-                  <div>
-                    <div className="text-sm font-semibold">{h.title}</div>
-                    <div className="text-xs text-on-surface-secondary tabular-nums">
-                      Target: {Number(h.target_value)} {h.unit}/day
+            {data.habits.length > 0 && (
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                {data.habits.map((h) => (
+                  <div
+                    key={h.id}
+                    className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                        <Icon name={h.icon_key || "check_circle"} size={17} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{h.title}</div>
+                        <div className="text-xs text-on-surface-secondary tabular-nums">
+                          Target: {Number(h.target_value)} {h.unit}/day
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2.5 py-1 rounded-full bg-primary-tint text-primary text-xs font-semibold tabular-nums">
+                        {h.completed_last_7d}/7d
+                      </span>
+                      <button
+                        type="button"
+                        disabled={removeHabit.isPending}
+                        onClick={() => removeHabit.mutate(h.id)}
+                        title={`Remove ${h.title}`}
+                        aria-label={`Remove ${h.title}`}
+                        className="w-7 h-7 rounded-full hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer"
+                      >
+                        <Icon name="close" size={15} />
+                      </button>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-primary-tint text-primary text-xs font-semibold tabular-nums">
-                    {h.completed_last_7d}/7d
-                  </span>
+                ))}
+              </div>
+            )}
+
+            {(goalTemplatesData?.habitTemplates?.length ?? 0) > 0 && (
+              <div className="flex flex-col gap-2 pt-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                  Quick-Assign Starter Goal Templates
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {goalTemplatesData!.habitTemplates.map((tpl) => {
+                    const alreadyAssigned = data.habits.some(
+                      (h) => h.title.trim().toLowerCase() === tpl.title.trim().toLowerCase()
+                    );
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        disabled={alreadyAssigned || addHabit.isPending}
+                        onClick={() =>
+                          addHabit.mutate({
+                            title: tpl.title,
+                            targetValue: Number(tpl.target_value) || 1,
+                            unit: tpl.unit,
+                            iconKey: tpl.icon_key,
+                            frequency: tpl.frequency || "daily",
+                            coachNote: tpl.default_coach_cue,
+                          })
+                        }
+                        title={tpl.default_coach_cue || `Assign ${tpl.title}`}
+                        className={`px-3 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                          alreadyAssigned
+                            ? "bg-success-tint/60 border-success/30 text-success cursor-default"
+                            : "bg-surface-card-elevated border-outline-subtle hover:border-primary hover:text-primary cursor-pointer"
+                        }`}
+                      >
+                        <Icon name={alreadyAssigned ? "check" : tpl.icon_key || "add"} size={14} />
+                        <span>{tpl.title}</span>
+                        <span className="text-[10px] opacity-75 tabular-nums">
+                          {Number(tpl.target_value)} {tpl.unit}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (habitTitle) addHabit.mutate();
+                if (habitTitle.trim()) addHabit.mutate(undefined);
               }}
-              className="grid sm:grid-cols-4 gap-2 pt-1"
+              className="grid sm:grid-cols-4 gap-2 pt-1 border-t border-outline-subtle"
             >
               <input
-                placeholder="New habit (e.g. Mobility)"
+                placeholder="Custom habit (e.g. Mobility)"
                 value={habitTitle}
                 onChange={(e) => setHabitTitle(e.target.value)}
                 className="sm:col-span-2 h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
               />
               <input
                 type="number"
+                step="any"
                 value={habitTarget}
                 onChange={(e) => setHabitTarget(e.target.value)}
                 className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm tabular-nums"
@@ -1165,6 +1272,7 @@ export function TrainerClient360Page() {
                 />
                 <button
                   type="submit"
+                  disabled={addHabit.isPending}
                   className="flex-1 h-10 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
                 >
                   Add

@@ -54,7 +54,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         ),
         db.query(
           `SELECT cs.id, cs.client_id, u.full_name AS client_name, u.avatar_url,
-                  ct.title AS template_title, cs.submitted_date, cs.needs_attention, cs.answers, cs.created_at
+                  ct.title AS template_title, to_char(cs.submitted_date, 'YYYY-MM-DD') AS submitted_date,
+                  cs.needs_attention, cs.answers, cs.created_at
            FROM checkin_submissions cs
            JOIN users u ON u.id = cs.client_id
            JOIN checkin_templates ct ON ct.id = cs.template_id
@@ -203,7 +204,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         [clientId]
       );
       const checkins = await db.query(
-        `SELECT cs.*, ct.title AS template_title
+        `SELECT cs.*, to_char(cs.submitted_date, 'YYYY-MM-DD') AS submitted_date, ct.title AS template_title
          FROM checkin_submissions cs
          JOIN checkin_templates ct ON ct.id = cs.template_id
          WHERE cs.client_id = $1 ORDER BY cs.created_at DESC LIMIT 10`,
@@ -223,7 +224,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         [clientId]
       );
       const steps = await db.query(
-        `SELECT logged_date, steps FROM step_logs
+        `SELECT to_char(logged_date, 'YYYY-MM-DD') AS logged_date, steps FROM step_logs
          WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
         [clientId]
       );
@@ -627,6 +628,26 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         return res.rows[0];
       });
       return reply.code(201).send({ habit });
+    }
+  );
+
+  app.delete<{ Params: { clientId: string; habitId: string } }>(
+    "/api/trainer/clients/:clientId/habits/:habitId",
+    trainerOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query(
+          `UPDATE client_habits
+           SET is_active = FALSE
+           WHERE id = $1 AND client_id = $2 AND trainer_id = $3
+           RETURNING id`,
+          [req.params.habitId, req.params.clientId, trainerId]
+        );
+        return res.rowCount ?? 0;
+      });
+      if (!deleted) return reply.code(404).send({ error: "Habit not found" });
+      return reply.send({ ok: true });
     }
   );
 

@@ -302,41 +302,76 @@ export interface OnboardingExerciseCatalogEntry {
   primaryMuscles: string[];
 }
 
+const normalizeSectionType = (val: unknown): "regular" | "superset" | "circuit" => {
+  const s = typeof val === "string" ? val.trim().toLowerCase().replace(/[\s_-]+/g, "") : "";
+  if (s === "superset") return "superset";
+  if (s === "circuit" || s === "hiit" || s === "emom" || s === "amrap") return "circuit";
+  return "regular";
+};
+
+const safeText = (max: number, fallback = "") =>
+  z.preprocess(
+    (v) => (v === null || v === undefined ? fallback : String(v).trim().slice(0, max)),
+    z.string().max(max)
+  );
+
 export const AiPlanExerciseSchema = z.object({
   exerciseId: z.string().trim().min(1),
   exerciseName: z.string().trim().min(1).max(160),
-  prescribedSets: z.coerce.number().int().min(1).max(10).default(3),
-  repRangeLabel: z.string().trim().max(40).default("8-12"),
-  rirTarget: z.string().trim().max(20).default("2"),
-  restSeconds: z.coerce.number().int().min(15).max(300).default(90),
-  coachCue: z.string().trim().max(300).default(""),
+  prescribedSets: z.preprocess(
+    (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(10, Math.max(1, Math.round(n))) : 3;
+    },
+    z.number().int().min(1).max(10)
+  ),
+  repRangeLabel: safeText(40, "8-12"),
+  rirTarget: safeText(20, "2"),
+  restSeconds: z.preprocess(
+    (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(300, Math.max(15, Math.round(n))) : 90;
+    },
+    z.number().int().min(15).max(300)
+  ),
+  coachCue: safeText(300, ""),
 });
 
 export const AiPlanSectionSchema = z.object({
-  title: z.string().trim().min(1).max(80),
-  sectionType: z.enum(["regular", "superset", "circuit"]).default("regular"),
-  sectionNotes: z.string().trim().max(500).optional().default(""),
+  title: safeText(80, "Workout").pipe(z.string().min(1)),
+  sectionType: z.preprocess(normalizeSectionType, z.enum(["regular", "superset", "circuit"])),
+  sectionNotes: safeText(500, "").optional().default(""),
   exercises: z.array(AiPlanExerciseSchema).min(1).max(12),
 });
 
 export const AiPlanSessionSchema = z.object({
-  title: z.string().trim().min(2).max(120),
-  suggestedDays: z.array(z.coerce.number().int().min(1).max(7)).max(7).default([]),
-  workoutNotes: z.string().trim().max(800).default(""),
-  sections: z.array(AiPlanSectionSchema).min(1).max(4),
+  title: safeText(120, "Workout Session").pipe(z.string().min(2)),
+  suggestedDays: z.preprocess(
+    (v) =>
+      Array.isArray(v)
+        ? v
+            .map((d) => Number(d))
+            .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)
+            .slice(0, 7)
+        : [],
+    z.array(z.number().int().min(1).max(7)).max(7)
+  ),
+  workoutNotes: safeText(800, ""),
+  sections: z.array(AiPlanSectionSchema).min(1).max(6),
 });
 
 export const AiOnboardingPlanSchema = z.object({
-  programSummary: z.string().trim().max(1200).default(""),
-  injurySafetyNotes: z.string().trim().max(800).default(""),
+  programSummary: safeText(1200, ""),
+  injurySafetyNotes: safeText(800, ""),
   recommendedNutrition: z
     .object({
       calories: z.coerce.number().int().min(1000).max(6000).nullable().optional(),
       proteinG: z.coerce.number().int().min(40).max(400).nullable().optional(),
       carbsG: z.coerce.number().int().min(20).max(800).nullable().optional(),
       fatG: z.coerce.number().int().min(20).max(250).nullable().optional(),
-      rationale: z.string().trim().max(400).optional().default(""),
+      rationale: safeText(400, "").optional().default(""),
     })
+    .nullable()
     .optional(),
   sessions: z.array(AiPlanSessionSchema).min(1).max(6),
 });
@@ -392,7 +427,7 @@ export async function generateAiPlanFromOnboarding(input: {
     `1. Create ${targetDays} distinct workout sessions tailored to the client's fitness experience, main reasons, target focus areas, enjoyed activities, session duration, and equipment access.`,
     `2. SAFETY FIRST: Respect every injury, joint limitation, or exercise dislike mentioned in the intake. Avoid aggravating movements and add brief injury-aware cues.`,
     `3. CRITICAL: EVERY exercise in your output MUST use an exact "exerciseId" and "exerciseName" copied verbatim from the AVAILABLE EXERCISE DATABASE below. NEVER invent exercise IDs.`,
-    `4. Each session should have 1-2 clean sections (e.g. "Warmup / Mobility" if helpful, plus "Main Workout") with 4-7 well-chosen exercises total depending on session duration.`,
+    `4. Each session should have 1-2 clean sections (e.g. "Warmup / Mobility" if helpful, plus "Main Workout") with 4-7 well-chosen exercises total depending on session duration. IMPORTANT: "sectionType" MUST ALWAYS be strictly one of "regular", "superset", or "circuit" (use "regular" for Warmup, Mobility, Cooldown, and Main Workout sections).`,
     `5. "suggestedDays" uses ISO day numbers: 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, 7=Sun.`,
     `6. Include realistic daily calorie & macro target suggestions in "recommendedNutrition" if height/weight/goal info is present (or sensible starting guidance).`,
     ``,
@@ -482,7 +517,14 @@ export async function generateAiPlanFromOnboarding(input: {
 
   const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
   const parsedJson = JSON.parse(cleaned) as unknown;
-  const validated = AiOnboardingPlanSchema.parse(parsedJson);
+  const parsedResult = AiOnboardingPlanSchema.safeParse(parsedJson);
+  if (!parsedResult.success) {
+    const firstIssue = parsedResult.error.issues[0];
+    throw new Error(
+      `AI Plan response format issue${firstIssue ? ` (${firstIssue.path.join(".")}: ${firstIssue.message})` : ""}. Please try generating again.`
+    );
+  }
+  const validated = parsedResult.data;
 
   // Strictly reconcile every exerciseId against the real DB catalog
   const reconciledSessions = validated.sessions

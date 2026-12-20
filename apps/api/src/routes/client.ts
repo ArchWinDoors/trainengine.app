@@ -1480,8 +1480,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
           [trainerId]
         ),
         db.query(
-          `SELECT cs.id, cs.template_id, ct.title, cs.submitted_date, cs.needs_attention,
-                  cs.reviewed_at, cs.trainer_feedback, cs.created_at
+          `SELECT cs.id, cs.template_id, ct.title, to_char(cs.submitted_date, 'YYYY-MM-DD') AS submitted_date,
+                  cs.needs_attention, cs.reviewed_at, cs.trainer_feedback, cs.created_at
            FROM checkin_submissions cs
            JOIN checkin_templates ct ON ct.id = cs.template_id
            WHERE cs.client_id = $1
@@ -1777,7 +1777,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const clientId = req.authUser!.id;
     const rows = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
       const res = await db.query(
-        `SELECT logged_date, steps FROM step_logs WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
+        `SELECT to_char(logged_date, 'YYYY-MM-DD') AS logged_date, steps FROM step_logs WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 14`,
         [clientId]
       );
       return res.rows;
@@ -1851,11 +1851,21 @@ export async function registerClientRoutes(app: FastifyInstance) {
         map[row.logged_date] = { completed: row.completed, value: Number(row.value) };
         logsByHabit.set(row.habit_id, map);
       }
+      const templatesRes = await db.query(
+        `SELECT ht.id, ht.title, ht.icon_key, ht.target_value, ht.unit, ht.frequency, ht.default_coach_cue,
+                gc.name AS category_name
+         FROM habit_templates ht
+         LEFT JOIN goal_categories gc ON gc.id = ht.category_id
+         WHERE ht.is_active = TRUE AND (ht.trainer_id IS NULL OR ht.trainer_id = $1)
+         ORDER BY gc.sort_order ASC NULLS LAST, ht.title ASC`,
+        [trainerId]
+      );
       return {
         habits: habitsRes.rows.map((h) => ({
           ...h,
           recentLogs: logsByHabit.get(h.id) ?? {},
         })),
+        habitTemplates: templatesRes.rows,
       };
     });
     return reply.send(data);

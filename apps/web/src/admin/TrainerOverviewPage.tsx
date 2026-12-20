@@ -31,6 +31,13 @@ interface OverviewResponse {
   }>;
 }
 
+function formatPlainDate(raw: string): string {
+  const m = String(raw || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return raw;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return dt.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 export function TrainerOverviewPage() {
   const qc = useQueryClient();
   const [reviewItem, setReviewItem] = useState<OverviewResponse["pendingCheckins"][number] | null>(null);
@@ -146,7 +153,7 @@ export function TrainerOverviewPage() {
                       )}
                     </div>
                     <div className="text-xs text-on-surface-secondary mt-0.5">
-                      {c.template_title} · {c.submitted_date}
+                      {c.template_title} · {formatPlainDate(c.submitted_date)}
                     </div>
                   </div>
                   <button
