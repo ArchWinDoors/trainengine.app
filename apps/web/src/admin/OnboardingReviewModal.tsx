@@ -2,7 +2,279 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
+import { useApp } from "../context/AppContext";
 import { ApiError, apiFetch } from "../lib/api";
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildPrintableOnboardingHtml(
+  req: OnboardingDetailResponse["request"],
+  brandName: string,
+  autoPrint: boolean
+): string {
+  const r = (req.responses ?? {}) as Record<string, unknown>;
+  const list = (val: unknown) =>
+    Array.isArray(val) ? val.filter((v): v is string => typeof v === "string" && v.trim().length > 0) : [];
+  const str = (val: unknown) => (typeof val === "string" ? val.trim() : "");
+
+  const injuriesAreas = list(r.injuriesAreas).filter((x) => x.toLowerCase() !== "none");
+  const injuriesDetails = str(r.injuriesDetails);
+  const medicalConditions = str(r.medicalConditions);
+  const exercisesToAvoid = str(r.exercisesToAvoid);
+  const hasInjury =
+    injuriesAreas.length > 0 || Boolean(injuriesDetails) || Boolean(medicalConditions) || Boolean(exercisesToAvoid);
+
+  const row = (label: string, value: string) =>
+    value
+      ? `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`
+      : "";
+
+  const statsParts = [
+    r.age ? `Age: ${r.age}` : "",
+    r.sex ? `Sex: ${String(r.sex).replace(/_/g, " ")}` : "",
+    r.heightCm ? `Height: ${r.heightCm} cm` : "",
+    r.currentWeightKg ? `Current Weight: ${r.currentWeightKg} kg` : "",
+    r.goalWeightKg ? `Goal Weight: ${r.goalWeightKg} kg` : "",
+  ].filter(Boolean);
+
+  const safeBrand = escapeHtml(brandName);
+  const safeClientName = escapeHtml(req.full_name || req.signed_name || req.email);
+  const submittedLabel = req.completed_at ? new Date(req.completed_at).toLocaleString() : req.signed_date || "—";
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeBrand} — Onboarding &amp; Signed Waiver (${safeClientName})</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #f4f4f5;
+      color: #18181b;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.5;
+      font-size: 13px;
+    }
+    .toolbar {
+      max-width: 820px;
+      margin: 0 auto 16px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid #d4d4d8;
+      background: #18181b;
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 9px 18px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .sheet {
+      max-width: 820px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e4e4e7;
+      border-radius: 14px;
+      padding: 32px 36px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      border-bottom: 2px solid #18181b;
+      padding-bottom: 14px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+    .sub { color: #52525b; font-size: 12px; margin-top: 3px; }
+    .meta { text-align: right; font-size: 12px; color: #52525b; }
+    h2 {
+      margin: 22px 0 10px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #3f3f46;
+      border-bottom: 1px solid #e4e4e7;
+      padding-bottom: 5px;
+    }
+    .alert {
+      border: 1px solid ${hasInjury ? "#f59e0b" : "#22c55e"};
+      background: ${hasInjury ? "#fffbeb" : "#f0fdf4"};
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .alert-title {
+      font-weight: 700;
+      color: ${hasInjury ? "#b45309" : "#15803d"};
+      margin-bottom: 4px;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      padding: 7px 10px;
+      border-bottom: 1px solid #f4f4f5;
+    }
+    th { width: 32%; color: #52525b; font-weight: 600; }
+    .waiver-box {
+      background: #fafafa;
+      border: 1px solid #e4e4e7;
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 12px;
+      color: #3f3f46;
+    }
+    .waiver-box p { margin: 0 0 8px; }
+    .waiver-box p:last-child { margin-bottom: 0; }
+    .sig-grid {
+      display: grid;
+      grid-template-columns: 1fr 220px;
+      gap: 18px;
+      align-items: center;
+      margin-top: 14px;
+      padding: 14px;
+      border: 1px solid #e4e4e7;
+      border-radius: 10px;
+    }
+    .sig-img-wrap {
+      border: 1px dashed #d4d4d8;
+      border-radius: 8px;
+      background: #fafafb;
+      padding: 8px;
+      text-align: center;
+    }
+    .sig-img-wrap img { max-height: 92px; max-width: 100%; object-fit: contain; }
+    .sig-meta div { margin-bottom: 6px; }
+    .sig-label { font-size: 11px; text-transform: uppercase; color: #71717a; letter-spacing: 0.04em; }
+    .sig-val { font-size: 14px; font-weight: 700; color: #18181b; }
+    .footer {
+      margin-top: 22px;
+      padding-top: 10px;
+      border-top: 1px solid #e4e4e7;
+      font-size: 11px;
+      color: #71717a;
+      display: flex;
+      justify-content: space-between;
+    }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .toolbar { display: none !important; }
+      .sheet { border: none; border-radius: 0; padding: 0; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="btn" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+  <div class="sheet">
+    <header>
+      <div>
+        <h1>${safeBrand}</h1>
+        <div class="sub">Client Onboarding Questionnaire &amp; Signed Liability Waiver</div>
+      </div>
+      <div class="meta">
+        <div><strong>${safeClientName}</strong></div>
+        <div>${escapeHtml(req.email)}</div>
+        <div>Submitted: ${escapeHtml(submittedLabel)}</div>
+      </div>
+    </header>
+
+    <div class="alert">
+      <div class="alert-title">${hasInjury ? "Injuries, Pain & Health Considerations" : "No Injuries or Limitations Reported"}</div>
+      ${
+        hasInjury
+          ? `<div>${[
+              injuriesAreas.length ? `<strong>Areas:</strong> ${escapeHtml(injuriesAreas.join(", "))}` : "",
+              injuriesDetails ? `<strong>Details:</strong> ${escapeHtml(injuriesDetails)}` : "",
+              medicalConditions ? `<strong>Medical / Medications:</strong> ${escapeHtml(medicalConditions)}` : "",
+              exercisesToAvoid ? `<strong>Exercises to Avoid:</strong> ${escapeHtml(exercisesToAvoid)}` : "",
+            ]
+              .filter(Boolean)
+              .join("<br/>")}</div>`
+          : `<div>Client indicated no current or recurring injuries or limitations.</div>`
+      }
+    </div>
+
+    <h2>Questionnaire Responses</h2>
+    <table>
+      ${row("Fitness Experience", str(r.experienceLevel) || "—")}
+      ${row("Weekly Schedule", `${r.daysPerWeek ?? "—"} days/week · ${r.sessionMinutes ?? "—"} min/session`)}
+      ${row("Equipment Access", str(r.equipmentAccess) || "—")}
+      ${row(
+        "Main Reasons for Exercising",
+        [...list(r.mainReasons), str(r.mainReasonsOther) ? `Other: ${str(r.mainReasonsOther)}` : ""].filter(Boolean).join(", ")
+      )}
+      ${row("What Success Looks Like", list(r.successLooksLike).join(", "))}
+      ${row("Target Focus Areas", list(r.targetFocusAreas).join(", "))}
+      ${row("Enjoyed Activities", list(r.enjoyedActivities).join(", "))}
+      ${row(
+        "Past Challenges",
+        [...list(r.pastChallenges), str(r.pastChallengesOther) ? `Other: ${str(r.pastChallengesOther)}` : ""].filter(Boolean).join(", ")
+      )}
+      ${row("Body Stats", statsParts.join(" · "))}
+      ${row("Dietary Notes / Allergies", str(r.nutritionNotes))}
+      ${row("Additional Coach Notes", str(r.additionalNotes))}
+    </table>
+
+    <h2>Liability Waiver &amp; Training Agreement</h2>
+    <div class="waiver-box">
+      <p><strong>INFORMED CONSENT, ASSUMPTION OF RISK &amp; RELEASE OF LIABILITY — ${safeBrand}</strong></p>
+      <p>1. <strong>Voluntary Participation &amp; Assumption of Risk:</strong> I understand that personal training, resistance training, cardiovascular conditioning, and physical exercise programs provided by <strong>${safeBrand}</strong> involve inherent physical risks, including but not limited to muscle strains, sprains, fatigue, cardiovascular stress, or accidental injury. I voluntarily choose to participate in these activities and assume full responsibility for all risks associated with my participation, whether in-person, remotely, or using digital training programs.</p>
+      <p>2. <strong>Health &amp; Medical Disclosure:</strong> I confirm that the health, injury, and medical information I have disclosed in this onboarding form is complete and accurate to the best of my knowledge. I understand that my coach is not a licensed medical doctor and does not diagnose or treat medical conditions. I accept responsibility for consulting a qualified physician prior to beginning or modifying any exercise or nutrition program, especially if I have pre-existing health conditions, injuries, or feel pain, dizziness, or shortness of breath during training.</p>
+      <p>3. <strong>Release &amp; Indemnification:</strong> To the fullest extent permitted by applicable law, I release, waive, and hold harmless <strong>${safeBrand}</strong>, its coaches, contractors, and affiliated platform providers from any claims, liabilities, or damages arising out of my participation in training sessions, workouts, or general nutrition guidance, except where prohibited by law.</p>
+      <p>4. <strong>Privacy &amp; Coaching Records:</strong> I consent to <strong>${safeBrand}</strong> securely storing my onboarding answers, workout logs, progress check-ins, and signed agreement for the purpose of delivering personalized coaching services.</p>
+    </div>
+
+    <div class="sig-grid">
+      <div class="sig-img-wrap">
+        ${
+          req.signature_data
+            ? `<img src="${req.signature_data}" alt="Client Signature" />`
+            : `<div style="padding:24px;color:#71717a;">No signature recorded</div>`
+        }
+      </div>
+      <div class="sig-meta">
+        <div>
+          <div class="sig-label">Agreement Status</div>
+          <div class="sig-val" style="color:#15803d;">${req.waiver_accepted ? "Accepted & Electronically Signed" : "Not Accepted"}</div>
+        </div>
+        <div>
+          <div class="sig-label">Signed Name</div>
+          <div class="sig-val">${escapeHtml(req.signed_name || "—")}</div>
+        </div>
+        <div>
+          <div class="sig-label">Date Signed</div>
+          <div class="sig-val">${escapeHtml(req.signed_date || "—")}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>Record ID: ${escapeHtml(req.id)}</span>
+      <span>Generated via ${safeBrand}</span>
+    </div>
+  </div>
+  ${autoPrint ? `<script>window.addEventListener("load", function(){ setTimeout(function(){ window.print(); }, 250); });</script>` : ""}
+</body>
+</html>`;
+}
 
 const DAY_LABELS: Record<number, string> = {
   1: "Mon",
@@ -90,6 +362,8 @@ export function OnboardingReviewModal({
   onApplied?: () => void;
 }) {
   const qc = useQueryClient();
+  const { tenant } = useApp();
+  const brandName = tenant?.brandName ?? "TrainEngine";
   const [trainerNotes, setTrainerNotes] = useState("");
   const [selectedSessionIndexes, setSelectedSessionIndexes] = useState<number[]>([]);
   const [assignToClient, setAssignToClient] = useState(true);
@@ -190,6 +464,42 @@ export function OnboardingReviewModal({
   const targetFocusAreas = asStringArray(r.targetFocusAreas);
   const enjoyedActivities = asStringArray(r.enjoyedActivities);
   const pastChallenges = asStringArray(r.pastChallenges);
+
+  function buildFileSlug() {
+    const cleanName = (req?.full_name || req?.signed_name || req?.email || "client")
+      .replace(/[^a-zA-Z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const datePart = req?.signed_date || new Date().toISOString().slice(0, 10);
+    return `Onboarding-Waiver-${cleanName}-${datePart}.html`;
+  }
+
+  function handleDownloadCopy() {
+    if (!req) return;
+    const html = buildPrintableOnboardingHtml(req, brandName, false);
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = buildFileSlug();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function handlePrintPdf() {
+    if (!req) return;
+    const html = buildPrintableOnboardingHtml(req, brandName, true);
+    const win = window.open("", "_blank");
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    } else {
+      // Fallback if mobile browser blocks popups
+      handleDownloadCopy();
+    }
+  }
 
   return (
     <ModalDialog
@@ -416,11 +726,31 @@ export function OnboardingReviewModal({
                     <Icon name="gavel" size={18} className="text-primary" />
                     <h3 className="text-sm font-bold">Signed Liability Waiver &amp; Agreement</h3>
                   </div>
-                  {req.waiver_accepted && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-success-tint text-success text-[11px] font-semibold">
-                      Accepted &amp; Signed
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {req.waiver_accepted && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-success-tint text-success text-[11px] font-semibold">
+                        Accepted &amp; Signed
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handlePrintPdf}
+                      title="Open print-ready view to Save as PDF"
+                      className="h-7 px-2.5 rounded-full bg-surface-card border border-outline-subtle hover:border-primary hover:text-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Icon name="picture_as_pdf" size={14} />
+                      <span>Print / PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadCopy}
+                      title="Download a self-contained copy of the completed onboarding & signed waiver"
+                      className="h-7 px-2.5 rounded-full bg-surface-card border border-outline-subtle hover:border-primary hover:text-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Icon name="download" size={14} />
+                      <span>Download Copy</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-center">
                   {req.signature_data ? (
@@ -570,13 +900,14 @@ export function OnboardingReviewModal({
                               <label className="flex items-start gap-2.5 cursor-pointer">
                                 <input
                                   type="checkbox"
+                                  disabled={Boolean(applySuccess) || applyAiPlan.isPending}
                                   checked={checked}
                                   onChange={() =>
                                     setSelectedSessionIndexes((prev) =>
                                       prev.includes(sIdx) ? prev.filter((i) => i !== sIdx) : [...prev, sIdx]
                                     )
                                   }
-                                  className="mt-1 w-4 h-4 accent-primary shrink-0"
+                                  className="mt-1 w-4 h-4 accent-primary shrink-0 disabled:opacity-50"
                                 />
                                 <div>
                                   <div className="text-sm font-bold">{session.title}</div>
@@ -630,10 +961,16 @@ export function OnboardingReviewModal({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-primary-border/60">
-                      {req.client_id ? (
+                      {applySuccess ? (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-success">
+                          <Icon name="check_circle" size={16} />
+                          <span>{applySuccess}</span>
+                        </div>
+                      ) : req.client_id ? (
                         <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
                           <input
                             type="checkbox"
+                            disabled={applyAiPlan.isPending}
                             checked={assignToClient}
                             onChange={(e) => setAssignToClient(e.target.checked)}
                             className="w-4 h-4 accent-primary"
@@ -646,21 +983,32 @@ export function OnboardingReviewModal({
                         </span>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={applyAiPlan.isPending || selectedSessionIndexes.length === 0}
-                        onClick={() => applyAiPlan.mutate()}
-                        className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                      >
-                        <Icon name="check" size={16} />
-                        <span>
-                          {applyAiPlan.isPending
-                            ? "Saving…"
-                            : req.client_id && assignToClient
-                              ? `Save ${selectedSessionIndexes.length} Plan${selectedSessionIndexes.length === 1 ? "" : "s"} & Assign`
-                              : `Save ${selectedSessionIndexes.length} to Workout Plans`}
-                        </span>
-                      </button>
+                      {applySuccess ? (
+                        <button
+                          type="button"
+                          onClick={onClose}
+                          className="h-10 px-5 rounded-full bg-success-tint border border-success/40 text-success hover:bg-success hover:text-on-success text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Icon name="check" size={16} />
+                          <span>Saved — Close</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={applyAiPlan.isPending || selectedSessionIndexes.length === 0}
+                          onClick={() => applyAiPlan.mutate()}
+                          className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                        >
+                          <Icon name="check" size={16} />
+                          <span>
+                            {applyAiPlan.isPending
+                              ? "Saving…"
+                              : req.client_id && assignToClient
+                                ? `Save ${selectedSessionIndexes.length} Plan${selectedSessionIndexes.length === 1 ? "" : "s"} & Assign`
+                                : `Save ${selectedSessionIndexes.length} to Workout Plans`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
