@@ -61,6 +61,7 @@ const EnvSchema = z.object({
   APPLE_PRIVATE_KEY: z.string().optional().default(""),
 
   GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_VIDEO_KEY: z.string().optional().default(""),
   GEMINI_TEXT_MODEL: z.string().default("gemini-flash-latest"),
   GEMINI_VIDEO_MODEL: z.string().optional().default(""),
   GEMINI_VEO_MODEL: z.string().default("gemini-omni-1.2-flash"),

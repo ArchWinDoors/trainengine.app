@@ -23,6 +23,26 @@ export function isGeminiConfigured(): boolean {
   return Boolean(config.GEMINI_API_KEY && config.GEMINI_API_KEY.trim().length > 10);
 }
 
+export function getVideoApiKey(): string {
+  return (config.GEMINI_VIDEO_KEY || config.GEMINI_API_KEY || "").trim();
+}
+
+export function isGeminiVideoConfigured(): boolean {
+  return getVideoApiKey().length > 10;
+}
+
+function getTextModelCandidates(): string[] {
+  return Array.from(
+    new Set(
+      [
+        (config.GEMINI_TEXT_MODEL || "gemini-flash-latest").trim(),
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+      ].filter(Boolean)
+    )
+  );
+}
+
 export function getActiveVideoModel(): string {
   return (config.GEMINI_VIDEO_MODEL || config.GEMINI_VEO_MODEL || "gemini-omni-1.2-flash").trim();
 }
@@ -72,25 +92,42 @@ export async function autofillExerciseWithGemini(input: {
     .filter(Boolean)
     .join("\n");
 
-  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(config.GEMINI_TEXT_MODEL)}:generateContent`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": config.GEMINI_API_KEY,
-    },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.25,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
+  const candidates = getTextModelCandidates();
+  let res: Response | null = null;
+  let lastModel = candidates[0];
+  let lastStatus = 500;
+  let lastErrText = "";
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini (${config.GEMINI_TEXT_MODEL}) error — ${extractGoogleError(res.status, errText)}`);
+  for (const model of candidates) {
+    lastModel = model;
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+    const attempt = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.25,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (attempt.ok) {
+      res = attempt;
+      break;
+    }
+    lastStatus = attempt.status;
+    lastErrText = await attempt.text().catch(() => "");
+    if (attempt.status !== 404 && attempt.status !== 429) {
+      throw new Error(`Gemini (${model}) error — ${extractGoogleError(attempt.status, lastErrText)}`);
+    }
+  }
+
+  if (!res) {
+    throw new Error(`Gemini (${lastModel}) error — ${extractGoogleError(lastStatus, lastErrText)}`);
   }
 
   const json = (await res.json()) as {
@@ -181,16 +218,11 @@ export async function estimateMealWithGemini(input: {
     });
   }
 
-  const candidateModels = Array.from(
-    new Set([
-      (config.GEMINI_TEXT_MODEL || "gemini-2.5-flash").trim(),
-      "gemini-2.5-flash",
-      "gemini-flash-latest",
-    ])
-  );
+  const candidateModels = getTextModelCandidates();
 
   let res: Response | null = null;
   let usedModel = candidateModels[0];
+  let lastStatus = 404;
   let lastErrText = "";
 
   for (const model of candidateModels) {
@@ -214,15 +246,16 @@ export async function estimateMealWithGemini(input: {
       res = attempt;
       break;
     }
+    lastStatus = attempt.status;
     lastErrText = await attempt.text().catch(() => "");
-    // Only retry another model name on 404 (model not found / deprecated)
-    if (attempt.status !== 404) {
+    // Retry next candidate model on 404 (not found/deprecated) or 429 (quota/free-tier limit)
+    if (attempt.status !== 404 && attempt.status !== 429) {
       throw new Error(`Gemini (${model}) error — ${extractGoogleError(attempt.status, lastErrText)}`);
     }
   }
 
   if (!res) {
-    throw new Error(`Gemini (${usedModel}) error — ${extractGoogleError(404, lastErrText)}`);
+    throw new Error(`Gemini (${usedModel}) error — ${extractGoogleError(lastStatus, lastErrText)}`);
   }
 
   const json = (await res.json()) as {
@@ -329,8 +362,9 @@ function extractVideoFromInteraction(payload: unknown): { videoBytesBase64?: str
  * - Fallback: Veo (`veo-*`) via `:predictLongRunning`.
  */
 export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promise<StartedVideoOperation> {
-  if (!isGeminiConfigured()) {
-    throw new Error("GEMINI_API_KEY is not configured in .env on the server.");
+  const videoKey = getVideoApiKey();
+  if (videoKey.length <= 10) {
+    throw new Error("GEMINI_VIDEO_KEY (or GEMINI_API_KEY) is not configured in .env on the server.");
   }
 
   const model = getActiveVideoModel();
@@ -355,7 +389,7 @@ export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promis
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": config.GEMINI_API_KEY,
+        "x-goog-api-key": videoKey,
       },
       body: JSON.stringify({
         model,
@@ -433,7 +467,7 @@ export async function startVeoVideoGeneration(req: VeoGenerationRequest): Promis
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-goog-api-key": config.GEMINI_API_KEY,
+      "x-goog-api-key": videoKey,
     },
     body: JSON.stringify({ instances: [instance], parameters }),
   });
@@ -454,13 +488,14 @@ export async function pollVeoOperation(
   operationName: string,
   provider: "interactions" | "veo" = "interactions"
 ): Promise<VeoPollResult> {
-  if (!isGeminiConfigured()) {
-    throw new Error("GEMINI_API_KEY is not configured.");
+  const videoKey = getVideoApiKey();
+  if (videoKey.length <= 10) {
+    throw new Error("GEMINI_VIDEO_KEY (or GEMINI_API_KEY) is not configured.");
   }
   const cleanName = operationName.replace(/^\/+/, "");
   const url = `${GEMINI_API_BASE}/${cleanName}`;
   const res = await fetch(url, {
-    headers: { "x-goog-api-key": config.GEMINI_API_KEY },
+    headers: { "x-goog-api-key": videoKey },
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
@@ -524,7 +559,7 @@ export async function downloadVeoVideoBuffer(result: VeoPollResult): Promise<Buf
     throw new Error("Video generation completed without returning video bytes or a download URI.");
   }
   const res = await fetch(result.videoUri, {
-    headers: { "x-goog-api-key": config.GEMINI_API_KEY },
+    headers: { "x-goog-api-key": getVideoApiKey() },
     redirect: "follow",
   });
   if (!res.ok) {

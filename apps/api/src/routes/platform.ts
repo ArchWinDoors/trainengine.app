@@ -64,6 +64,7 @@ import {
   downloadVeoVideoBuffer,
   getActiveVideoModel,
   isGeminiConfigured,
+  isGeminiVideoConfigured,
   pollVeoOperation,
   renderAnimationPrompt,
   startVeoVideoGeneration,
@@ -1097,9 +1098,9 @@ export async function registerPlatformRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid video generation payload", details: parsed.error.flatten() });
     }
-    if (!isGeminiConfigured()) {
+    if (!isGeminiVideoConfigured()) {
       return reply.code(501).send({
-        error: "GEMINI_API_KEY is not configured in .env on the server.",
+        error: "GEMINI_VIDEO_KEY (or GEMINI_API_KEY) is not configured in .env on the server.",
       });
     }
 
