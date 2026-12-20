@@ -1,4 +1,9 @@
+import { GYG_FOODS } from "./foods/gygFoods.js";
+import { KFC_FOODS } from "./foods/kfcFoods.js";
+import { NANDOS_FOODS } from "./foods/nandosFoods.js";
+import { OPORTO_FOODS } from "./foods/oportoFoods.js";
 import { ROLLD_FOODS } from "./foods/rolldFoods.js";
+import { SUBWAY_FOODS } from "./foods/subwayFoods.js";
 import { pool, withRlsTx } from "./pool.js";
 
 export interface CuratedFoodSeed {
@@ -212,6 +217,11 @@ export const CURATED_FOODS: CuratedFoodSeed[] = [
 
   // ===================== AUSTRALIAN RESTAURANT & CAFE CHAINS =====================
   ...ROLLD_FOODS,
+  ...OPORTO_FOODS,
+  ...NANDOS_FOODS,
+  ...KFC_FOODS,
+  ...GYG_FOODS,
+  ...SUBWAY_FOODS,
 ];
 
 export async function seedCuratedFoods(): Promise<{ inserted: number; updated: number; total: number }> {
@@ -225,8 +235,9 @@ export async function seedCuratedFoods(): Promise<{ inserted: number; updated: n
          WHERE trainer_id IS NULL
            AND LOWER(name) = LOWER($1)
            AND LOWER(serving_desc) = LOWER($2)
+           AND LOWER(COALESCE(brand, '')) = LOWER(COALESCE($3, ''))
          LIMIT 1`,
-        [f.name, f.servingDesc]
+        [f.name, f.servingDesc, f.brand ?? null]
       );
 
       if (existing.rows[0]) {
