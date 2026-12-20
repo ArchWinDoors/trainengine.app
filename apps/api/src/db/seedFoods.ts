@@ -1,3 +1,4 @@
+import { ROLLD_FOODS } from "./foods/rolldFoods.js";
 import { pool, withRlsTx } from "./pool.js";
 
 export interface CuratedFoodSeed {
@@ -208,6 +209,9 @@ export const CURATED_FOODS: CuratedFoodSeed[] = [
   { name: "Acai Bowl (with Granola & Fruit)", category: "meals", servingDesc: "1 regular bowl (380g)", servingGrams: 380, calories: 465, proteinG: 8.5, carbsG: 78.0, fatG: 13.5, fiberG: 10.0 },
   { name: "Protein Shake (1 Scoop WPI + Water)", category: "meals", servingDesc: "1 shaker (350ml)", servingGrams: 350, calories: 115, proteinG: 26.0, carbsG: 1.2, fatG: 0.5 },
   { name: "Protein Smoothie (1 Scoop WPI, Banana, Milk, PB)", category: "meals", servingDesc: "1 smoothie (450ml)", servingGrams: 450, calories: 448, proteinG: 39.5, carbsG: 42.0, fatG: 13.8, fiberG: 4.8 },
+
+  // ===================== AUSTRALIAN RESTAURANT & CAFE CHAINS =====================
+  ...ROLLD_FOODS,
 ];
 
 export async function seedCuratedFoods(): Promise<{ inserted: number; updated: number; total: number }> {

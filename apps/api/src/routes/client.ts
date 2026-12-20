@@ -1611,11 +1611,17 @@ export async function registerClientRoutes(app: FastifyInstance) {
           clauses.push(`LOWER(category) = $${params.length}`);
         }
         if (q.length > 0) {
-          params.push(`%${q.toLowerCase()}%`);
-          clauses.push(
-            `(LOWER(name) LIKE $${params.length} OR LOWER(COALESCE(brand, '')) LIKE $${params.length} OR COALESCE(barcode, '') = $${params.length + 1})`
-          );
+          const qLower = q.toLowerCase();
+          const qNoApos = qLower.replace(/['’]/g, "");
+          params.push(`%${qLower}%`);
+          const likeIdx = params.length;
+          params.push(`%${qNoApos}%`);
+          const noAposIdx = params.length;
           params.push(q.replace(/\D/g, "") || "__none__");
+          const codeIdx = params.length;
+          clauses.push(
+            `(LOWER(name) LIKE $${likeIdx} OR LOWER(COALESCE(brand, '')) LIKE $${likeIdx} OR REPLACE(LOWER(name), '''', '') LIKE $${noAposIdx} OR REPLACE(LOWER(COALESCE(brand, '')), '''', '') LIKE $${noAposIdx} OR COALESCE(barcode, '') = $${codeIdx})`
+          );
         }
 
         const sql = `
