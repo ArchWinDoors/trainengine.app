@@ -5,6 +5,27 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { UserAvatar } from "../components/UserAvatar";
 import { apiFetch } from "../lib/api";
+import { OnboardingReviewModal } from "./OnboardingReviewModal";
+
+interface OnboardingListResponse {
+  aiConfigured: boolean;
+  requests: Array<{
+    id: string;
+    client_id: string | null;
+    linked_client_name: string | null;
+    email: string;
+    full_name: string | null;
+    status: "pending" | "completed";
+    responses: Record<string, unknown>;
+    waiver_accepted: boolean;
+    signed_name: string | null;
+    signed_date: string | null;
+    has_ai_plan: boolean;
+    expires_at: string;
+    completed_at: string | null;
+    created_at: string;
+  }>;
+}
 
 interface ClientsResponse {
   clients: Array<{
@@ -37,9 +58,49 @@ export function TrainerClientsPage() {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; fullName: string; email: string } | null>(null);
 
+  // Onboarding form state
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState(false);
+  const [obEmail, setObEmail] = useState("");
+  const [obFullName, setObFullName] = useState("");
+  const [createdObUrl, setCreatedObUrl] = useState<string | null>(null);
+  const [createdObEmailed, setCreatedObEmailed] = useState(false);
+  const [copiedObUrl, setCopiedObUrl] = useState(false);
+  const [reviewOnboardingId, setReviewOnboardingId] = useState<string | null>(null);
+
   const { data } = useQuery({
     queryKey: ["trainer-clients"],
     queryFn: () => apiFetch<ClientsResponse>("/api/trainer/clients"),
+  });
+
+  const { data: onboardingData } = useQuery({
+    queryKey: ["trainer-onboarding-list"],
+    queryFn: () => apiFetch<OnboardingListResponse>("/api/trainer/onboarding"),
+  });
+
+  const createOnboardingMutation = useMutation({
+    mutationFn: (override?: { email: string; fullName?: string | null; clientId?: string | null }) =>
+      apiFetch<{ onboardingUrl: string; emailed?: boolean }>("/api/trainer/onboarding", {
+        method: "POST",
+        body: JSON.stringify({
+          email: override ? override.email : obEmail,
+          fullName: (override ? override.fullName : obFullName) || undefined,
+          clientId: override?.clientId || undefined,
+        }),
+      }),
+    onSuccess: (res) => {
+      setCreatedObUrl(res.onboardingUrl);
+      setCreatedObEmailed(Boolean(res.emailed));
+      setCopiedObUrl(false);
+      setOnboardingModalOpen(true);
+      setObEmail("");
+      setObFullName("");
+      qc.invalidateQueries({ queryKey: ["trainer-onboarding-list"] });
+    },
+  });
+
+  const deleteOnboardingMutation = useMutation({
+    mutationFn: (id: string) => apiFetch(`/api/trainer/onboarding/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-onboarding-list"] }),
   });
 
   const toggleStatusMutation = useMutation({
@@ -95,17 +156,30 @@ export function TrainerClientsPage() {
             Manage client rosters, inspect progress, and generate branded email/OAuth invite links.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setCreatedUrl(null);
-            setInviteOpen(true);
-          }}
-          className="h-11 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-        >
-          <Icon name="person_add" size={18} />
-          <span>Invite Client</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCreatedObUrl(null);
+              setOnboardingModalOpen(true);
+            }}
+            className="h-11 px-4 rounded-full bg-surface-card border border-outline-subtle hover:border-primary hover:text-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Icon name="assignment" size={18} />
+            <span>Send Onboarding Form</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCreatedUrl(null);
+              setInviteOpen(true);
+            }}
+            className="h-11 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Icon name="person_add" size={18} />
+            <span>Invite Client</span>
+          </button>
+        </div>
       </div>
 
       <input
@@ -209,6 +283,99 @@ export function TrainerClientsPage() {
           </tbody>
         </table>
       </div>
+
+      {(onboardingData?.requests?.length ?? 0) > 0 && (
+        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">Onboarding Questionnaires &amp; Waivers</h2>
+              <p className="text-xs text-on-surface-muted">
+                Review client goals, injuries, signed waivers, and generate tailored AI Plans
+              </p>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold tabular-nums text-on-surface-secondary">
+              {onboardingData!.requests.length}
+            </span>
+          </div>
+          <div className="divide-y divide-outline-subtle">
+            {onboardingData!.requests.map((ob) => {
+              const r = (ob.responses ?? {}) as Record<string, unknown>;
+              const injuries = Array.isArray(r.injuriesAreas)
+                ? r.injuriesAreas.filter((x): x is string => typeof x === "string" && x.toLowerCase() !== "none")
+                : [];
+              const hasInjury =
+                injuries.length > 0 ||
+                (typeof r.injuriesDetails === "string" && r.injuriesDetails.trim().length > 0);
+              return (
+                <div key={ob.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold truncate">{ob.full_name || ob.email}</span>
+                      {ob.status === "completed" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-success-tint text-success text-[10px] font-semibold">
+                          Completed {ob.waiver_accepted ? "· Waiver Signed" : ""}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-warning/15 text-warning text-[10px] font-semibold">
+                          Pending
+                        </span>
+                      )}
+                      {hasInjury && (
+                        <span className="px-2 py-0.5 rounded-full bg-warning/15 border border-warning/35 text-warning text-[10px] font-semibold">
+                          Injury Noted
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-on-surface-secondary truncate">
+                      {ob.email}
+                      {ob.completed_at
+                        ? ` · Submitted ${new Date(ob.completed_at).toLocaleDateString()}`
+                        : ` · Sent ${new Date(ob.created_at).toLocaleDateString()}`}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {ob.status === "completed" ? (
+                      <button
+                        type="button"
+                        onClick={() => setReviewOnboardingId(ob.id)}
+                        className="h-8 px-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Icon name="auto_awesome" size={14} />
+                        <span>View &amp; AI Plan</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={createOnboardingMutation.isPending}
+                        onClick={() =>
+                          createOnboardingMutation.mutate({
+                            email: ob.email,
+                            fullName: ob.full_name,
+                            clientId: ob.client_id,
+                          })
+                        }
+                        className="h-8 px-3.5 rounded-full bg-primary-tint border border-primary-border text-primary hover:bg-primary hover:text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Icon name="send" size={14} />
+                        <span>Resend / New Link</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={deleteOnboardingMutation.isPending}
+                      onClick={() => deleteOnboardingMutation.mutate(ob.id)}
+                      title="Delete onboarding record"
+                      className="w-8 h-8 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-destructive hover:text-destructive text-on-surface-muted flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Icon name="delete_outline" size={15} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {(data?.pendingInvites?.length ?? 0) > 0 && (
         <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
@@ -352,6 +519,93 @@ export function TrainerClientsPage() {
           </div>
         )}
       </ModalDialog>
+
+      <ModalDialog
+        open={onboardingModalOpen}
+        onClose={() => setOnboardingModalOpen(false)}
+        title="Send Client Onboarding Form"
+      >
+        {createdObUrl ? (
+          <div className="flex flex-col gap-4">
+            <div className="p-4 rounded-2xl bg-success-tint border border-success/30 text-success text-sm">
+              {createdObEmailed
+                ? "Onboarding questionnaire & waiver emailed! You can also copy the direct link below:"
+                : "Onboarding form link created! Share this link with your client or prospect:"}
+            </div>
+            <input
+              readOnly
+              value={createdObUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full min-w-0 h-11 px-3 rounded-xl bg-surface-input border border-outline-subtle font-mono text-xs text-on-surface"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(createdObUrl);
+                  setCopiedObUrl(true);
+                } catch {
+                  // Ignore clipboard errors
+                }
+              }}
+              className="h-11 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer"
+            >
+              {copiedObUrl ? "Copied Onboarding Link!" : "Copy Onboarding Link"}
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createOnboardingMutation.mutate(undefined);
+            }}
+            className="flex flex-col gap-3.5"
+          >
+            <p className="text-xs text-on-surface-secondary leading-relaxed">
+              Send a branded onboarding questionnaire &amp; touch-signable liability waiver to any prospect or existing
+              client. No login required — responses automatically link to their profile.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ob-name" className="text-xs text-on-surface-secondary">
+                Client / Prospect Name
+              </label>
+              <input
+                id="ob-name"
+                value={obFullName}
+                onChange={(e) => setObFullName(e.target.value)}
+                placeholder="Alex Morgan"
+                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ob-email" className="text-xs text-on-surface-secondary">
+                Email Address *
+              </label>
+              <input
+                id="ob-email"
+                type="email"
+                required
+                value={obEmail}
+                onChange={(e) => setObEmail(e.target.value)}
+                placeholder="alex@example.com"
+                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={createOnboardingMutation.isPending}
+              className="h-12 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer mt-1"
+            >
+              {createOnboardingMutation.isPending ? "Sending…" : "Send Onboarding Form"}
+            </button>
+          </form>
+        )}
+      </ModalDialog>
+
+      <OnboardingReviewModal
+        onboardingId={reviewOnboardingId}
+        onClose={() => setReviewOnboardingId(null)}
+      />
     </div>
   );
 }

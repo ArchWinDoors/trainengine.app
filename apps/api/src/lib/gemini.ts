@@ -294,6 +294,238 @@ export async function estimateMealWithGemini(input: {
   };
 }
 
+export interface OnboardingExerciseCatalogEntry {
+  id: string;
+  name: string;
+  category: string;
+  equipment: string | null;
+  primaryMuscles: string[];
+}
+
+export const AiPlanExerciseSchema = z.object({
+  exerciseId: z.string().trim().min(1),
+  exerciseName: z.string().trim().min(1).max(160),
+  prescribedSets: z.coerce.number().int().min(1).max(10).default(3),
+  repRangeLabel: z.string().trim().max(40).default("8-12"),
+  rirTarget: z.string().trim().max(20).default("2"),
+  restSeconds: z.coerce.number().int().min(15).max(300).default(90),
+  coachCue: z.string().trim().max(300).default(""),
+});
+
+export const AiPlanSectionSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  sectionType: z.enum(["regular", "superset", "circuit"]).default("regular"),
+  sectionNotes: z.string().trim().max(500).optional().default(""),
+  exercises: z.array(AiPlanExerciseSchema).min(1).max(12),
+});
+
+export const AiPlanSessionSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  suggestedDays: z.array(z.coerce.number().int().min(1).max(7)).max(7).default([]),
+  workoutNotes: z.string().trim().max(800).default(""),
+  sections: z.array(AiPlanSectionSchema).min(1).max(4),
+});
+
+export const AiOnboardingPlanSchema = z.object({
+  programSummary: z.string().trim().max(1200).default(""),
+  injurySafetyNotes: z.string().trim().max(800).default(""),
+  recommendedNutrition: z
+    .object({
+      calories: z.coerce.number().int().min(1000).max(6000).nullable().optional(),
+      proteinG: z.coerce.number().int().min(40).max(400).nullable().optional(),
+      carbsG: z.coerce.number().int().min(20).max(800).nullable().optional(),
+      fatG: z.coerce.number().int().min(20).max(250).nullable().optional(),
+      rationale: z.string().trim().max(400).optional().default(""),
+    })
+    .optional(),
+  sessions: z.array(AiPlanSessionSchema).min(1).max(6),
+});
+
+export type AiOnboardingPlan = z.infer<typeof AiOnboardingPlanSchema>;
+
+/**
+ * Generates a tailored multi-session workout program from a client's onboarding questionnaire,
+ * strictly grounded in real exercise IDs from the trainer's TrainEngine Exercise Database.
+ */
+export async function generateAiPlanFromOnboarding(input: {
+  clientName?: string | null;
+  responses: Record<string, unknown>;
+  exercises: OnboardingExerciseCatalogEntry[];
+  trainerNotes?: string | null;
+}): Promise<AiOnboardingPlan> {
+  if (!isGeminiConfigured()) {
+    throw new Error("GEMINI_API_KEY is not configured on the server.");
+  }
+  if (input.exercises.length === 0) {
+    throw new Error("Exercise library is empty — add exercises before generating an AI Plan.");
+  }
+
+  // Send compact pipe-delimited exercise list so Gemini picks ONLY valid DB IDs
+  const byId = new Map<string, OnboardingExerciseCatalogEntry>();
+  const byNameLower = new Map<string, OnboardingExerciseCatalogEntry>();
+  for (const ex of input.exercises) {
+    byId.set(ex.id, ex);
+    byNameLower.set(ex.name.toLowerCase().trim(), ex);
+  }
+
+  // Cap at 350 concise catalog entries to keep prompt fast & focused
+  const catalogLines = input.exercises
+    .slice(0, 350)
+    .map(
+      (e) =>
+        `${e.id} | ${e.name} | ${e.category} | ${e.equipment || "Bodyweight"} | ${(e.primaryMuscles || []).join(",")}`
+    )
+    .join("\n");
+
+  const r = input.responses;
+  const daysRaw = Number(r.daysPerWeek);
+  const targetDays = Number.isFinite(daysRaw) && daysRaw >= 1 && daysRaw <= 6 ? Math.round(daysRaw) : 3;
+
+  const prompt = [
+    `You are an expert strength & conditioning coach designing a practical, personalized workout program for a personal training client.`,
+    `Client Name: ${input.clientName || "New Client"}`,
+    `Client Onboarding Intake JSON:`,
+    JSON.stringify(r, null, 2),
+    input.trainerNotes ? `Additional Coach Notes: "${input.trainerNotes}"` : "",
+    ``,
+    `STRICT RULES:`,
+    `1. Create ${targetDays} distinct workout sessions tailored to the client's fitness experience, main reasons, target focus areas, enjoyed activities, session duration, and equipment access.`,
+    `2. SAFETY FIRST: Respect every injury, joint limitation, or exercise dislike mentioned in the intake. Avoid aggravating movements and add brief injury-aware cues.`,
+    `3. CRITICAL: EVERY exercise in your output MUST use an exact "exerciseId" and "exerciseName" copied verbatim from the AVAILABLE EXERCISE DATABASE below. NEVER invent exercise IDs.`,
+    `4. Each session should have 1-2 clean sections (e.g. "Warmup / Mobility" if helpful, plus "Main Workout") with 4-7 well-chosen exercises total depending on session duration.`,
+    `5. "suggestedDays" uses ISO day numbers: 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, 7=Sun.`,
+    `6. Include realistic daily calorie & macro target suggestions in "recommendedNutrition" if height/weight/goal info is present (or sensible starting guidance).`,
+    ``,
+    `Return ONLY valid JSON matching this exact shape:`,
+    `{`,
+    `  "programSummary": "2-3 sentence overview of why this split matches their goals, challenges, and schedule",`,
+    `  "injurySafetyNotes": "Short summary of injury/pain modifications or 'No injuries reported'",`,
+    `  "recommendedNutrition": { "calories": 2100, "proteinG": 150, "carbsG": 210, "fatG": 65, "rationale": "1 sentence explanation" },`,
+    `  "sessions": [`,
+    `    {`,
+    `      "title": "Day 1 — Full Body Strength",`,
+    `      "suggestedDays": [1],`,
+    `      "workoutNotes": "Warm up 5 min, focus on controlled tempo.",`,
+    `      "sections": [`,
+    `        {`,
+    `          "title": "Workout",`,
+    `          "sectionType": "regular",`,
+    `          "sectionNotes": "",`,
+    `          "exercises": [`,
+    `            {`,
+    `              "exerciseId": "<exact-uuid-from-catalog>",`,
+    `              "exerciseName": "<exact-name-from-catalog>",`,
+    `              "prescribedSets": 3,`,
+    `              "repRangeLabel": "8-10",`,
+    `              "rirTarget": "2",`,
+    `              "restSeconds": 90,`,
+    `              "coachCue": "Short form/injury cue"`,
+    `            }`,
+    `          ]`,
+    `        }`,
+    `      ]`,
+    `    }`,
+    `  ]`,
+    `}`,
+    ``,
+    `AVAILABLE EXERCISE DATABASE (id | name | category | equipment | primaryMuscles):`,
+    catalogLines,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const candidates = getTextModelCandidates();
+  let res: Response | null = null;
+  let lastModel = candidates[0];
+  let lastStatus = 500;
+  let lastErrText = "";
+
+  for (const model of candidates) {
+    lastModel = model;
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+    const attempt = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (attempt.ok) {
+      res = attempt;
+      break;
+    }
+    lastStatus = attempt.status;
+    lastErrText = await attempt.text().catch(() => "");
+    if (attempt.status !== 404 && attempt.status !== 429) {
+      throw new Error(`Gemini (${model}) error — ${extractGoogleError(attempt.status, lastErrText)}`);
+    }
+  }
+
+  if (!res) {
+    throw new Error(`Gemini (${lastModel}) error — ${extractGoogleError(lastStatus, lastErrText)}`);
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("Gemini returned an empty AI Plan.");
+  }
+
+  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+  const parsedJson = JSON.parse(cleaned) as unknown;
+  const validated = AiOnboardingPlanSchema.parse(parsedJson);
+
+  // Strictly reconcile every exerciseId against the real DB catalog
+  const reconciledSessions = validated.sessions
+    .map((secSession) => ({
+      ...secSession,
+      sections: secSession.sections
+        .map((sec) => ({
+          ...sec,
+          exercises: sec.exercises
+            .map((ex) => {
+              let match = byId.get(ex.exerciseId);
+              if (!match) {
+                match = byNameLower.get(ex.exerciseName.toLowerCase().trim());
+              }
+              if (!match) {
+                const needle = ex.exerciseName.toLowerCase().trim();
+                match = input.exercises.find(
+                  (c) => c.name.toLowerCase().includes(needle) || needle.includes(c.name.toLowerCase())
+                );
+              }
+              if (!match) return null;
+              return {
+                ...ex,
+                exerciseId: match.id,
+                exerciseName: match.name,
+              };
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null),
+        }))
+        .filter((sec) => sec.exercises.length > 0),
+    }))
+    .filter((s) => s.sections.length > 0);
+
+  if (reconciledSessions.length === 0) {
+    throw new Error("AI Plan did not match exercises in your database. Please try again.");
+  }
+
+  return {
+    ...validated,
+    sessions: reconciledSessions,
+  };
+}
+
 export interface VeoGenerationRequest {
   prompt: string;
   referenceImageBase64?: string | null;

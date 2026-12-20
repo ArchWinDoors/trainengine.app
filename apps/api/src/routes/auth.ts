@@ -22,7 +22,7 @@ import {
   verifyStatePayload,
 } from "../lib/crypto.js";
 import { sendPasswordResetEmail } from "../lib/email.js";
-import { assignStarterWorkoutsToClient } from "../lib/starterWorkouts.js";
+import { assignStarterWorkoutsToClient, linkOnboardingToClient } from "../lib/starterWorkouts.js";
 import {
   clearSessionCookie,
   extractSessionToken,
@@ -192,6 +192,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       });
 
       await assignStarterWorkoutsToClient(req.tenant.trainerId, created.id);
+      await linkOnboardingToClient(req.tenant.trainerId, created.id, created.email);
       const sessionToken = await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
       return reply.code(201).send({
         user: {
@@ -284,6 +285,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
 
     await assignStarterWorkoutsToClient(req.tenant.trainerId, created.id);
+    await linkOnboardingToClient(req.tenant.trainerId, created.id, created.email);
     const sessionToken = await createSessionForUser(req, reply, { id: created.id, trainerId: req.tenant.trainerId });
     return reply.code(201).send({
       user: {
@@ -854,11 +856,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
          VALUES ($1, $2, $3, $4, now() + interval '60 seconds')`,
         [exchangeCode, userId, payload.trainerId, payload.returnHost]
       );
-      return { userId, isNewClient };
+      return { userId, isNewClient, email };
     });
 
     if (typeof resolvedUser === "object" && resolvedUser?.isNewClient && payload.trainerId) {
       await assignStarterWorkoutsToClient(payload.trainerId, resolvedUser.userId);
+      if (resolvedUser.email) {
+        await linkOnboardingToClient(payload.trainerId, resolvedUser.userId, resolvedUser.email);
+      }
     }
 
     const proto = getPublicProtocol(req);

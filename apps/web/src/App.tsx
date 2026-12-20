@@ -21,6 +21,7 @@ import { useApp } from "./context/AppContext";
 import { isNativeApp } from "./lib/native";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
+import { OnboardingFormPage } from "./pages/OnboardingFormPage";
 import { PrivacyPolicyPage } from "./pages/PrivacyPolicyPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { TermsOfServicePage } from "./pages/TermsOfServicePage";
@@ -87,6 +88,7 @@ export function App() {
         <Route path="/welcome" element={<TrainerLandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/invite/:token" element={<LoginPage />} />
+        <Route path="/onboarding/:token" element={<OnboardingFormPage />} />
         <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />

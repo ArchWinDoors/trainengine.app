@@ -21,7 +21,8 @@ import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { verifyCustomDomain } from "../lib/domainVerify.js";
-import { sendClientInviteEmail, sendPasswordResetEmail } from "../lib/email.js";
+import { sendClientInviteEmail, sendClientOnboardingEmail, sendPasswordResetEmail } from "../lib/email.js";
+import { AiPlanSessionSchema, generateAiPlanFromOnboarding, isGeminiConfigured } from "../lib/gemini.js";
 import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
 import {
   ALLOWED_TECHNIQUE_VIDEO_MIME,
@@ -240,6 +241,18 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
          WHERE client_id = $1 ORDER BY logged_date DESC LIMIT 30`,
         [clientId]
       );
+      const onboardingRes = await db.query(
+        `SELECT id, client_id, email, full_name, status, responses, waiver_accepted,
+                signed_name, to_char(signed_date, 'YYYY-MM-DD') AS signed_date,
+                (ai_plan IS NOT NULL) AS has_ai_plan, ai_generated_at,
+                completed_at, expires_at, created_at
+         FROM client_onboarding_requests
+         WHERE trainer_id = $1
+           AND (client_id = $2 OR LOWER(email) = LOWER($3))
+         ORDER BY (status = 'completed') DESC, created_at DESC
+         LIMIT 1`,
+        [trainerId, clientId, clientRes.rows[0].email]
+      );
 
       return {
         client: clientRes.rows[0],
@@ -252,6 +265,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         steps: steps.rows,
         activities: activities.rows,
         bodyWeights: bodyWeights.rows,
+        latestOnboarding: onboardingRes.rows[0] ?? null,
       };
     });
 
@@ -1921,5 +1935,408 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       return { categories: cats.rows, habitTemplates: templates.rows };
     });
     return reply.send(data);
+  });
+
+  // ============================================================
+  // 8. CLIENT ONBOARDING QUESTIONNAIRE, WAIVER & AI PLAN
+  // ============================================================
+  app.get<{ Querystring: { clientId?: string } }>("/api/trainer/onboarding", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.query.clientId?.trim() || null;
+
+    const requests = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `SELECT r.id, r.client_id, r.email, r.full_name, r.status, r.responses,
+                r.waiver_accepted, r.signed_name,
+                to_char(r.signed_date, 'YYYY-MM-DD') AS signed_date,
+                (r.ai_plan IS NOT NULL) AS has_ai_plan,
+                r.ai_generated_at, r.expires_at, r.completed_at, r.created_at,
+                u.full_name AS linked_client_name
+         FROM client_onboarding_requests r
+         LEFT JOIN users u ON u.id = r.client_id
+         WHERE r.trainer_id = $1
+           AND ($2::uuid IS NULL OR r.client_id = $2::uuid)
+         ORDER BY r.created_at DESC
+         LIMIT 100`,
+        [trainerId, clientId]
+      );
+      return res.rows;
+    });
+    return reply.send({ requests, aiConfigured: isGeminiConfigured() });
+  });
+
+  app.get<{ Params: { id: string } }>("/api/trainer/onboarding/:id", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const row = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `SELECT r.id, r.client_id, r.email, r.full_name, r.status, r.responses,
+                r.waiver_accepted, r.signed_name,
+                to_char(r.signed_date, 'YYYY-MM-DD') AS signed_date,
+                r.signature_data, r.ai_plan, r.ai_generated_at,
+                r.expires_at, r.completed_at, r.created_at,
+                u.full_name AS linked_client_name
+         FROM client_onboarding_requests r
+         LEFT JOIN users u ON u.id = r.client_id
+         WHERE r.id = $1 AND r.trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!row) return reply.code(404).send({ error: "Onboarding form not found" });
+    return reply.send({ request: row, aiConfigured: isGeminiConfigured() });
+  });
+
+  app.post("/api/trainer/onboarding", trainerOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        email: z.string().trim().email("Please enter a valid email address"),
+        fullName: z.string().trim().max(120).optional(),
+        clientId: z.string().uuid().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid onboarding request payload", details: parsed.error.flatten() });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const cleanEmail = parsed.data.email.toLowerCase();
+    const rawToken = generateOpaqueToken(24);
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + 14 * 86_400_000);
+
+    const created = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      let resolvedClientId = parsed.data.clientId ?? null;
+      let resolvedName = parsed.data.fullName?.trim() || null;
+
+      if (resolvedClientId) {
+        const cRes = await db.query<{ id: string; full_name: string }>(
+          `SELECT id, full_name FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client' LIMIT 1`,
+          [resolvedClientId, trainerId]
+        );
+        if (cRes.rowCount === 0) {
+          resolvedClientId = null;
+        } else if (!resolvedName) {
+          resolvedName = cRes.rows[0].full_name;
+        }
+      } else {
+        const cRes = await db.query<{ id: string; full_name: string }>(
+          `SELECT id, full_name FROM users WHERE trainer_id = $1 AND role = 'client' AND LOWER(email) = $2 LIMIT 1`,
+          [trainerId, cleanEmail]
+        );
+        if (cRes.rows[0]) {
+          resolvedClientId = cRes.rows[0].id;
+          if (!resolvedName) resolvedName = cRes.rows[0].full_name;
+        }
+      }
+
+      const res = await db.query(
+        `INSERT INTO client_onboarding_requests (trainer_id, client_id, email, full_name, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, client_id, email, full_name, status, expires_at, created_at`,
+        [trainerId, resolvedClientId, cleanEmail, resolvedName, tokenHash, expiresAt]
+      );
+      return res.rows[0];
+    });
+
+    const fwdProto = req.headers["x-forwarded-proto"];
+    const isHttps =
+      config.NODE_ENV === "production" ||
+      (typeof fwdProto === "string" && fwdProto.split(",")[0].trim().toLowerCase() === "https");
+    const proto = isHttps ? "https" : "http";
+    const host = req.tenant?.hostname ?? config.PLATFORM_DOMAIN;
+    const onboardingUrl = `${proto}://${host}/onboarding/${rawToken}`;
+
+    const mailRes = await sendClientOnboardingEmail({
+      to: created.email,
+      recipientName: created.full_name,
+      brandName: req.tenant?.brandName ?? "TrainEngine",
+      primaryColorHex: req.tenant?.tokens.primary ?? "#34D399",
+      onboardingUrl,
+    });
+
+    return reply.code(201).send({
+      request: created,
+      onboardingUrl,
+      emailed: mailRes.sent,
+      emailError: mailRes.error,
+    });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/trainer/onboarding/:id", trainerOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM client_onboarding_requests WHERE id = $1 AND trainer_id = $2 RETURNING id`,
+        [req.params.id, trainerId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Onboarding form not found" });
+    return reply.send({ ok: true });
+  });
+
+  // Generate an AI Plan grounded strictly in TrainEngine's Exercise DB from a completed onboarding form
+  app.post<{ Params: { id: string } }>("/api/trainer/onboarding/:id/ai-plan", trainerOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        trainerNotes: z.string().trim().max(800).optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid AI Plan request payload" });
+    }
+    if (!isGeminiConfigured()) {
+      return reply.code(501).send({
+        error: "AI Plan requires GEMINI_API_KEY to be configured on the server.",
+      });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const loaded = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const reqRes = await db.query<{
+        id: string;
+        full_name: string | null;
+        status: string;
+        responses: Record<string, unknown>;
+      }>(
+        `SELECT id, full_name, status, responses
+         FROM client_onboarding_requests
+         WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      const onboarding = reqRes.rows[0];
+      if (!onboarding) return null;
+
+      const exRes = await db.query<{
+        id: string;
+        name: string;
+        category: string;
+        equipment: string | null;
+        primary_muscles: string[] | null;
+      }>(
+        `SELECT id, name, category, equipment, primary_muscles
+         FROM exercises
+         WHERE trainer_id IS NULL OR trainer_id = $1
+         ORDER BY (trainer_id IS NULL) ASC, (demo_video_key IS NOT NULL OR thumbnail_key IS NOT NULL) DESC, name ASC
+         LIMIT 350`,
+        [trainerId]
+      );
+      return { onboarding, exercises: exRes.rows };
+    });
+
+    if (!loaded) return reply.code(404).send({ error: "Onboarding form not found" });
+    if (loaded.onboarding.status !== "completed") {
+      return reply.code(400).send({ error: "Wait for the client to complete the onboarding form before generating an AI Plan." });
+    }
+
+    try {
+      const aiPlan = await generateAiPlanFromOnboarding({
+        clientName: loaded.onboarding.full_name,
+        responses: loaded.onboarding.responses ?? {},
+        exercises: loaded.exercises.map((e) => ({
+          id: e.id,
+          name: e.name,
+          category: e.category,
+          equipment: e.equipment,
+          primaryMuscles: e.primary_muscles ?? [],
+        })),
+        trainerNotes: parsed.data.trainerNotes,
+      });
+
+      const saved = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query<{ ai_generated_at: string }>(
+          `UPDATE client_onboarding_requests
+           SET ai_plan = $3::jsonb, ai_generated_at = now(), updated_at = now()
+           WHERE id = $1 AND trainer_id = $2
+           RETURNING ai_generated_at`,
+          [req.params.id, trainerId, JSON.stringify(aiPlan)]
+        );
+        return res.rows[0];
+      });
+
+      return reply.send({ aiPlan, aiGeneratedAt: saved?.ai_generated_at ?? new Date().toISOString() });
+    } catch (err) {
+      req.log.error({ err }, "AI Plan generation failed");
+      // Return 422 (never 502) so Cloudflare/Nginx never strips CORS headers
+      return reply.code(422).send({
+        error: err instanceof Error ? err.message : "Could not generate AI Plan right now. Please try again.",
+      });
+    }
+  });
+
+  // Save selected AI Plan sessions as real Workout Plans (+ optionally assign to client & apply nutrition targets)
+  app.post<{ Params: { id: string } }>("/api/trainer/onboarding/:id/ai-plan/apply", trainerOnly, async (req, reply) => {
+    const ApplySchema = z.object({
+      sessions: z.array(AiPlanSessionSchema).min(1).max(6),
+      assignToClient: z.boolean().optional().default(true),
+      applyNutritionTargets: z.boolean().optional().default(false),
+      recommendedNutrition: z
+        .object({
+          calories: z.coerce.number().int().min(1000).max(6000).nullable().optional(),
+          proteinG: z.coerce.number().int().min(40).max(400).nullable().optional(),
+          carbsG: z.coerce.number().int().min(20).max(800).nullable().optional(),
+          fatG: z.coerce.number().int().min(20).max(250).nullable().optional(),
+        })
+        .optional(),
+    });
+    const parsed = ApplySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid AI Plan apply payload", details: parsed.error.flatten() });
+    }
+
+    const trainerId = req.authUser!.trainerId!;
+    const d = parsed.data;
+
+    const applied = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      const obRes = await db.query<{ id: string; client_id: string | null; email: string }>(
+        `SELECT id, client_id, email
+         FROM client_onboarding_requests
+         WHERE id = $1 AND trainer_id = $2`,
+        [req.params.id, trainerId]
+      );
+      const ob = obRes.rows[0];
+      if (!ob) return { error: "NOT_FOUND" as const };
+
+      // Also auto-resolve client by email if they signed up since the form was created
+      let clientId = ob.client_id;
+      if (!clientId) {
+        const uRes = await db.query<{ id: string }>(
+          `SELECT id FROM users WHERE trainer_id = $1 AND role = 'client' AND LOWER(email) = LOWER($2) LIMIT 1`,
+          [trainerId, ob.email]
+        );
+        if (uRes.rows[0]) {
+          clientId = uRes.rows[0].id;
+          await db.query(`UPDATE client_onboarding_requests SET client_id = $2 WHERE id = $1`, [ob.id, clientId]);
+        }
+      }
+
+      // Collect & verify every exerciseId exists in global or trainer exercise library
+      const requestedIds = Array.from(
+        new Set(d.sessions.flatMap((s) => s.sections.flatMap((sec) => sec.exercises.map((e) => e.exerciseId))))
+      );
+      const validExRes = await db.query<{ id: string }>(
+        `SELECT id FROM exercises WHERE id = ANY($1::uuid[]) AND (trainer_id IS NULL OR trainer_id = $2)`,
+        [requestedIds, trainerId]
+      );
+      const validIdSet = new Set(validExRes.rows.map((r) => r.id));
+      const missingIds = requestedIds.filter((id) => !validIdSet.has(id));
+      if (missingIds.length > 0) {
+        return { error: "INVALID_EXERCISES" as const, missingIds };
+      }
+
+      const createdSchemas: Array<{ id: string; title: string; suggestedDays: number[] }> = [];
+
+      for (const session of d.sessions) {
+        const sRes = await db.query<{ id: string }>(
+          `INSERT INTO workout_schemas (trainer_id, title, workout_notes, is_template, is_starter)
+           VALUES ($1, $2, $3, FALSE, FALSE)
+           RETURNING id`,
+          [trainerId, session.title, session.workoutNotes || null]
+        );
+        const schemaId = sRes.rows[0].id;
+
+        for (const [sIdx, sec] of session.sections.entries()) {
+          const secRes = await db.query<{ id: string }>(
+            `INSERT INTO workout_schema_sections (trainer_id, schema_id, title, section_type, section_notes, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING id`,
+            [trainerId, schemaId, sec.title, sec.sectionType, sec.sectionNotes || null, sIdx]
+          );
+          const sectionId = secRes.rows[0].id;
+
+          for (const [eIdx, ex] of sec.exercises.entries()) {
+            await db.query(
+              `INSERT INTO workout_schema_exercises (
+                 trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
+                 rep_range_label, rir_target, rest_seconds, tracking_columns, coach_cue
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+              [
+                trainerId,
+                sectionId,
+                ex.exerciseId,
+                eIdx,
+                ex.prescribedSets,
+                ex.repRangeLabel || "8-12",
+                ex.rirTarget || null,
+                ex.restSeconds ?? 90,
+                ["reps", "weight"],
+                ex.coachCue || null,
+              ]
+            );
+          }
+        }
+
+        createdSchemas.push({
+          id: schemaId,
+          title: session.title,
+          suggestedDays: session.suggestedDays ?? [],
+        });
+      }
+
+      let assignedCount = 0;
+      if (d.assignToClient && clientId) {
+        const maxOrderRes = await db.query<{ next_order: number }>(
+          `SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
+           FROM client_workout_assignments
+           WHERE trainer_id = $1 AND client_id = $2 AND is_active = TRUE`,
+          [trainerId, clientId]
+        );
+        let nextOrder = maxOrderRes.rows[0]?.next_order ?? 0;
+
+        for (const sc of createdSchemas) {
+          const cleanDays =
+            sc.suggestedDays.length > 0 ? Array.from(new Set(sc.suggestedDays)).sort((a, b) => a - b) : null;
+          await db.query(
+            `INSERT INTO client_workout_assignments (trainer_id, client_id, schema_id, schedule_days, sort_order, is_active)
+             VALUES ($1, $2, $3, $4, $5, TRUE)`,
+            [trainerId, clientId, sc.id, cleanDays, nextOrder]
+          );
+          nextOrder += 1;
+          assignedCount += 1;
+        }
+      }
+
+      let nutritionApplied = false;
+      if (d.applyNutritionTargets && clientId && d.recommendedNutrition?.calories) {
+        await db.query(
+          `INSERT INTO client_nutrition_targets (client_id, trainer_id, calories, protein_g, carbs_g, fat_g, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, now())
+           ON CONFLICT (client_id) DO UPDATE
+             SET calories = EXCLUDED.calories,
+                 protein_g = EXCLUDED.protein_g,
+                 carbs_g = EXCLUDED.carbs_g,
+                 fat_g = EXCLUDED.fat_g,
+                 updated_at = now()`,
+          [
+            clientId,
+            trainerId,
+            d.recommendedNutrition.calories,
+            d.recommendedNutrition.proteinG ?? null,
+            d.recommendedNutrition.carbsG ?? null,
+            d.recommendedNutrition.fatG ?? null,
+          ]
+        );
+        nutritionApplied = true;
+      }
+
+      return {
+        createdSchemas,
+        assignedCount,
+        clientId,
+        nutritionApplied,
+      };
+    });
+
+    if ("error" in applied) {
+      if (applied.error === "NOT_FOUND") {
+        return reply.code(404).send({ error: "Onboarding form not found" });
+      }
+      return reply.code(400).send({
+        error: "One or more exercises in the AI Plan could not be found in your Exercise Library.",
+        missingIds: applied.missingIds,
+      });
+    }
+
+    return reply.code(201).send(applied);
   });
 }

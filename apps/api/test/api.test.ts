@@ -2033,4 +2033,215 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
     });
   });
+
+  it("supports client onboarding questionnaire, liability waiver signature, and AI Plan apply flow", async () => {
+    const trainerLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+    });
+    assert.equal(trainerLogin.statusCode, 200);
+    const trainerCookie = trainerLogin.headers["set-cookie"] as string;
+
+    // Look up an existing client & exercise from the catalog
+    const clientsRes = await app.inject({
+      method: "GET",
+      url: "/api/trainer/clients",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const client = clientsRes.json().clients[0] as { id: string; email: string; full_name: string };
+    assert.ok(client?.id);
+
+    const exRes = await app.inject({
+      method: "GET",
+      url: "/api/trainer/exercises",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    const ex1 = exRes.json().exercises[0] as { id: string; name: string };
+    assert.ok(ex1?.id);
+
+    let onboardingId: string | null = null;
+    const createdSchemaIds: string[] = [];
+
+    try {
+      // 1. Trainer creates onboarding request for client
+      const createRes = await app.inject({
+        method: "POST",
+        url: "/api/trainer/onboarding",
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+        payload: { email: client.email, fullName: client.full_name, clientId: client.id },
+      });
+      assert.equal(createRes.statusCode, 201);
+      onboardingId = createRes.json().request.id as string;
+      const onboardingUrl = createRes.json().onboardingUrl as string;
+      const token = onboardingUrl.split("/onboarding/")[1];
+      assert.ok(token && token.length > 10);
+
+      // 2. Public GET without authentication loads pending onboarding form
+      const pubGet = await app.inject({
+        method: "GET",
+        url: `/api/public/onboarding/${token}`,
+        headers: { "x-dev-host": "apex.trainengine.app" },
+      });
+      assert.equal(pubGet.statusCode, 200);
+      assert.equal(pubGet.json().request.status, "pending");
+
+      // 3. Public POST rejects missing waiver/signature
+      const badSubmit = await app.inject({
+        method: "POST",
+        url: `/api/public/onboarding/${token}`,
+        headers: { "x-dev-host": "apex.trainengine.app" },
+        payload: {
+          fullName: client.full_name,
+          experienceLevel: "I currently workout weekly",
+          mainReasons: ["Increase muscle mass"],
+          equipmentAccess: "Full Gym",
+          daysPerWeek: 3,
+          sessionMinutes: 45,
+          waiverAccepted: false,
+          signedName: client.full_name,
+          signedDate: "2026-12-20",
+          signatureData: "",
+        },
+      });
+      assert.equal(badSubmit.statusCode, 400);
+
+      // 4. Valid submission with all sections, injuries, waiver, signature, name, and date
+      const fakePngSig = "data:image/png;base64," + "A".repeat(300);
+      const okSubmit = await app.inject({
+        method: "POST",
+        url: `/api/public/onboarding/${token}`,
+        headers: { "x-dev-host": "apex.trainengine.app" },
+        payload: {
+          fullName: client.full_name,
+          experienceLevel: "I worked out in the past and want to get back into it",
+          mainReasons: ["Increase muscle mass", "Tone up / Reshape Body"],
+          successLooksLike: ["Feel stronger", "Have more energy"],
+          targetFocusAreas: ["Glutes", "Back", "Core"],
+          enjoyedActivities: ["Strength training", "Walking"],
+          pastChallenges: ["Lack of accountability", "Injuries"],
+          equipmentAccess: "Full Gym",
+          daysPerWeek: 3,
+          sessionMinutes: 45,
+          injuriesAreas: ["Lower Back"],
+          injuriesDetails: "Mild lower back tightness with heavy deadlifts",
+          medicalConditions: "None",
+          exercisesToAvoid: "Heavy conventional deadlifts",
+          age: 32,
+          sex: "female",
+          heightCm: 168,
+          currentWeightKg: 65,
+          goalWeightKg: 62,
+          waiverAccepted: true,
+          signedName: client.full_name,
+          signedDate: "2026-12-20",
+          signatureData: fakePngSig,
+        },
+      });
+      assert.equal(okSubmit.statusCode, 200);
+      assert.equal(okSubmit.json().ok, true);
+
+      // Duplicate submission rejected
+      const dupSubmit = await app.inject({
+        method: "POST",
+        url: `/api/public/onboarding/${token}`,
+        headers: { "x-dev-host": "apex.trainengine.app" },
+        payload: {
+          fullName: client.full_name,
+          experienceLevel: "Full",
+          mainReasons: ["Lose weight"],
+          equipmentAccess: "Full Gym",
+          daysPerWeek: 3,
+          sessionMinutes: 45,
+          waiverAccepted: true,
+          signedName: client.full_name,
+          signedDate: "2026-12-20",
+          signatureData: fakePngSig,
+        },
+      });
+      assert.equal(dupSubmit.statusCode, 409);
+
+      // 5. Trainer detail & Client 360 show completed onboarding + signature + injuries
+      const detailRes = await app.inject({
+        method: "GET",
+        url: `/api/trainer/onboarding/${onboardingId}`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      });
+      assert.equal(detailRes.statusCode, 200);
+      assert.equal(detailRes.json().request.status, "completed");
+      assert.equal(detailRes.json().request.waiver_accepted, true);
+      assert.equal(detailRes.json().request.signed_name, client.full_name);
+      assert.equal(detailRes.json().request.signed_date, "2026-12-20");
+      assert.equal(detailRes.json().request.signature_data, fakePngSig);
+
+      const c360 = await app.inject({
+        method: "GET",
+        url: `/api/trainer/clients/${client.id}/360`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+      });
+      assert.equal(c360.statusCode, 200);
+      assert.equal(c360.json().latestOnboarding.id, onboardingId);
+      assert.equal(c360.json().latestOnboarding.status, "completed");
+
+      // 6. Apply AI Plan sessions grounded in DB exercises & nutrition targets
+      const applyRes = await app.inject({
+        method: "POST",
+        url: `/api/trainer/onboarding/${onboardingId}/ai-plan/apply`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+        payload: {
+          assignToClient: true,
+          applyNutritionTargets: true,
+          recommendedNutrition: { calories: 2050, proteinG: 145, carbsG: 210, fatG: 65 },
+          sessions: [
+            {
+              title: "AI Onboarding Test — Full Body A",
+              suggestedDays: [1, 4],
+              workoutNotes: "Back-friendly session",
+              sections: [
+                {
+                  title: "Workout",
+                  sectionType: "regular",
+                  exercises: [
+                    {
+                      exerciseId: ex1.id,
+                      exerciseName: ex1.name,
+                      prescribedSets: 3,
+                      repRangeLabel: "8-10",
+                      rirTarget: "2",
+                      restSeconds: 90,
+                      coachCue: "Brace core softly",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      assert.equal(applyRes.statusCode, 201);
+      const applyJson = applyRes.json();
+      assert.equal(applyJson.createdSchemas.length, 1);
+      assert.equal(applyJson.assignedCount, 1);
+      assert.equal(applyJson.nutritionApplied, true);
+      for (const sc of applyJson.createdSchemas as Array<{ id: string }>) {
+        createdSchemaIds.push(sc.id);
+      }
+    } finally {
+      for (const sid of createdSchemaIds) {
+        await app.inject({
+          method: "DELETE",
+          url: `/api/trainer/schemas/${sid}`,
+          headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+        });
+      }
+      if (onboardingId) {
+        await app.inject({
+          method: "DELETE",
+          url: `/api/trainer/onboarding/${onboardingId}`,
+          headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+        });
+      }
+    }
+  });
 });
