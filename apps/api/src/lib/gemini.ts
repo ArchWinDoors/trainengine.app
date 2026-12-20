@@ -181,25 +181,48 @@ export async function estimateMealWithGemini(input: {
     });
   }
 
-  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(config.GEMINI_TEXT_MODEL)}:generateContent`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": config.GEMINI_API_KEY,
-    },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
+  const candidateModels = Array.from(
+    new Set([
+      (config.GEMINI_TEXT_MODEL || "gemini-2.5-flash").trim(),
+      "gemini-2.5-flash",
+      "gemini-flash-latest",
+    ])
+  );
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini (${config.GEMINI_TEXT_MODEL}) error — ${extractGoogleError(res.status, errText)}`);
+  let res: Response | null = null;
+  let usedModel = candidateModels[0];
+  let lastErrText = "";
+
+  for (const model of candidateModels) {
+    usedModel = model;
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+    const attempt = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (attempt.ok) {
+      res = attempt;
+      break;
+    }
+    lastErrText = await attempt.text().catch(() => "");
+    // Only retry another model name on 404 (model not found / deprecated)
+    if (attempt.status !== 404) {
+      throw new Error(`Gemini (${model}) error — ${extractGoogleError(attempt.status, lastErrText)}`);
+    }
+  }
+
+  if (!res) {
+    throw new Error(`Gemini (${usedModel}) error — ${extractGoogleError(404, lastErrText)}`);
   }
 
   const json = (await res.json()) as {
@@ -212,7 +235,18 @@ export async function estimateMealWithGemini(input: {
 
   const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
   const parsedJson = JSON.parse(cleaned) as unknown;
-  const validated = MealEstimateResultSchema.parse(parsedJson);
+  const normalizedInput = Array.isArray(parsedJson)
+    ? { mealSummary: "Estimated Meal", confidence: "medium", items: parsedJson }
+    : parsedJson && typeof parsedJson === "object"
+      ? {
+          ...(parsedJson as Record<string, unknown>),
+          confidence:
+            typeof (parsedJson as Record<string, unknown>).confidence === "string"
+              ? String((parsedJson as Record<string, unknown>).confidence).toLowerCase()
+              : "medium",
+        }
+      : parsedJson;
+  const validated = MealEstimateResultSchema.parse(normalizedInput);
   return {
     ...validated,
     items: validated.items.map((it) => ({

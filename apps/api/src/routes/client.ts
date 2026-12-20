@@ -1758,7 +1758,9 @@ export async function registerClientRoutes(app: FastifyInstance) {
       const estimate = await estimateMealWithGemini(parsed.data);
       return reply.send({ estimate });
     } catch (err) {
-      return reply.code(502).send({
+      req.log.error({ err }, "AI meal estimation failed");
+      // Use 422 (not 502) so Nginx/Cloudflare never intercept the error body or strip CORS headers
+      return reply.code(422).send({
         error: err instanceof Error ? err.message : "Could not estimate meal right now.",
       });
     }
