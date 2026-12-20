@@ -106,6 +106,127 @@ export async function autofillExerciseWithGemini(input: {
   return ExerciseAutofillResultSchema.parse(parsedJson);
 }
 
+export const MealEstimateItemSchema = z.object({
+  name: z.string().trim().min(1).max(140),
+  servingDesc: z.string().trim().min(1).max(80).default("1 serving"),
+  servingGrams: z.coerce.number().min(1).max(3000).default(100),
+  calories: z.coerce.number().min(0).max(5000),
+  proteinG: z.coerce.number().min(0).max(400).default(0),
+  carbsG: z.coerce.number().min(0).max(600).default(0),
+  fatG: z.coerce.number().min(0).max(300).default(0),
+  fiberG: z.coerce.number().min(0).max(150).default(0),
+});
+
+export const MealEstimateResultSchema = z.object({
+  mealSummary: z.string().trim().max(240).default("Estimated Meal"),
+  confidence: z.enum(["high", "medium", "low"]).default("medium"),
+  items: z.array(MealEstimateItemSchema).min(1).max(12),
+});
+
+export type MealEstimateResult = z.infer<typeof MealEstimateResultSchema>;
+
+/**
+ * Estimates per-item calories and macros from a natural-language meal description
+ * and/or a meal photo using Gemini Flash multimodal structured JSON output.
+ */
+export async function estimateMealWithGemini(input: {
+  description?: string | null;
+  imageBase64?: string | null;
+  imageMimeType?: string | null;
+}): Promise<MealEstimateResult> {
+  if (!isGeminiConfigured()) {
+    throw new Error("GEMINI_API_KEY is not configured on the server.");
+  }
+  const desc = input.description?.trim() || "";
+  const img = input.imageBase64?.trim() || "";
+  if (!desc && !img) {
+    throw new Error("Provide a meal description or photo.");
+  }
+
+  const prompt = [
+    `You are a registered sports dietitian estimating realistic calories and macronutrients for a fitness tracking app (use standard Australian/NZ/metric portion sizes unless specified).`,
+    desc ? `User meal description: "${desc}"` : "Analyze the attached meal photo and identify each distinct food/drink component.",
+    img && desc ? "Use BOTH the photo and the user description together for best accuracy." : "",
+    ``,
+    `Break the meal into clear, separate items (e.g. "Poached Eggs (2)", "Sourdough Toast (2 slices)", "Avocado (1/2)", "Flat White (Full Cream)").`,
+    `Return ONLY valid JSON matching this exact shape:`,
+    `{`,
+    `  "mealSummary": "Short 3-6 word meal title",`,
+    `  "confidence": "high" | "medium" | "low",`,
+    `  "items": [`,
+    `    {`,
+    `      "name": "Food item name",`,
+    `      "servingDesc": "e.g. 2 large eggs (110g) or 150g cooked",`,
+    `      "servingGrams": 110,`,
+    `      "calories": 156,`,
+    `      "proteinG": 13.6,`,
+    `      "carbsG": 0.8,`,
+    `      "fatG": 10.8,`,
+    `      "fiberG": 0`,
+    `    }`,
+    `  ]`,
+    `}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (img) {
+    const cleanBase64 = img.replace(/^data:[^;]+;base64,/i, "");
+    parts.push({
+      inlineData: {
+        mimeType: input.imageMimeType || "image/jpeg",
+        data: cleanBase64,
+      },
+    });
+  }
+
+  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(config.GEMINI_TEXT_MODEL)}:generateContent`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": config.GEMINI_API_KEY,
+    },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Gemini (${config.GEMINI_TEXT_MODEL}) error — ${extractGoogleError(res.status, errText)}`);
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("Gemini returned an empty nutrition estimate.");
+  }
+
+  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+  const parsedJson = JSON.parse(cleaned) as unknown;
+  const validated = MealEstimateResultSchema.parse(parsedJson);
+  return {
+    ...validated,
+    items: validated.items.map((it) => ({
+      ...it,
+      calories: Math.round(it.calories),
+      proteinG: Math.round(it.proteinG * 10) / 10,
+      carbsG: Math.round(it.carbsG * 10) / 10,
+      fatG: Math.round(it.fatG * 10) / 10,
+      fiberG: Math.round(it.fiberG * 10) / 10,
+      servingGrams: Math.round(it.servingGrams * 10) / 10,
+    })),
+  };
+}
+
 export interface VeoGenerationRequest {
   prompt: string;
   referenceImageBase64?: string | null;

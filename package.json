@@ -13,6 +13,7 @@
     "typecheck": "npm --workspace=@trainengine/shared run typecheck && npm --workspace=@trainengine/api run typecheck && npm --workspace=@trainengine/web run typecheck",
     "db:migrate": "npm --workspace=@trainengine/api run db:migrate",
     "db:seed": "npm --workspace=@trainengine/api run db:seed",
+    "db:seed-foods": "npm --workspace=@trainengine/api run db:seed-foods",
     "db:import-ivy": "npm --workspace=@trainengine/api run db:import-ivy",
     "db:import-catalog": "npm --workspace=@trainengine/api run db:import-catalog",
     "db:copy-workout": "npm --workspace=@trainengine/api run db:copy-workout --",

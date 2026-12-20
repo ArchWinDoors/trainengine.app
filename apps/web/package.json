@@ -24,6 +24,7 @@
     "@capgo/capacitor-health": "^8.14.1",
     "@tanstack/react-query": "^5.69.0",
     "@trainengine/shared": "*",
+    "html5-qrcode": "^2.3.9",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.4.0"

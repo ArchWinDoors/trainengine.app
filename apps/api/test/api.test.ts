@@ -1916,4 +1916,121 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       });
     }
   });
+
+  it("supports nutrition food search, barcode lookup, daily targets, saved meals, and log edit/delete", async () => {
+    const clientLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+      payload: { email: "ivy.chen@gmail.com", password: "ClientPass123!" },
+    });
+    const rawC = clientLogin.headers["set-cookie"];
+    const clientCookie = (Array.isArray(rawC) ? rawC[0] : String(rawC ?? "")).split(";")[0];
+
+    // 1. Search seeded curated food database
+    const searchRes = await app.inject({
+      method: "GET",
+      url: "/api/client/nutrition/foods/search?q=chicken&external=0",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(searchRes.statusCode, 200);
+    assert.ok(searchRes.json().local.length > 0, "Should match seeded Chicken Breast foods");
+
+    // 2. Barcode lookup (hits local Postgres curated YoPRO barcode instantaneously)
+    const barcodeRes = await app.inject({
+      method: "GET",
+      url: "/api/client/nutrition/barcode/9344962001707",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(barcodeRes.statusCode, 200);
+    assert.equal(barcodeRes.json().cached, true);
+    assert.ok(barcodeRes.json().food.name.toLowerCase().includes("yopro"));
+
+    // 3. Set daily nutrition targets
+    const targetRes = await app.inject({
+      method: "PUT",
+      url: "/api/client/nutrition/targets",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { calories: 2100, proteinG: 160, carbsG: 210, fatG: 65 },
+    });
+    assert.equal(targetRes.statusCode, 200);
+    assert.equal(targetRes.json().target.calories, 2100);
+
+    // 4. Log food, edit it, and delete it
+    const testDate = "2026-12-10";
+    const logRes = await app.inject({
+      method: "POST",
+      url: "/api/client/nutrition/log",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: {
+        loggedDate: testDate,
+        mealSlot: "breakfast",
+        itemName: "Rolled Oats",
+        calories: 192,
+        proteinG: 6.5,
+        carbsG: 31.2,
+        fatG: 4.1,
+        servings: 1,
+        servingDesc: "50g",
+      },
+    });
+    assert.equal(logRes.statusCode, 201);
+    const entryId = logRes.json().entry.id as string;
+
+    const patchRes = await app.inject({
+      method: "PATCH",
+      url: `/api/client/nutrition/log/${entryId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { calories: 288, servings: 1.5, servingDesc: "75g" },
+    });
+    assert.equal(patchRes.statusCode, 200);
+    assert.equal(patchRes.json().entry.calories, 288);
+
+    const delRes = await app.inject({
+      method: "DELETE",
+      url: `/api/client/nutrition/log/${entryId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+    assert.equal(delRes.statusCode, 200);
+
+    // 5. Create saved meal, 1-tap log it, then clean up
+    const mealRes = await app.inject({
+      method: "POST",
+      url: "/api/client/nutrition/meals",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: {
+        name: "Post-Workout Combo",
+        items: [
+          { itemName: "Whey Protein Isolate", calories: 115, proteinG: 26, carbsG: 1.2, fatG: 0.5 },
+          { itemName: "Banana", calories: 105, proteinG: 1.3, carbsG: 26.9, fatG: 0.4 },
+        ],
+      },
+    });
+    assert.equal(mealRes.statusCode, 201);
+    const mealId = mealRes.json().meal.id as string;
+    assert.equal(mealRes.json().meal.calories, 220);
+
+    const logMealRes = await app.inject({
+      method: "POST",
+      url: `/api/client/nutrition/meals/${mealId}/log`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      payload: { mealSlot: "snacks", loggedDate: testDate },
+    });
+    assert.equal(logMealRes.statusCode, 201);
+    assert.equal(logMealRes.json().entries.length, 2);
+
+    // Clean up logged entries and saved meal
+    for (const e of logMealRes.json().entries as Array<{ id: string }>) {
+      await app.inject({
+        method: "DELETE",
+        url: `/api/client/nutrition/log/${e.id}`,
+        headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+      });
+    }
+    await app.inject({
+      method: "DELETE",
+      url: `/api/client/nutrition/meals/${mealId}`,
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: clientCookie },
+    });
+  });
 });

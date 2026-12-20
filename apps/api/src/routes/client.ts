@@ -4,6 +4,13 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withRlsTx } from "../db/pool.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
+import { estimateMealWithGemini, isGeminiConfigured } from "../lib/gemini.js";
+import {
+  cacheOpenFoodFactsFood,
+  lookupOpenFoodFactsBarcode,
+  searchOpenFoodFacts,
+  type NormalizedFoodResult,
+} from "../lib/openFoodFacts.js";
 import { resolveCdnUrl } from "../lib/s3.js";
 import { resolveTechniqueVideoPayload } from "../lib/techniqueVideo.js";
 import { clearSessionCookie, requireRole } from "../middleware/auth.js";
@@ -1520,21 +1527,241 @@ export async function registerClientRoutes(app: FastifyInstance) {
     return reply.send(data);
   });
 
-  app.get("/api/client/nutrition", clientOnly, async (req, reply) => {
+  app.get<{ Querystring: { date?: string } }>("/api/client/nutrition", clientOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
+    const requestedDate =
+      req.query.date && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : null;
+
     const data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
-      const [logs, foods, target] = await Promise.all([
-        db.query(
-          `SELECT * FROM nutrition_logs WHERE client_id = $1 AND logged_date = CURRENT_DATE ORDER BY created_at ASC`,
-          [clientId]
-        ),
-        db.query(`SELECT * FROM foods WHERE is_verified = TRUE OR client_id = $1 ORDER BY name ASC LIMIT 30`, [clientId]),
-        db.query(`SELECT * FROM client_nutrition_targets WHERE client_id = $1`, [clientId]),
-      ]);
-      return { logs: logs.rows, foods: foods.rows, target: target.rows[0] ?? null };
+      const logsRes = await db.query(
+        `SELECT * FROM nutrition_logs
+         WHERE client_id = $1 AND logged_date = COALESCE($2::date, CURRENT_DATE)
+         ORDER BY created_at ASC`,
+        [clientId, requestedDate]
+      );
+      const targetRes = await db.query(
+        `SELECT * FROM client_nutrition_targets WHERE client_id = $1`,
+        [clientId]
+      );
+      const mealsRes = await db.query(
+        `SELECT * FROM client_meals WHERE client_id = $1 ORDER BY created_at DESC LIMIT 40`,
+        [clientId]
+      );
+      const foodsRes = await db.query(
+        `SELECT id, name, brand, barcode, category, serving_desc, serving_grams,
+                calories, protein_g, carbs_g, fat_g, fiber_g, is_verified, source
+         FROM foods
+         WHERE is_verified = TRUE OR client_id = $1
+         ORDER BY (client_id = $1) DESC, name ASC
+         LIMIT 40`,
+        [clientId]
+      );
+      const recentRes = await db.query(
+        `SELECT DISTINCT ON (LOWER(item_name))
+                item_name, food_id, calories, protein_g, carbs_g, fat_g, fiber_g,
+                servings, serving_desc, created_at
+         FROM nutrition_logs
+         WHERE client_id = $1 AND logged_date >= CURRENT_DATE - INTERVAL '30 days'
+         ORDER BY LOWER(item_name), created_at DESC`,
+        [clientId]
+      );
+      const dateRes = await db.query<{ d: string }>(
+        `SELECT to_char(COALESCE($1::date, CURRENT_DATE), 'YYYY-MM-DD') AS d`,
+        [requestedDate]
+      );
+
+      const recentFoods = recentRes.rows
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        .slice(0, 20);
+
+      return {
+        date: dateRes.rows[0]?.d ?? requestedDate ?? new Date().toISOString().slice(0, 10),
+        logs: logsRes.rows,
+        foods: foodsRes.rows,
+        recentFoods,
+        savedMeals: mealsRes.rows,
+        target: targetRes.rows[0] ?? null,
+        aiEnabled: isGeminiConfigured(),
+      };
     });
     return reply.send(data);
+  });
+
+  // Search curated/custom local Postgres foods + live Open Food Facts packaged foods
+  app.get<{ Querystring: { q?: string; category?: string; external?: string } }>(
+    "/api/client/nutrition/foods/search",
+    clientOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const clientId = req.authUser!.id;
+      const q = (req.query.q ?? "").trim();
+      const category = (req.query.category ?? "all").trim().toLowerCase();
+      const includeExternal = req.query.external !== "0" && q.length >= 2 && (category === "all" || category === "packaged");
+
+      const localRows = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+        const params: unknown[] = [clientId];
+        const clauses: string[] = [
+          `(trainer_id IS NULL OR (trainer_id = $2 AND (client_id IS NULL OR client_id = $1)))`,
+        ];
+        params.push(trainerId);
+
+        if (category && category !== "all") {
+          params.push(category);
+          clauses.push(`LOWER(category) = $${params.length}`);
+        }
+        if (q.length > 0) {
+          params.push(`%${q.toLowerCase()}%`);
+          clauses.push(
+            `(LOWER(name) LIKE $${params.length} OR LOWER(COALESCE(brand, '')) LIKE $${params.length} OR COALESCE(barcode, '') = $${params.length + 1})`
+          );
+          params.push(q.replace(/\D/g, "") || "__none__");
+        }
+
+        const sql = `
+          SELECT id, name, brand, barcode, category, serving_desc, serving_grams,
+                 calories, protein_g, carbs_g, fat_g, fiber_g, is_verified, source,
+                 (client_id = $1) AS is_mine
+          FROM foods
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY
+            (client_id = $1) DESC,
+            ${q.length > 0 ? `(LOWER(name) LIKE '${q.toLowerCase().replace(/'/g, "''")}%') DESC,` : ""}
+            (source = 'curated') DESC,
+            name ASC
+          LIMIT 30
+        `;
+        const res = await db.query(sql, params);
+        return res.rows;
+      });
+
+      const localItems: NormalizedFoodResult[] = localRows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        brand: r.brand ?? null,
+        barcode: r.barcode ?? null,
+        category: r.category ?? "general",
+        servingDesc: r.serving_desc,
+        servingGrams: Number(r.serving_grams ?? 100),
+        calories: Number(r.calories),
+        proteinG: Number(r.protein_g),
+        carbsG: Number(r.carbs_g),
+        fatG: Number(r.fat_g),
+        fiberG: Number(r.fiber_g ?? 0),
+        isVerified: Boolean(r.is_verified),
+        source: (r.source as "curated" | "openfoodfacts" | "custom") || "curated",
+      }));
+
+      let externalItems: NormalizedFoodResult[] = [];
+      if (includeExternal) {
+        const offHits = await searchOpenFoodFacts(q, 12);
+        const existingBarcodes = new Set(localItems.map((i) => i.barcode).filter(Boolean));
+        const existingNames = new Set(
+          localItems.map((i) => `${i.name.toLowerCase()}|${(i.brand || "").toLowerCase()}`)
+        );
+        externalItems = offHits.filter((hit) => {
+          if (hit.barcode && existingBarcodes.has(hit.barcode)) return false;
+          const key = `${hit.name.toLowerCase()}|${(hit.brand || "").toLowerCase()}`;
+          return !existingNames.has(key);
+        });
+      }
+
+      return reply.send({
+        local: localItems,
+        external: externalItems,
+        items: [...localItems, ...externalItems],
+      });
+    }
+  );
+
+  // Barcode lookup: local Postgres cache first -> Open Food Facts API (auto-cached on hit)
+  app.get<{ Params: { code: string } }>(
+    "/api/client/nutrition/barcode/:code",
+    clientOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const clientId = req.authUser!.id;
+      const cleanCode = req.params.code.replace(/\D/g, "");
+      if (cleanCode.length < 6 || cleanCode.length > 18) {
+        return reply.code(400).send({ error: "Invalid barcode format (expected 6-18 digits)" });
+      }
+
+      const cached = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+        const res = await db.query(
+          `SELECT id, name, brand, barcode, category, serving_desc, serving_grams,
+                  calories, protein_g, carbs_g, fat_g, fiber_g, is_verified, source
+           FROM foods
+           WHERE barcode = $1
+             AND (trainer_id IS NULL OR (trainer_id = $2 AND (client_id IS NULL OR client_id = $3)))
+           ORDER BY (trainer_id IS NULL) DESC
+           LIMIT 1`,
+          [cleanCode, trainerId, clientId]
+        );
+        return res.rows[0] ?? null;
+      });
+
+      if (cached) {
+        return reply.send({
+          food: {
+            id: cached.id,
+            name: cached.name,
+            brand: cached.brand ?? null,
+            barcode: cached.barcode,
+            category: cached.category ?? "packaged",
+            servingDesc: cached.serving_desc,
+            servingGrams: Number(cached.serving_grams ?? 100),
+            calories: Number(cached.calories),
+            proteinG: Number(cached.protein_g),
+            carbsG: Number(cached.carbs_g),
+            fatG: Number(cached.fat_g),
+            fiberG: Number(cached.fiber_g ?? 0),
+            isVerified: Boolean(cached.is_verified),
+            source: cached.source || "openfoodfacts",
+          },
+          cached: true,
+        });
+      }
+
+      const offItem = await lookupOpenFoodFactsBarcode(cleanCode);
+      if (!offItem) {
+        return reply.code(404).send({
+          error: `No product found for barcode ${cleanCode}. You can add it manually below!`,
+          barcode: cleanCode,
+        });
+      }
+
+      const saved = await cacheOpenFoodFactsFood(offItem);
+      return reply.send({ food: saved, cached: false });
+    }
+  );
+
+  // AI Meal Estimator (text description and/or meal photo via Gemini Flash)
+  app.post("/api/client/nutrition/ai-estimate", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        description: z.string().trim().max(1000).optional(),
+        imageBase64: z.string().max(6_500_000).optional(),
+        imageMimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/heic"]).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid AI meal payload" });
+    }
+    if (!parsed.data.description && !parsed.data.imageBase64) {
+      return reply.code(400).send({ error: "Describe your meal or attach a photo first." });
+    }
+    if (!isGeminiConfigured()) {
+      return reply.code(503).send({ error: "AI meal estimation is not configured on this server." });
+    }
+
+    try {
+      const estimate = await estimateMealWithGemini(parsed.data);
+      return reply.send({ estimate });
+    } catch (err) {
+      return reply.code(502).send({
+        error: err instanceof Error ? err.message : "Could not estimate meal right now.",
+      });
+    }
   });
 
   app.get("/api/client/steps", clientOnly, async (req, reply) => {
@@ -1957,36 +2184,426 @@ export async function registerClientRoutes(app: FastifyInstance) {
     }
   );
 
-  app.post("/api/client/nutrition/log", clientOnly, async (req, reply) => {
-    const parsed = z
+  const NutritionLogItemInputSchema = z.object({
+    loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    mealSlot: z.enum(["breakfast", "lunch", "dinner", "snacks"]),
+    foodId: z.string().uuid().nullable().optional(),
+    itemName: z.string().trim().min(1).max(160),
+    calories: z.coerce.number().min(0).max(10000),
+    proteinG: z.coerce.number().min(0).max(500).default(0),
+    carbsG: z.coerce.number().min(0).max(1000).default(0),
+    fatG: z.coerce.number().min(0).max(500).default(0),
+    fiberG: z.coerce.number().min(0).max(200).default(0),
+    servings: z.coerce.number().min(0.05).max(50).default(1),
+    servingDesc: z.string().trim().max(80).nullable().optional(),
+    saveToMyFoods: z.boolean().optional().default(false),
+    servingGrams: z.coerce.number().min(1).max(3000).optional(),
+    barcode: z.string().trim().max(24).nullable().optional(),
+    brand: z.string().trim().max(80).nullable().optional(),
+    externalFood: z
       .object({
-        loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-        mealSlot: z.enum(["breakfast", "lunch", "dinner", "snacks"]),
-        foodId: z.string().uuid().optional(),
-        itemName: z.string().trim().min(1).max(160),
-        calories: z.number().int().min(0),
-        proteinG: z.number().min(0).default(0),
-        carbsG: z.number().min(0).default(0),
-        fatG: z.number().min(0).default(0),
+        name: z.string().trim().min(1).max(140),
+        brand: z.string().trim().max(80).nullable().optional(),
+        barcode: z.string().trim().max(24).nullable().optional(),
+        category: z.string().trim().max(40).optional(),
+        servingDesc: z.string().trim().max(80),
+        servingGrams: z.coerce.number().min(1).max(3000),
+        calories: z.coerce.number().min(0).max(5000),
+        proteinG: z.coerce.number().min(0).max(400),
+        carbsG: z.coerce.number().min(0).max(600),
+        fatG: z.coerce.number().min(0).max(300),
+        fiberG: z.coerce.number().min(0).max(150).optional().default(0),
       })
-      .safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid nutrition entry" });
+      .optional(),
+  });
+
+  app.post("/api/client/nutrition/log", clientOnly, async (req, reply) => {
+    const parsed = NutritionLogItemInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid nutrition entry", details: parsed.error.flatten() });
+    }
 
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
     const d = parsed.data;
 
+    let resolvedFoodId = d.foodId ?? null;
+    if (!resolvedFoodId && d.externalFood) {
+      const cached = await cacheOpenFoodFactsFood({
+        id: null,
+        name: d.externalFood.name,
+        brand: d.externalFood.brand ?? null,
+        barcode: d.externalFood.barcode ?? null,
+        category: d.externalFood.category ?? "packaged",
+        servingDesc: d.externalFood.servingDesc,
+        servingGrams: d.externalFood.servingGrams,
+        calories: Math.round(d.externalFood.calories),
+        proteinG: d.externalFood.proteinG,
+        carbsG: d.externalFood.carbsG,
+        fatG: d.externalFood.fatG,
+        fiberG: d.externalFood.fiberG ?? 0,
+        isVerified: true,
+        source: "openfoodfacts",
+      });
+      resolvedFoodId = cached.id;
+    }
+
     const entry = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      if (!resolvedFoodId && d.saveToMyFoods) {
+        const cleanBarcode = d.barcode ? d.barcode.replace(/\D/g, "") || null : null;
+        const baseDivisor = d.servings > 0 ? d.servings : 1;
+        const savedFood = await db.query<{ id: string }>(
+          `INSERT INTO foods (
+             trainer_id, client_id, name, brand, barcode, category,
+             serving_desc, serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g,
+             is_verified, source
+           ) VALUES ($1, $2, $3, $4, $5, 'custom', $6, $7, $8, $9, $10, $11, $12, FALSE, 'custom')
+           RETURNING id`,
+          [
+            trainerId,
+            clientId,
+            d.itemName,
+            d.brand ?? null,
+            cleanBarcode,
+            d.servingDesc || "1 serving",
+            d.servingGrams ?? 100,
+            Math.round(d.calories / baseDivisor),
+            Math.round((d.proteinG / baseDivisor) * 10) / 10,
+            Math.round((d.carbsG / baseDivisor) * 10) / 10,
+            Math.round((d.fatG / baseDivisor) * 10) / 10,
+            Math.round((d.fiberG / baseDivisor) * 10) / 10,
+          ]
+        );
+        resolvedFoodId = savedFood.rows[0]?.id ?? null;
+      }
+
       const res = await db.query(
         `INSERT INTO nutrition_logs (
-           trainer_id, client_id, logged_date, meal_slot, food_id, item_name, calories, protein_g, carbs_g, fat_g
-         ) VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, $7, $8, $9, $10)
+           trainer_id, client_id, logged_date, meal_slot, food_id, item_name,
+           calories, protein_g, carbs_g, fat_g, fiber_g, servings, serving_desc
+         ) VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING *`,
-        [trainerId, clientId, d.loggedDate ?? null, d.mealSlot, d.foodId ?? null, d.itemName, d.calories, d.proteinG, d.carbsG, d.fatG]
+        [
+          trainerId,
+          clientId,
+          d.loggedDate ?? null,
+          d.mealSlot,
+          resolvedFoodId,
+          d.itemName,
+          Math.round(d.calories),
+          Math.round(d.proteinG * 10) / 10,
+          Math.round(d.carbsG * 10) / 10,
+          Math.round(d.fatG * 10) / 10,
+          Math.round(d.fiberG * 10) / 10,
+          d.servings,
+          d.servingDesc ?? null,
+        ]
       );
       return res.rows[0];
     });
     return reply.code(201).send({ entry });
+  });
+
+  // Batch log multiple items (e.g. from AI Meal Estimate)
+  app.post("/api/client/nutrition/log-batch", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        mealSlot: z.enum(["breakfast", "lunch", "dinner", "snacks"]),
+        items: z
+          .array(
+            z.object({
+              foodId: z.string().uuid().nullable().optional(),
+              itemName: z.string().trim().min(1).max(160),
+              calories: z.coerce.number().min(0).max(10000),
+              proteinG: z.coerce.number().min(0).max(500).default(0),
+              carbsG: z.coerce.number().min(0).max(1000).default(0),
+              fatG: z.coerce.number().min(0).max(500).default(0),
+              fiberG: z.coerce.number().min(0).max(200).default(0),
+              servings: z.coerce.number().min(0.05).max(50).default(1),
+              servingDesc: z.string().trim().max(80).nullable().optional(),
+            })
+          )
+          .min(1)
+          .max(20),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid batch nutrition payload" });
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+
+    const entries = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const inserted = [];
+      for (const it of d.items) {
+        const res = await db.query(
+          `INSERT INTO nutrition_logs (
+             trainer_id, client_id, logged_date, meal_slot, food_id, item_name,
+             calories, protein_g, carbs_g, fat_g, fiber_g, servings, serving_desc
+           ) VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           RETURNING *`,
+          [
+            trainerId,
+            clientId,
+            d.loggedDate ?? null,
+            d.mealSlot,
+            it.foodId ?? null,
+            it.itemName,
+            Math.round(it.calories),
+            Math.round(it.proteinG * 10) / 10,
+            Math.round(it.carbsG * 10) / 10,
+            Math.round(it.fatG * 10) / 10,
+            Math.round(it.fiberG * 10) / 10,
+            it.servings,
+            it.servingDesc ?? null,
+          ]
+        );
+        inserted.push(res.rows[0]);
+      }
+      return inserted;
+    });
+    return reply.code(201).send({ entries });
+  });
+
+  // Edit a logged food entry
+  app.patch<{ Params: { id: string } }>("/api/client/nutrition/log/:id", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        mealSlot: z.enum(["breakfast", "lunch", "dinner", "snacks"]).optional(),
+        itemName: z.string().trim().min(1).max(160).optional(),
+        calories: z.coerce.number().min(0).max(10000).optional(),
+        proteinG: z.coerce.number().min(0).max(500).optional(),
+        carbsG: z.coerce.number().min(0).max(1000).optional(),
+        fatG: z.coerce.number().min(0).max(500).optional(),
+        fiberG: z.coerce.number().min(0).max(200).optional(),
+        servings: z.coerce.number().min(0.05).max(50).optional(),
+        servingDesc: z.string().trim().max(80).nullable().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid update payload" });
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+
+    const updated = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `UPDATE nutrition_logs
+         SET meal_slot = COALESCE($3, meal_slot),
+             item_name = COALESCE($4, item_name),
+             calories = COALESCE($5, calories),
+             protein_g = COALESCE($6, protein_g),
+             carbs_g = COALESCE($7, carbs_g),
+             fat_g = COALESCE($8, fat_g),
+             fiber_g = COALESCE($9, fiber_g),
+             servings = COALESCE($10, servings),
+             serving_desc = COALESCE($11, serving_desc)
+         WHERE id = $1 AND client_id = $2
+         RETURNING *`,
+        [
+          req.params.id,
+          clientId,
+          d.mealSlot ?? null,
+          d.itemName ?? null,
+          d.calories !== undefined ? Math.round(d.calories) : null,
+          d.proteinG !== undefined ? Math.round(d.proteinG * 10) / 10 : null,
+          d.carbsG !== undefined ? Math.round(d.carbsG * 10) / 10 : null,
+          d.fatG !== undefined ? Math.round(d.fatG * 10) / 10 : null,
+          d.fiberG !== undefined ? Math.round(d.fiberG * 10) / 10 : null,
+          d.servings ?? null,
+          d.servingDesc ?? null,
+        ]
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!updated) return reply.code(404).send({ error: "Nutrition log entry not found" });
+    return reply.send({ entry: updated });
+  });
+
+  // Delete a logged food entry
+  app.delete<{ Params: { id: string } }>("/api/client/nutrition/log/:id", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const deleted = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM nutrition_logs WHERE id = $1 AND client_id = $2 RETURNING id`,
+        [req.params.id, clientId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Nutrition log entry not found" });
+    return reply.send({ deleted: true });
+  });
+
+  // Update client's daily calorie & macro targets
+  app.put("/api/client/nutrition/targets", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        calories: z.coerce.number().int().min(800).max(10000).nullable(),
+        proteinG: z.coerce.number().int().min(20).max(600).nullable(),
+        carbsG: z.coerce.number().int().min(0).max(1200).nullable(),
+        fatG: z.coerce.number().int().min(10).max(400).nullable(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid nutrition targets" });
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+
+    const target = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO client_nutrition_targets (client_id, trainer_id, calories, protein_g, carbs_g, fat_g, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (client_id) DO UPDATE
+         SET calories = EXCLUDED.calories,
+             protein_g = EXCLUDED.protein_g,
+             carbs_g = EXCLUDED.carbs_g,
+             fat_g = EXCLUDED.fat_g,
+             updated_at = now()
+         RETURNING *`,
+        [clientId, trainerId, d.calories, d.proteinG, d.carbsG, d.fatG]
+      );
+      return res.rows[0];
+    });
+    return reply.send({ target });
+  });
+
+  // Save a reusable multi-item meal combo into client_meals
+  app.post("/api/client/nutrition/meals", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        items: z
+          .array(
+            z.object({
+              itemName: z.string().trim().min(1).max(160),
+              calories: z.coerce.number().min(0),
+              proteinG: z.coerce.number().min(0).default(0),
+              carbsG: z.coerce.number().min(0).default(0),
+              fatG: z.coerce.number().min(0).default(0),
+              fiberG: z.coerce.number().min(0).default(0),
+              servingDesc: z.string().trim().max(80).nullable().optional(),
+            })
+          )
+          .min(1)
+          .max(20),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid saved meal payload" });
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const d = parsed.data;
+    const totals = d.items.reduce(
+      (acc, i) => ({
+        cal: acc.cal + Math.round(i.calories),
+        p: acc.p + i.proteinG,
+        c: acc.c + i.carbsG,
+        f: acc.f + i.fatG,
+      }),
+      { cal: 0, p: 0, c: 0, f: 0 }
+    );
+
+    const meal = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `INSERT INTO client_meals (trainer_id, client_id, name, items, calories, protein_g, carbs_g, fat_g)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
+         RETURNING *`,
+        [
+          trainerId,
+          clientId,
+          d.name,
+          JSON.stringify(d.items),
+          totals.cal,
+          Math.round(totals.p * 10) / 10,
+          Math.round(totals.c * 10) / 10,
+          Math.round(totals.f * 10) / 10,
+        ]
+      );
+      return res.rows[0];
+    });
+    return reply.code(201).send({ meal });
+  });
+
+  // Delete a saved meal
+  app.delete<{ Params: { id: string } }>("/api/client/nutrition/meals/:id", clientOnly, async (req, reply) => {
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+    const deleted = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const res = await db.query(
+        `DELETE FROM client_meals WHERE id = $1 AND client_id = $2 RETURNING id`,
+        [req.params.id, clientId]
+      );
+      return res.rowCount ?? 0;
+    });
+    if (!deleted) return reply.code(404).send({ error: "Saved meal not found" });
+    return reply.send({ deleted: true });
+  });
+
+  // 1-tap log all items from a saved meal into a meal slot
+  app.post<{ Params: { id: string } }>("/api/client/nutrition/meals/:id/log", clientOnly, async (req, reply) => {
+    const parsed = z
+      .object({
+        loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        mealSlot: z.enum(["breakfast", "lunch", "dinner", "snacks"]),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid meal log payload" });
+
+    const trainerId = req.authUser!.trainerId!;
+    const clientId = req.authUser!.id;
+
+    const entries = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+      const mealRes = await db.query<{
+        id: string;
+        name: string;
+        items: Array<{
+          itemName: string;
+          calories: number;
+          proteinG?: number;
+          carbsG?: number;
+          fatG?: number;
+          fiberG?: number;
+          servingDesc?: string | null;
+        }>;
+      }>(`SELECT id, name, items FROM client_meals WHERE id = $1 AND client_id = $2 LIMIT 1`, [
+        req.params.id,
+        clientId,
+      ]);
+      const meal = mealRes.rows[0];
+      if (!meal) return null;
+
+      const inserted = [];
+      for (const it of meal.items ?? []) {
+        const res = await db.query(
+          `INSERT INTO nutrition_logs (
+             trainer_id, client_id, logged_date, meal_slot, item_name,
+             calories, protein_g, carbs_g, fat_g, fiber_g, servings, serving_desc
+           ) VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, $7, $8, $9, $10, 1, $11)
+           RETURNING *`,
+          [
+            trainerId,
+            clientId,
+            parsed.data.loggedDate ?? null,
+            parsed.data.mealSlot,
+            it.itemName,
+            Math.round(Number(it.calories || 0)),
+            Math.round(Number(it.proteinG || 0) * 10) / 10,
+            Math.round(Number(it.carbsG || 0) * 10) / 10,
+            Math.round(Number(it.fatG || 0) * 10) / 10,
+            Math.round(Number(it.fiberG || 0) * 10) / 10,
+            it.servingDesc ?? null,
+          ]
+        );
+        inserted.push(res.rows[0]);
+      }
+      return inserted;
+    });
+
+    if (!entries) return reply.code(404).send({ error: "Saved meal not found" });
+    return reply.code(201).send({ entries });
   });
 
   app.post("/api/client/steps", clientOnly, async (req, reply) => {

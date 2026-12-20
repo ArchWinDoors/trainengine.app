@@ -10,10 +10,10 @@ export function LandingPage() {
     user?.role === "platform_admin"
       ? "/platform"
       : user?.role === "trainer"
-      ? "/admin"
-      : user?.role === "client"
-      ? "/app"
-      : "/login";
+        ? "/admin"
+        : user?.role === "client"
+          ? "/app"
+          : "/login";
 
   return (
     <div className="min-h-dvh flex flex-col bg-surface text-on-surface">
@@ -123,9 +123,9 @@ export function LandingPage() {
                     <Icon name="bolt" size={18} filled />
                   </div>
                   <div className="flex flex-col">
-                    <span className="text-base font-semibold leading-tight">Apex Coaching</span>
+                    <span className="text-base font-semibold leading-tight">Ascend Training</span>
                     <span className="font-mono text-xs text-on-surface-secondary">
-                      apex.trainengine.app
+                      ascend.trainengine.app
                     </span>
                   </div>
                 </div>
@@ -195,7 +195,7 @@ export function LandingPage() {
                   </p>
                 </div>
                 <span className="font-mono text-xs text-primary">
-                  Mobile PWA · Offline-ready set logging
+                  Mobile App · Exercise logging
                 </span>
               </article>
 

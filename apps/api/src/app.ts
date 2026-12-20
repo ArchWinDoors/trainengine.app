@@ -20,6 +20,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({
     logger: opts.logger ?? config.NODE_ENV !== "test",
     trustProxy: true,
+    bodyLimit: 8 * 1024 * 1024,
   });
 
   await app.register(cookie, { secret: config.SESSION_SECRET });
