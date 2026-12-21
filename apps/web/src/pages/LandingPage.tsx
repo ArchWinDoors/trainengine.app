@@ -324,21 +324,74 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Platform Architecture Section */}
+        {/* Platform Architecture & Live Client UI Showcase Section */}
         <section
           id="platform"
           aria-labelledby="platform-heading"
           className="border-t border-outline-subtle bg-surface-card"
         >
-          <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-12 lg:py-16 flex flex-col gap-6">
-            <div className="flex flex-col gap-1.5 max-w-2xl">
-              <h2 id="platform-heading" className="text-2xl font-bold tracking-tight">
+          <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-14 lg:py-20 flex flex-col gap-10">
+            <div className="flex flex-col gap-2 max-w-2xl">
+              <span className="text-xs font-semibold uppercase tracking-widest text-primary">
+                Inside The Client App
+              </span>
+              <h2 id="platform-heading" className="text-2xl sm:text-3xl font-bold tracking-tight">
                 Built for both sides of coaching
               </h2>
-              <p className="text-[15px] text-on-surface-secondary">
-                One unified system connecting your desktop programming console to your clients&apos;
-                mobile gym experience.
+              <p className="text-[15px] text-on-surface-secondary leading-relaxed">
+                A calm, high-contrast gym interface clients love using every session—connected in
+                real time to your desktop programming console.
               </p>
+            </div>
+
+            {/* 3-Up Live Mobile App UI Showcase */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {[
+                {
+                  img: "/showcase/workout-plan.jpg",
+                  alt: "TrainEngine structured workout plan preview showing Day 1 exercises and sets",
+                  badge: "Workout Plans",
+                  title: "Clear Daily Sessions",
+                  desc: "Clients open their scheduled workout and see every exercise, demo thumbnail, prescribed sets, and rep targets at a glance.",
+                },
+                {
+                  img: "/showcase/active-logger.jpg",
+                  alt: "TrainEngine active workout logger with DB Bench Press coach cue, set inputs, and rest timer",
+                  badge: "Live Set Logger",
+                  title: "Coach Cues & Rest Timers",
+                  desc: "Fast thumb-friendly reps & weight logging with automatic rest countdowns, section notes, and your bespoke coaching cues.",
+                },
+                {
+                  img: "/showcase/muscle-heatmap.jpg",
+                  alt: "TrainEngine anatomical muscle distribution heat map showing back, shoulders, and triceps volume",
+                  badge: "Progress Analytics",
+                  title: "Muscle Distribution Heat Map",
+                  desc: "Visual front & back anatomical heat maps (with male & female figures) show clients exactly which muscles they’ve trained over 30D, 90D, or all-time.",
+                },
+              ].map((item) => (
+                <article
+                  key={item.title}
+                  className="bg-surface-card-elevated border border-outline-subtle rounded-[24px] p-4 flex flex-col gap-4 overflow-hidden"
+                >
+                  <div className="rounded-[18px] overflow-hidden border border-outline bg-[#0e0e10] aspect-[4/5] flex items-center justify-center">
+                    <img
+                      src={item.img}
+                      alt={item.alt}
+                      loading="lazy"
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </div>
+                  <div className="px-1 pb-1 flex flex-col gap-1.5">
+                    <span className="self-start px-2.5 py-0.5 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold">
+                      {item.badge}
+                    </span>
+                    <h3 className="text-base font-bold tracking-tight">{item.title}</h3>
+                    <p className="text-xs sm:text-sm text-on-surface-secondary leading-relaxed">
+                      {item.desc}
+                    </p>
+                  </div>
+                </article>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
@@ -379,40 +432,79 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* White-Label Domain Section */}
+        {/* White-Label Brand & Hosted Website Section */}
         <section
           id="whitelabel"
           aria-labelledby="whitelabel-heading"
           className="border-t border-outline-subtle"
         >
-          <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-6 flex flex-col gap-3">
-              <h2 id="whitelabel-heading" className="text-2xl font-bold tracking-tight">
-                Your custom domain &amp; studio website, live in minutes
+          <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-6 flex flex-col gap-3.5">
+              <span className="inline-flex items-center self-start gap-1.5 px-3 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold">
+                <Icon name="palette" size={15} />
+                Your Brand Front &amp; Center
+              </span>
+              <h2 id="whitelabel-heading" className="text-2xl sm:text-3xl font-bold tracking-tight">
+                Integrate your website and brand
               </h2>
               <p className="text-[15px] text-on-surface-secondary leading-relaxed">
-                Point a single CNAME record to TrainEngine. We host your branded light/dark studio
-                landing page, provision SSL automatically, and let clients sign in at your URL, not
-                ours.
+                <strong className="text-on-surface">Don&apos;t have a website?</strong> Host a
+                landing page on our server — branded to your business! Showcase your coaching
+                programs, bio, logos, and client portal features with zero web design hassle.
+              </p>
+              <p className="text-sm text-on-surface-secondary leading-relaxed">
+                Already have a website or domain? Connect it seamlessly so your clients visit and
+                sign in under your own address, logo, and colors.
               </p>
             </div>
 
-            <div className="lg:col-span-6 bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b border-outline-subtle pb-3">
-                <span className="text-xs font-medium text-on-surface-secondary">
-                  Tenant Domain Routing
+            <div className="lg:col-span-6 bg-surface-card border border-outline-subtle rounded-[24px] p-6 flex flex-col gap-4">
+              <div className="flex items-center justify-between border-b border-outline-subtle pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
+                    <Icon name="public" size={19} />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold">Your Branded Studio Hub</div>
+                    <div className="text-xs text-on-surface-muted">Ready in minutes — no coding needed</div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-success-tint text-success text-xs font-semibold">
+                  Included
                 </span>
-                <span className="text-xs font-semibold text-success">Verified</span>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-                <span className="font-mono text-xs text-on-surface">CNAME app.apexcoaching.io</span>
-                <span className="font-mono text-xs text-primary">→ proxy.trainengine.app</span>
-              </div>
-              <div className="flex items-center justify-between py-1">
-                <span className="font-mono text-xs text-on-surface">Hosted Landing Page</span>
-                <span className="font-mono text-xs text-on-surface-secondary">
-                  Dual Light/Dark Logos + Feature Blocks
-                </span>
+
+              <div className="flex flex-col gap-3 text-sm">
+                <div className="flex items-start gap-3">
+                  <Icon name="check_circle" size={18} className="text-primary shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold text-on-surface">Hosted Landing Page Included</div>
+                    <div className="text-xs text-on-surface-secondary">
+                      Publish a clean studio homepage with light/dark themes, custom logos, and
+                      optional feature blocks.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Icon name="check_circle" size={18} className="text-primary shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold text-on-surface">Your Logos &amp; Brand Colors</div>
+                    <div className="text-xs text-on-surface-secondary">
+                      Every button, login screen, onboarding form, and email automatically matches
+                      your business identity.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Icon name="check_circle" size={18} className="text-primary shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold text-on-surface">Connect Your Own Web Address</div>
+                    <div className="text-xs text-on-surface-secondary">
+                      Start immediately on your studio link or connect your own business domain
+                      anytime.
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

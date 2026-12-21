@@ -4,7 +4,7 @@ import { Icon } from "../components/Icon";
 
 export interface WalkthroughStep {
   id: string;
-  route: string;
+  route?: string;
   targetSelector?: string;
   icon: string;
   badge: string;
@@ -13,7 +13,7 @@ export interface WalkthroughStep {
   tip: string;
 }
 
-const WALKTHROUGH_STEPS: WalkthroughStep[] = [
+export const STUDIO_WALKTHROUGH_STEPS: WalkthroughStep[] = [
   {
     id: "overview",
     route: "/admin",
@@ -52,7 +52,7 @@ const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     badge: "Step 4 · Programming",
     title: "Workout Plan Builder & Starter Plans",
     body: "Build structured workout routines with regular sets, supersets, circuits, rep ranges, RIR targets, rest timers, and custom coach cues.",
-    tip: "Tick 'Starter Plan' on any workout so newly registered clients automatically receive it on day one.",
+    tip: "Click 'Builder Tutorial' inside Workout Plans anytime for a dedicated step-by-step walkthrough of the Plan Builder.",
   },
   {
     id: "checkins",
@@ -80,9 +80,66 @@ const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     targetSelector: '[data-tour="nav-branding"]',
     icon: "palette",
     badge: "Step 7 · White-Label Studio",
-    title: "Brand, Custom Domain & Hosted Site",
-    body: "Upload dark & light logos, pick your accent color, connect your custom domain, and enable your hosted studio landing page with optional feature blocks.",
-    tip: "You can replay this walkthrough anytime from the 'Walkthrough' button in your menu.",
+    title: "Brand, Website & Hosted Landing Page",
+    body: "Upload dark & light logos, pick your accent color, connect your domain, and enable your hosted studio landing page with optional feature blocks.",
+    tip: "You can replay this walkthrough anytime from the 'Studio Walkthrough' button in your menu.",
+  },
+];
+
+export const WORKOUT_BUILDER_TOUR_STEPS: WalkthroughStep[] = [
+  {
+    id: "builder-saved",
+    targetSelector: '[data-tour="builder-saved-plans"]',
+    icon: "folder_open",
+    badge: "Builder 1 · Saved Library",
+    title: "Manage, Filter & Duplicate Saved Plans",
+    body: "Every workout you create lives here alphabetically. Click a plan to edit it in-place (preserving client assignments), duplicate it for a new phase, or filter by client.",
+    tip: "Hit 'Minimize' while building to give yourself maximum room for the Exercise Library below.",
+  },
+  {
+    id: "builder-library",
+    targetSelector: '[data-tour="builder-library"]',
+    icon: "fitness_center",
+    badge: "Builder 2 · Exercises & Blocks",
+    title: "Pick Exercises or Drop In Saved Blocks",
+    body: "Filter the Exercise Library by muscle group or equipment (Weights, Chest, Back, Legs, Core, Mobility…) and tap any exercise to add it directly into your active section.",
+    tip: "Switch to the 'Saved Blocks' tab to insert reusable Warmup, Mobility, or Finisher blocks in one click.",
+  },
+  {
+    id: "builder-meta",
+    targetSelector: '[data-tour="builder-meta"]',
+    icon: "edit_note",
+    badge: "Builder 3 · Title & Starter Plan",
+    title: "Name Your Plan & Optional Starter Toggle",
+    body: "Give your session a clear name (e.g. 'Day 1 — Push Strength') and add workout-level notes your client sees before starting.",
+    tip: "Tick 'Starter Plan' to automatically assign this workout to every newly registered client in your studio.",
+  },
+  {
+    id: "builder-sections",
+    targetSelector: '[data-tour="builder-sections"]',
+    icon: "view_agenda",
+    badge: "Builder 4 · Sections & Drag-and-Drop",
+    title: "Structure Regular, Superset & Circuit Sections",
+    body: "Group exercises into Regular, Superset, or Circuit sections. Drag the grip handles to reorder exercises or move them across sections, and click 'Save as Block' to reuse any section later.",
+    tip: "Use the 'Bulk Edit' toggle inside a section to apply sets, rep ranges, RIR, or rest timers across all exercises at once.",
+  },
+  {
+    id: "builder-cues",
+    targetSelector: '[data-tour="builder-sections"]',
+    icon: "video_call",
+    badge: "Builder 5 · Sets, RIR & Technique Video",
+    title: "Customize Sets, Reps, Cues & Videos",
+    body: "On every exercise row, set prescribed sets, rep range or time target, target weight, RIR, rest timer, and a personalized coach cue shown right inside the client's logger.",
+    tip: "Attach a routine-specific YouTube clip or upload your own technique video for bespoke form guidance.",
+  },
+  {
+    id: "builder-save",
+    targetSelector: '[data-tour="builder-save"]',
+    icon: "person_add",
+    badge: "Builder 6 · Save & Schedule",
+    title: "Save & Assign Directly to Clients",
+    body: "Click 'Save Workout Plan' to store it. Right after saving (or from any Saved Plan row), click 'Assign to Clients' to schedule it on specific weekdays and program weeks.",
+    tip: "Clients immediately see the new workout in their mobile app with HD demos and live rest timers.",
   },
 ];
 
@@ -93,13 +150,15 @@ interface SpotlightRect {
   height: number;
 }
 
-export function TrainerWalkthroughTour({
+export function SpotlightTour({
   open,
-  brandName,
+  subtitle,
+  steps,
   onClose,
 }: {
   open: boolean;
-  brandName: string;
+  subtitle: string;
+  steps: WalkthroughStep[];
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -108,42 +167,50 @@ export function TrainerWalkthroughTour({
   const [rect, setRect] = useState<SpotlightRect | null>(null);
   const [viewport, setViewport] = useState({ w: 1200, h: 800 });
 
-  const step = WALKTHROUGH_STEPS[stepIdx] ?? WALKTHROUGH_STEPS[0];
+  const step = steps[stepIdx] ?? steps[0];
   const isFirst = stepIdx === 0;
-  const isLast = stepIdx === WALKTHROUGH_STEPS.length - 1;
+  const isLast = stepIdx === steps.length - 1;
 
-  // Reset to step 0 each time the tour opens
   useEffect(() => {
     if (open) {
       setStepIdx(0);
     }
   }, [open]);
 
-  // Navigate to the route for the active step
   useEffect(() => {
-    if (!open) return;
+    if (!open || !step?.route) return;
     if (location.pathname !== step.route) {
       navigate(step.route);
     }
-  }, [open, step.route, location.pathname, navigate]);
+  }, [open, step?.route, location.pathname, navigate]);
 
-  // Keyboard support (Esc to skip, ArrowRight/Left to navigate)
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         onClose();
       } else if (e.key === "ArrowRight") {
-        setStepIdx((i) => (i < WALKTHROUGH_STEPS.length - 1 ? i + 1 : i));
+        setStepIdx((i) => (i < steps.length - 1 ? i + 1 : i));
       } else if (e.key === "ArrowLeft") {
         setStepIdx((i) => (i > 0 ? i - 1 : i));
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, steps.length]);
 
-  // Measure target element spotlight rectangle
+  // Auto-scroll target element gently into view when stepping through in-page tutorials
+  useEffect(() => {
+    if (!open || !step?.targetSelector) return;
+    const el = document.querySelector(step.targetSelector) as HTMLElement | null;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const isOffscreen = r.top < 24 || r.bottom > window.innerHeight - 24;
+    if (isOffscreen && r.width > 12 && r.height > 12) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [open, stepIdx, step?.targetSelector]);
+
   useLayoutEffect(() => {
     if (!open) {
       setRect(null);
@@ -152,7 +219,7 @@ export function TrainerWalkthroughTour({
 
     function measure() {
       setViewport({ w: window.innerWidth, h: window.innerHeight });
-      if (!step.targetSelector) {
+      if (!step?.targetSelector) {
         setRect(null);
         return;
       }
@@ -162,46 +229,62 @@ export function TrainerWalkthroughTour({
         return;
       }
       const r = el.getBoundingClientRect();
-      // Ignore hidden elements (e.g. desktop sidebar when on mobile)
       if (r.width < 12 || r.height < 12 || r.right < 0 || r.left > window.innerWidth) {
         setRect(null);
         return;
       }
-      // For large workspace containers, cap spotlight height cleanly inside viewport
       const clampedTop = Math.max(8, r.top);
       const clampedHeight = Math.min(r.height, window.innerHeight - clampedTop - 16, 420);
+      if (clampedHeight < 20) {
+        setRect(null);
+        return;
+      }
       setRect({
         top: clampedTop,
         left: Math.max(8, r.left),
         width: Math.min(r.width, window.innerWidth - 16),
-        height: Math.max(36, clampedHeight),
+        height: clampedHeight,
       });
     }
 
     measure();
-    const timer = window.setTimeout(measure, 120);
+    const t1 = window.setTimeout(measure, 140);
+    const t2 = window.setTimeout(measure, 420);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [open, stepIdx, step.targetSelector, location.pathname]);
+  }, [open, stepIdx, step?.targetSelector, location.pathname]);
 
-  if (!open) return null;
+  if (!open || !step) return null;
 
-  // Compute smart card placement (to the right of sidebar items on desktop, centered bottom on mobile/large targets)
-  const cardWidth = Math.min(390, viewport.w - 24);
+  const cardWidth = Math.min(395, viewport.w - 24);
   let cardStyle: React.CSSProperties;
 
-  if (rect && viewport.w >= 1024 && rect.width < 320) {
-    // Sidebar item spotlight -> float nicely to the right of the sidebar
-    const left = Math.min(rect.left + rect.width + 20, viewport.w - cardWidth - 16);
-    const top = Math.max(16, Math.min(rect.top - 12, viewport.h - 330));
+  if (rect && viewport.w >= 1024 && rect.width < 460 && rect.left + rect.width + cardWidth + 32 < viewport.w) {
+    // Float cleanly to the right of left-column / sidebar targets
+    const left = rect.left + rect.width + 20;
+    const top = Math.max(16, Math.min(rect.top, viewport.h - 340));
     cardStyle = { top, left, width: cardWidth };
+  } else if (rect && viewport.w >= 1024 && rect.left > cardWidth + 32 && rect.width < viewport.w * 0.72) {
+    // Float cleanly to the left of right-column targets (like the Plan Composer)
+    const left = Math.max(16, rect.left - cardWidth - 20);
+    const top = Math.max(16, Math.min(rect.top, viewport.h - 340));
+    cardStyle = { top, left, width: cardWidth };
+  } else if (rect && rect.top > viewport.h * 0.55) {
+    // Target is near bottom (e.g. Save button) -> float cleanly near top center
+    cardStyle = {
+      top: 20,
+      left: "50%",
+      transform: "translateX(-50%)",
+      width: cardWidth,
+    };
   } else {
-    // Centered bottom floating card (works great on mobile and for full-workspace steps)
+    // Default centered bottom floating card
     cardStyle = {
       bottom: 24,
       left: "50%",
@@ -215,9 +298,8 @@ export function TrainerWalkthroughTour({
       className="fixed inset-0 z-[80]"
       role="dialog"
       aria-modal="true"
-      aria-label={`Trainer Walkthrough — ${step.title}`}
+      aria-label={`${subtitle} — ${step.title}`}
     >
-      {/* Dimmed backdrop when no element spotlight rect is active */}
       {!rect && (
         <div
           className="fixed inset-0 bg-black/70 backdrop-blur-[2px] transition-opacity"
@@ -225,7 +307,6 @@ export function TrainerWalkthroughTour({
         />
       )}
 
-      {/* Spotlight Cutout Ring (box-shadow dims everything outside the target rect) */}
       {rect && (
         <>
           <div className="fixed inset-0" onClick={onClose} />
@@ -242,7 +323,6 @@ export function TrainerWalkthroughTour({
         </>
       )}
 
-      {/* Floating Tour Card */}
       <div
         className="fixed z-[81] rounded-3xl bg-surface-card border border-primary/50 shadow-[0_24px_70px_rgba(0,0,0,0.65)] p-5 flex flex-col gap-3.5 transition-all duration-200"
         style={cardStyle}
@@ -256,9 +336,7 @@ export function TrainerWalkthroughTour({
               <div className="text-[11px] font-bold uppercase tracking-wider text-primary">
                 {step.badge}
               </div>
-              <div className="text-[11px] text-on-surface-muted truncate">
-                {brandName} Studio Walkthrough
-              </div>
+              <div className="text-[11px] text-on-surface-muted truncate">{subtitle}</div>
             </div>
           </div>
           <button
@@ -283,10 +361,9 @@ export function TrainerWalkthroughTour({
           <span>{step.tip}</span>
         </div>
 
-        {/* Progress Dots */}
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="flex items-center gap-1.5">
-            {WALKTHROUGH_STEPS.map((s, idx) => (
+            {steps.map((s, idx) => (
               <button
                 key={s.id}
                 type="button"
@@ -303,11 +380,10 @@ export function TrainerWalkthroughTour({
             ))}
           </div>
           <span className="text-[11px] font-mono text-on-surface-muted tabular-nums">
-            {stepIdx + 1} / {WALKTHROUGH_STEPS.length}
+            {stepIdx + 1} / {steps.length}
           </span>
         </div>
 
-        {/* Action Buttons */}
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-subtle">
           <button
             type="button"
@@ -333,7 +409,7 @@ export function TrainerWalkthroughTour({
                 if (isLast) {
                   onClose();
                 } else {
-                  setStepIdx((i) => Math.min(WALKTHROUGH_STEPS.length - 1, i + 1));
+                  setStepIdx((i) => Math.min(steps.length - 1, i + 1));
                 }
               }}
               className="h-9 px-5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -345,5 +421,24 @@ export function TrainerWalkthroughTour({
         </div>
       </div>
     </div>
+  );
+}
+
+export function TrainerWalkthroughTour({
+  open,
+  brandName,
+  onClose,
+}: {
+  open: boolean;
+  brandName: string;
+  onClose: () => void;
+}) {
+  return (
+    <SpotlightTour
+      open={open}
+      subtitle={`${brandName} Studio Walkthrough`}
+      steps={STUDIO_WALKTHROUGH_STEPS}
+      onClose={onClose}
+    />
   );
 }

@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
 import { uploadTrainerTechniqueVideo } from "../lib/uploadTechniqueVideo";
+import { SpotlightTour, WORKOUT_BUILDER_TOUR_STEPS } from "./TrainerWalkthroughTour";
 
 interface LibraryExercise {
   id: string;
@@ -205,6 +206,7 @@ export function TrainerSchemasPage() {
   >({});
   const [assignClientsList, setAssignClientsList] = useState<PlanAssignmentClientRow[]>([]);
   const [assignLoading, setAssignLoading] = useState(false);
+  const [builderTourOpen, setBuilderTourOpen] = useState(false);
 
   // Save Section as Reusable Block modal
   const [saveBlockSecIdx, setSaveBlockSecIdx] = useState<number | null>(null);
@@ -860,16 +862,26 @@ export function TrainerSchemasPage() {
             Compose, duplicate, or edit reusable workout plans from the Exercise Library and attach YouTube technique links.
           </p>
         </div>
-        {editingId && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={resetToNewPlan}
-            className="h-10 px-4 rounded-full bg-surface-card border border-outline-subtle hover:border-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setBuilderTourOpen(true)}
+            className="h-10 px-4 rounded-full bg-primary-tint/70 hover:bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            <Icon name="add" size={18} />
-            <span>New Plan</span>
+            <Icon name="explore" size={16} />
+            <span>Builder Tutorial</span>
           </button>
-        )}
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetToNewPlan}
+              className="h-10 px-4 rounded-full bg-surface-card border border-outline-subtle hover:border-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Icon name="add" size={18} />
+              <span>New Plan</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {savedMsg && (
@@ -908,7 +920,10 @@ export function TrainerSchemasPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left 4 cols: Minimizable Saved Plans (A-Z, Client Filter, Duplicate) + Sticky Exercise Library */}
         <div className="lg:col-span-4 flex flex-col gap-4 lg:sticky lg:top-6">
-          <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
+          <section
+            data-tour="builder-saved-plans"
+            className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="text-base font-semibold truncate">Saved Plans</h2>
@@ -1107,6 +1122,7 @@ export function TrainerSchemasPage() {
 
           <section
             ref={libraryPanelRef}
+            data-tour="builder-library"
             className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3"
           >
             {/* Segmented Tab: Exercise Library | Saved Blocks */}
@@ -1377,7 +1393,7 @@ export function TrainerSchemasPage() {
             )}
           </div>
 
-          <div className="flex flex-col gap-3">
+          <div data-tour="builder-meta" className="flex flex-col gap-3">
             <label className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-on-surface-secondary">Plan Title</span>
               <input
@@ -1417,7 +1433,7 @@ export function TrainerSchemasPage() {
           </div>
 
           {/* Multi-Section Builder */}
-          <div className="flex flex-col gap-4">
+          <div data-tour="builder-sections" className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
                 Workout Sections ({sections.length}) · Drag handles to reorder or move across sections
@@ -1711,7 +1727,7 @@ export function TrainerSchemasPage() {
                   )}
 
                   {/* Exercises inside section */}
-                  <div className="flex flex-col gap-3">
+                  <div data-tour="builder-meta" className="flex flex-col gap-3">
                     {sec.exercises.map((ex, i) => {
                       const ytValid = ex.techniqueYoutubeUrl ? parseYouTubeInput(ex.techniqueYoutubeUrl) : null;
                       const setsNum = Math.max(1, Math.min(10, Number.parseInt(ex.prescribedSets, 10) || 1));
@@ -2160,6 +2176,7 @@ export function TrainerSchemasPage() {
 
           <button
             type="button"
+            data-tour="builder-save"
             disabled={!title.trim() || totalExercises === 0 || saveSchema.isPending}
             onClick={() => saveSchema.mutate()}
             className="h-12 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold cursor-pointer"
@@ -2174,6 +2191,13 @@ export function TrainerSchemasPage() {
           </button>
         </section>
       </div>
+
+      <SpotlightTour
+        open={builderTourOpen}
+        subtitle="Workout Plan Builder Tutorial"
+        steps={WORKOUT_BUILDER_TOUR_STEPS}
+        onClose={() => setBuilderTourOpen(false)}
+      />
 
       {/* Duplicate Workout Plan Modal */}
       <ModalDialog
