@@ -1009,7 +1009,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         [req.params.id]
       );
       const exRes = await db.query(
-        `SELECT wse.*, e.name AS exercise_name, e.thumbnail_key
+        `SELECT wse.*, e.name AS exercise_name, COALESCE(e.thumbnail_key, e.female_thumbnail_key) AS thumbnail_key
          FROM workout_schema_exercises wse
          JOIN workout_schema_sections wss ON wss.id = wse.section_id
          JOIN exercises e ON e.id = wse.exercise_id
@@ -2138,7 +2138,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         `SELECT id, name, category, equipment, primary_muscles
          FROM exercises
          WHERE trainer_id IS NULL OR trainer_id = $1
-         ORDER BY (trainer_id IS NULL) ASC, (demo_video_key IS NOT NULL OR thumbnail_key IS NOT NULL) DESC, name ASC
+         ORDER BY (trainer_id IS NULL) ASC, (demo_video_key IS NOT NULL OR female_demo_video_key IS NOT NULL OR thumbnail_key IS NOT NULL OR female_thumbnail_key IS NOT NULL) DESC, name ASC
          LIMIT 350`,
         [trainerId]
       );

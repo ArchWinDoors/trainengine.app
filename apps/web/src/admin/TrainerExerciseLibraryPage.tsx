@@ -240,7 +240,7 @@ export function TrainerExerciseLibraryPage() {
   function openPreview(ex: TrainerExercise) {
     setPreviewEx(ex);
     setPreviewMedia(ex.demoVideoUrl || ex.femaleDemoVideoUrl ? "animation" : ex.techniqueVideo ? "coach" : "animation");
-    setPreviewGender("male");
+    setPreviewGender(ex.demoVideoUrl ? "male" : ex.femaleDemoVideoUrl ? "female" : "male");
   }
 
   return (
@@ -312,8 +312,12 @@ export function TrainerExerciseLibraryPage() {
               className="flex items-center gap-3 text-left group cursor-pointer"
             >
               <div className="w-12 h-12 rounded-xl bg-surface-media-stage flex items-center justify-center overflow-hidden shrink-0">
-                {ex.thumbnailUrl ? (
-                  <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
+                {ex.thumbnailUrl || ex.femaleThumbnailUrl ? (
+                  <img
+                    src={(ex.thumbnailUrl || ex.femaleThumbnailUrl)!}
+                    alt={ex.name}
+                    className="w-full h-full object-contain"
+                  />
                 ) : (
                   <Icon name="fitness_center" size={22} className="text-surface" />
                 )}
@@ -336,16 +340,15 @@ export function TrainerExerciseLibraryPage() {
             )}
 
             <div className="flex flex-wrap gap-1.5">
-              {ex.demoVideoUrl && (
+              {ex.demoVideoUrl && ex.femaleDemoVideoUrl ? (
+                <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated text-[11px] text-on-surface-secondary">
+                  Male + Female Demo
+                </span>
+              ) : ex.demoVideoUrl || ex.femaleDemoVideoUrl ? (
                 <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated text-[11px] text-on-surface-secondary">
                   Demo Animation
                 </span>
-              )}
-              {ex.femaleDemoVideoUrl && (
-                <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated text-[11px] text-on-surface-secondary">
-                  Male + Female
-                </span>
-              )}
+              ) : null}
               {ex.techniqueVideo && (
                 <span className="px-2.5 py-0.5 rounded-full bg-primary-tint text-primary text-[11px] font-semibold inline-flex items-center gap-1">
                   <Icon
@@ -453,7 +456,7 @@ export function TrainerExerciseLibraryPage() {
                 )}
               </div>
 
-              {previewMedia === "animation" && previewEx.femaleDemoVideoUrl && (
+              {previewMedia === "animation" && previewEx.demoVideoUrl && previewEx.femaleDemoVideoUrl && (
                 <div className="inline-flex bg-surface-card-elevated p-0.5 rounded-full border border-outline-subtle">
                   {(["male", "female"] as const).map((g) => (
                     <button
@@ -497,13 +500,13 @@ export function TrainerExerciseLibraryPage() {
               <div className="w-full aspect-[16/10] rounded-2xl bg-surface-media-stage overflow-hidden flex items-center justify-center">
                 {(() => {
                   const vid =
-                    previewGender === "female" && previewEx.femaleDemoVideoUrl
-                      ? previewEx.femaleDemoVideoUrl
-                      : previewEx.demoVideoUrl;
+                    previewGender === "female"
+                      ? (previewEx.femaleDemoVideoUrl ?? previewEx.demoVideoUrl)
+                      : (previewEx.demoVideoUrl ?? previewEx.femaleDemoVideoUrl);
                   const poster =
-                    previewGender === "female" && previewEx.femalePosterUrl
-                      ? previewEx.femalePosterUrl
-                      : previewEx.posterUrl;
+                    previewGender === "female"
+                      ? (previewEx.femalePosterUrl ?? previewEx.posterUrl)
+                      : (previewEx.posterUrl ?? previewEx.femalePosterUrl);
                   if (vid) {
                     return (
                       <video

@@ -57,6 +57,55 @@ function mapHealthActivityType(name: string): { activityType: string; iconKey: s
   return { activityType: "custom", iconKey: "bolt" };
 }
 
+function pickExerciseThumb(
+  maleKey: string | null | undefined,
+  femaleKey: string | null | undefined,
+  preferFemale: boolean
+): string | null {
+  return resolveCdnUrl(preferFemale ? (femaleKey ?? maleKey ?? null) : (maleKey ?? femaleKey ?? null));
+}
+
+function pickExerciseMedia(
+  ex: {
+    thumbnail_key?: string | null;
+    poster_key?: string | null;
+    demo_video_key?: string | null;
+    demo_video_webm_key?: string | null;
+    female_thumbnail_key?: string | null;
+    female_poster_key?: string | null;
+    female_demo_video_key?: string | null;
+    female_demo_video_webm_key?: string | null;
+  },
+  preferFemale: boolean
+) {
+  const hasMale = Boolean(ex.demo_video_key || ex.thumbnail_key);
+  const hasFemale = Boolean(ex.female_demo_video_key || ex.female_thumbnail_key);
+  const useFemale = hasFemale && (preferFemale || !hasMale);
+  return {
+    preferredGender: (useFemale ? "female" : "male") as "female" | "male",
+    thumbnailUrl: resolveCdnUrl(
+      useFemale
+        ? (ex.female_thumbnail_key ?? ex.thumbnail_key ?? null)
+        : (ex.thumbnail_key ?? ex.female_thumbnail_key ?? null)
+    ),
+    posterUrl: resolveCdnUrl(
+      useFemale
+        ? (ex.female_poster_key ?? ex.poster_key ?? null)
+        : (ex.poster_key ?? ex.female_poster_key ?? null)
+    ),
+    demoVideoUrl: resolveCdnUrl(
+      useFemale
+        ? (ex.female_demo_video_key ?? ex.demo_video_key ?? null)
+        : (ex.demo_video_key ?? ex.female_demo_video_key ?? null)
+    ),
+    demoVideoWebmUrl: resolveCdnUrl(
+      useFemale
+        ? (ex.female_demo_video_webm_key ?? ex.demo_video_webm_key ?? null)
+        : (ex.demo_video_webm_key ?? ex.female_demo_video_webm_key ?? null)
+    ),
+  };
+}
+
 export async function registerClientRoutes(app: FastifyInstance) {
   const clientOnly = { preHandler: [requireRole("client")] };
 
@@ -287,11 +336,18 @@ export async function registerClientRoutes(app: FastifyInstance) {
       >();
 
       if (sessionIds.length > 0) {
+        const profSexRes = await db.query<{ sex: string | null }>(
+          `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
+          [clientId]
+        );
+        const preferFemaleHist = (profSexRes.rows[0]?.sex || "").toLowerCase() === "female";
+
         const setsRes = await db.query<{
           session_id: string;
           exercise_id: string;
           exercise_name: string;
           thumbnail_key: string | null;
+          female_thumbnail_key: string | null;
           set_number: number;
           reps: number | null;
           weight_kg: string | null;
@@ -300,7 +356,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
           volume_kg: string | null;
           est_one_rm_kg: string | null;
         }>(
-          `SELECT l.session_id, l.exercise_id, e.name AS exercise_name, e.thumbnail_key,
+          `SELECT l.session_id, l.exercise_id, e.name AS exercise_name, e.thumbnail_key, e.female_thumbnail_key,
                   l.set_number, l.reps, l.weight_kg, l.time_seconds, l.rir,
                   l.volume_kg, l.est_one_rm_kg
            FROM workout_set_logs l
@@ -323,7 +379,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
             entry = {
               exerciseId: r.exercise_id,
               exerciseName: r.exercise_name,
-              thumbnailUrl: resolveCdnUrl(r.thumbnail_key),
+              thumbnailUrl: pickExerciseThumb(r.thumbnail_key, r.female_thumbnail_key, preferFemaleHist),
               sets: [],
             };
             exMap.set(r.exercise_id, entry);
@@ -845,6 +901,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
         name: string;
         category: string | null;
         thumbnail_key: string | null;
+        female_thumbnail_key: string | null;
         primary_muscles: string[] | null;
         sessions_count: number;
         total_sets: number;
@@ -857,6 +914,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
                 e.name,
                 e.category,
                 e.thumbnail_key,
+                e.female_thumbnail_key,
                 e.primary_muscles,
                 COUNT(DISTINCT l.session_id)::int AS sessions_count,
                 COUNT(*)::int AS total_sets,
@@ -870,16 +928,17 @@ export async function registerClientRoutes(app: FastifyInstance) {
          WHERE l.client_id = $1
            AND l.is_completed = TRUE
            AND ws.status = 'completed'
-         GROUP BY l.exercise_id, e.name, e.category, e.thumbnail_key, e.primary_muscles
+         GROUP BY l.exercise_id, e.name, e.category, e.thumbnail_key, e.female_thumbnail_key, e.primary_muscles
          ORDER BY last_performed_at DESC`,
         [clientId]
       );
 
+      const preferFemaleStats = preferredGender === "female";
       const exerciseHistory = exHistRes.rows.map((r) => ({
         exerciseId: r.exercise_id,
         name: r.name,
         category: r.category ?? "strength",
-        thumbnailUrl: resolveCdnUrl(r.thumbnail_key),
+        thumbnailUrl: pickExerciseThumb(r.thumbnail_key, r.female_thumbnail_key, preferFemaleStats),
         muscleGroups: mapMuscleTokens(r.primary_muscles, r.name, r.category),
         sessionsCount: r.sessions_count,
         totalSets: r.total_sets,
@@ -894,6 +953,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
         exercise_id: string;
         exercise_name: string;
         thumbnail_key: string | null;
+        female_thumbnail_key: string | null;
         session_id: string;
         routine_title: string;
         performed_at: string;
@@ -906,6 +966,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
         `SELECT l.exercise_id,
                 e.name AS exercise_name,
                 e.thumbnail_key,
+                e.female_thumbnail_key,
                 l.session_id,
                 ws.routine_title,
                 MAX(COALESCE(ws.completed_at, ws.started_at, l.logged_at)) AS performed_at,
@@ -920,7 +981,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
          WHERE l.client_id = $1
            AND l.is_completed = TRUE
            AND ws.status = 'completed'
-         GROUP BY l.exercise_id, e.name, e.thumbnail_key, l.session_id, ws.routine_title
+         GROUP BY l.exercise_id, e.name, e.thumbnail_key, e.female_thumbnail_key, l.session_id, ws.routine_title
          ORDER BY performed_at ASC`,
         [clientId]
       );
@@ -947,7 +1008,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
       for (const row of prRowsRes.rows) {
         const prev = runningBest.get(row.exercise_id) ?? { weight: 0, oneRm: 0, volume: 0, reps: 0 };
         const items = prByMonth.get(row.month_key) ?? [];
-        const thumb = resolveCdnUrl(row.thumbnail_key);
+        const thumb = pickExerciseThumb(row.thumbnail_key, row.female_thumbnail_key, preferFemaleStats);
 
         if (row.max_weight_kg > prev.weight) {
           const delta = prev.weight > 0 ? Math.round((row.max_weight_kg - prev.weight) * 10) / 10 : 0;
@@ -1159,7 +1220,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
               { videoKey: e.trainer_video_key, ytId: e.trainer_yt_id, ytStart: e.trainer_yt_start },
               { videoKey: e.custom_video_key, ytId: e.custom_yt_id, ytStart: e.custom_yt_start },
             ]);
-            const useFemale = preferFemale && Boolean(e.female_demo_video_key || e.female_thumbnail_key);
+            const media = pickExerciseMedia(e, preferFemale);
             return {
               id: e.id,
               exerciseId: e.exercise_id,
@@ -1174,10 +1235,10 @@ export async function registerClientRoutes(app: FastifyInstance) {
               trackingColumns: e.tracking_columns,
               coachCue: e.coach_cue ?? e.default_coach_cue ?? null,
               instructions: e.instructions,
-              thumbnailUrl: resolveCdnUrl(useFemale ? (e.female_thumbnail_key ?? e.thumbnail_key) : e.thumbnail_key),
-              posterUrl: resolveCdnUrl(useFemale ? (e.female_poster_key ?? e.poster_key) : e.poster_key),
-              demoVideoUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_key ?? e.demo_video_key) : e.demo_video_key),
-              demoVideoWebmUrl: resolveCdnUrl(useFemale ? (e.female_demo_video_webm_key ?? e.demo_video_webm_key) : e.demo_video_webm_key),
+              thumbnailUrl: media.thumbnailUrl,
+              posterUrl: media.posterUrl,
+              demoVideoUrl: media.demoVideoUrl,
+              demoVideoWebmUrl: media.demoVideoWebmUrl,
               techniqueVideo,
               lastSets: lastSetsByExercise.get(e.exercise_id) ?? [],
             };
@@ -1413,7 +1474,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
           { videoKey: ex.technique_video_key, ytId: ex.youtube_video_id, ytStart: ex.youtube_start_sec },
         ]);
         const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
-        const useFemale = preferFemale && Boolean(ex.female_demo_video_key || ex.female_thumbnail_key);
+        const media = pickExerciseMedia(ex, preferFemale);
 
         return {
           howTo: {
@@ -1421,11 +1482,11 @@ export async function registerClientRoutes(app: FastifyInstance) {
             name: ex.name,
             instructions: ex.instructions,
             coachCue: ex.default_coach_cue ?? null,
-            preferredGender: useFemale ? "female" : "male",
-            thumbnailUrl: resolveCdnUrl(useFemale ? (ex.female_thumbnail_key ?? ex.thumbnail_key) : ex.thumbnail_key),
-            posterUrl: resolveCdnUrl(useFemale ? (ex.female_poster_key ?? ex.poster_key) : ex.poster_key),
-            demoVideoUrl: resolveCdnUrl(useFemale ? (ex.female_demo_video_key ?? ex.demo_video_key) : ex.demo_video_key),
-            demoVideoWebmUrl: resolveCdnUrl(useFemale ? (ex.female_demo_video_webm_key ?? ex.demo_video_webm_key) : ex.demo_video_webm_key),
+            preferredGender: media.preferredGender,
+            thumbnailUrl: media.thumbnailUrl,
+            posterUrl: media.posterUrl,
+            demoVideoUrl: media.demoVideoUrl,
+            demoVideoWebmUrl: media.demoVideoWebmUrl,
             maleMedia: {
               thumbnailUrl: resolveCdnUrl(ex.thumbnail_key),
               posterUrl: resolveCdnUrl(ex.poster_key),
@@ -2122,21 +2183,25 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
     const exercises = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
-      const res = await db.query(
-        `SELECT id, name, category, equipment, primary_muscles, thumbnail_key, default_metrics
-         FROM exercises
-         WHERE (trainer_id IS NULL AND is_published = TRUE) OR trainer_id = $1
-         ORDER BY name ASC
-         LIMIT 1000`,
-        [trainerId]
-      );
+      const [profRes, res] = await Promise.all([
+        db.query<{ sex: string | null }>(`SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`, [clientId]),
+        db.query(
+          `SELECT id, name, category, equipment, primary_muscles, thumbnail_key, female_thumbnail_key, default_metrics
+           FROM exercises
+           WHERE (trainer_id IS NULL AND is_published = TRUE) OR trainer_id = $1
+           ORDER BY name ASC
+           LIMIT 1000`,
+          [trainerId]
+        ),
+      ]);
+      const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
       return res.rows.map((e) => ({
         id: e.id,
         name: e.name,
         category: e.category,
         equipment: e.equipment,
         primaryMuscles: e.primary_muscles ?? [],
-        thumbnailUrl: resolveCdnUrl(e.thumbnail_key),
+        thumbnailUrl: pickExerciseThumb(e.thumbnail_key, e.female_thumbnail_key, preferFemale),
         defaultMetrics: e.default_metrics,
       }));
     });

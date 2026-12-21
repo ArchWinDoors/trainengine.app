@@ -103,19 +103,29 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
     }
   }, [data?.howTo.id, isTimeOnly, hasAnyWeight, hasAnyReps]);
 
+  const hasMale = Boolean(data?.howTo.maleMedia?.demoVideoUrl);
   const hasFemale = Boolean(data?.howTo.femaleMedia?.demoVideoUrl);
-  const activeGender =
-    genderOverride && (genderOverride === "male" || hasFemale)
-      ? genderOverride
-      : (data?.howTo.preferredGender ?? "male");
+  const hasBothGenders = hasMale && hasFemale;
+  const activeGender: "male" | "female" =
+    genderOverride === "female" && hasFemale
+      ? "female"
+      : genderOverride === "male" && hasMale
+        ? "male"
+        : data?.howTo.preferredGender === "female" && hasFemale
+          ? "female"
+          : hasMale
+            ? "male"
+            : hasFemale
+              ? "female"
+              : "male";
   const activeVideoUrl =
-    activeGender === "female" && data?.howTo.femaleMedia?.demoVideoUrl
-      ? data.howTo.femaleMedia.demoVideoUrl
-      : (data?.howTo.maleMedia?.demoVideoUrl ?? data?.howTo.demoVideoUrl ?? null);
+    activeGender === "female"
+      ? (data?.howTo.femaleMedia?.demoVideoUrl ?? data?.howTo.maleMedia?.demoVideoUrl ?? data?.howTo.demoVideoUrl ?? null)
+      : (data?.howTo.maleMedia?.demoVideoUrl ?? data?.howTo.femaleMedia?.demoVideoUrl ?? data?.howTo.demoVideoUrl ?? null);
   const activePosterUrl =
-    activeGender === "female" && data?.howTo.femaleMedia?.posterUrl
-      ? data.howTo.femaleMedia.posterUrl
-      : (data?.howTo.maleMedia?.posterUrl ?? data?.howTo.posterUrl ?? null);
+    activeGender === "female"
+      ? (data?.howTo.femaleMedia?.posterUrl ?? data?.howTo.maleMedia?.posterUrl ?? data?.howTo.posterUrl ?? null)
+      : (data?.howTo.maleMedia?.posterUrl ?? data?.howTo.femaleMedia?.posterUrl ?? data?.howTo.posterUrl ?? null);
 
   const techniqueVideo = routineTechniqueVideo ?? data?.howTo.techniqueVideo ?? null;
 
@@ -218,7 +228,7 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                 )}
               </div>
 
-              {mediaMode === "animation" && hasFemale && (
+              {mediaMode === "animation" && hasBothGenders && (
                 <div className="inline-flex bg-surface-card-elevated p-0.5 rounded-full border border-outline-subtle">
                   {(["male", "female"] as const).map((g) => (
                     <button

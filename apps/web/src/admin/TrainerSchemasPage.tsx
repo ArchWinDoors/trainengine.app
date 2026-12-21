@@ -13,6 +13,7 @@ interface LibraryExercise {
   equipment?: string | null;
   primaryMuscles?: string[];
   thumbnailUrl: string | null;
+  femaleThumbnailUrl?: string | null;
   defaultMetrics: string[];
 }
 
@@ -1199,8 +1200,12 @@ export function TrainerSchemasPage() {
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-9 h-9 rounded-lg bg-surface-media-stage flex items-center justify-center shrink-0 overflow-hidden">
-                              {ex.thumbnailUrl ? (
-                                <img src={ex.thumbnailUrl} alt={ex.name} className="w-full h-full object-contain" />
+                              {ex.thumbnailUrl || ex.femaleThumbnailUrl ? (
+                                <img
+                                  src={(ex.thumbnailUrl || ex.femaleThumbnailUrl)!}
+                                  alt={ex.name}
+                                  className="w-full h-full object-contain"
+                                />
                               ) : (
                                 <Icon name="fitness_center" size={18} className="text-surface" />
                               )}
