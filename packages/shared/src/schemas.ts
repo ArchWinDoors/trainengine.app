@@ -69,7 +69,7 @@ export const TRAINER_LANDING_FEATURE_BLOCKS: readonly TrainerLandingFeatureBlock
   },
   {
     id: "client_trainer_feedback",
-    badge: "Coaching Loop",
+    badge: "Training Loop",
     title: "Client ↔ Trainer Feedback",
     icon: "forum",
     description:
@@ -80,7 +80,7 @@ export const TRAINER_LANDING_FEATURE_BLOCKS: readonly TrainerLandingFeatureBlock
   {
     id: "health_sync",
     badge: "Wearables",
-    title: "Health Sync (Reciprocal)",
+    title: "Health Sync",
     icon: "monitor_heart",
     description:
       "Native Apple Health & Samsung Health / Health Connect integration syncing steps, weigh-ins, and workouts — with reciprocal watch workout sync.",
@@ -429,6 +429,7 @@ export const UpsertWorkoutSchemaSchema = z.object({
   workoutNotes: z.string().trim().max(4000).nullable().optional(),
   isTemplate: z.boolean().default(true),
   isStarter: z.boolean().optional().default(false),
+  updateClientWeights: z.boolean().optional(),
   sections: z.array(WorkoutSchemaSectionInputSchema).default([]),
 });
 

@@ -225,35 +225,37 @@ export function ClientHomePage() {
           )}
         </section>
 
-        {/* Resources Card */}
-        <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
-              <Icon name="library_books" size={20} />
+        {/* Resources Card (hidden until Trainer Resource / Vault area & onboarding PDF storage are enabled) */}
+        {false && (
+          <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
+                <Icon name="library_books" size={20} />
+              </div>
+              <h2 className="text-lg font-semibold">Resources</h2>
             </div>
-            <h2 className="text-lg font-semibold">Resources</h2>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2">
-              <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
-                <Icon name="folder_open" size={20} />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2">
+                <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
+                  <Icon name="folder_open" size={20} />
+                </div>
+                <div className="text-sm font-semibold">
+                  Vault <span className="text-on-surface-secondary font-normal tabular-nums">({data?.resources.vault ?? 0})</span>
+                </div>
               </div>
-              <div className="text-sm font-semibold">
-                Vault <span className="text-on-surface-secondary font-normal tabular-nums">({data?.resources.vault ?? 0})</span>
+              <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2">
+                <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
+                  <Icon name="collections_bookmark" size={20} />
+                </div>
+                <div className="text-sm font-semibold">
+                  Collections <span className="text-on-surface-secondary font-normal tabular-nums">({data?.resources.collection ?? 0})</span>
+                </div>
               </div>
             </div>
-            <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-2">
-              <div className="w-9 h-9 rounded-xl bg-primary-tint text-primary flex items-center justify-center">
-                <Icon name="collections_bookmark" size={20} />
-              </div>
-              <div className="text-sm font-semibold">
-                Collections <span className="text-on-surface-secondary font-normal tabular-nums">({data?.resources.collection ?? 0})</span>
-              </div>
-            </div>
-          </div>
-        </section>
+          </section>
+        )}
 
-        {/* Coach Notes Card */}
+        {/* Trainer Notes Card */}
         <article className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-3">
@@ -261,7 +263,7 @@ export function ClientHomePage() {
                 <Icon name="sticky_note_2" size={20} />
               </div>
               <div>
-                <h2 className="text-lg font-semibold">Coach Notes</h2>
+                <h2 className="text-lg font-semibold">Trainer Notes</h2>
                 {data?.notes[0] && (
                   <p className="text-xs text-on-surface-secondary">
                     Latest from {data.notes[0].coach_name}

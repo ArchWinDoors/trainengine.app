@@ -1104,6 +1104,29 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       );
       if (sRes.rowCount === 0) return null;
 
+      // Snapshot previous target_weight_kg & goal_weight_updated_at per exercise so we only prompt
+      // clients when the trainer explicitly chooses to update client weights on changed goal weights.
+      const prevExRes = await db.query<{
+        exercise_id: string;
+        target_weight_kg: string | null;
+        goal_weight_updated_at: string | null;
+      }>(
+        `SELECT wse.exercise_id, wse.target_weight_kg, wse.goal_weight_updated_at
+         FROM workout_schema_exercises wse
+         JOIN workout_schema_sections wss ON wss.id = wse.section_id
+         WHERE wss.schema_id = $1`,
+        [req.params.id]
+      );
+      const prevMetaByExId = new Map<string, { targetWeightKg: number | null; goalWeightUpdatedAt: string | null }>();
+      for (const row of prevExRes.rows) {
+        if (!prevMetaByExId.has(row.exercise_id)) {
+          prevMetaByExId.set(row.exercise_id, {
+            targetWeightKg: row.target_weight_kg !== null ? Number(row.target_weight_kg) : null,
+            goalWeightUpdatedAt: row.goal_weight_updated_at ?? null,
+          });
+        }
+      }
+
       await db.query(`DELETE FROM workout_schema_sections WHERE schema_id = $1`, [req.params.id]);
 
       for (const [sIdx, sec] of d.sections.entries()) {
@@ -1117,12 +1140,23 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
 
         for (const [eIdx, ex] of sec.exercises.entries()) {
           const yt = ex.techniqueYoutubeUrl ? parseYouTubeInput(ex.techniqueYoutubeUrl) : null;
+          const prevMeta = prevMetaByExId.get(ex.exerciseId);
+          const nextWeight = ex.targetWeightKg ?? null;
+          const weightChanged =
+            nextWeight !== null && nextWeight > 0 && nextWeight !== (prevMeta?.targetWeightKg ?? null);
+          const goalWeightUpdatedAt =
+            d.updateClientWeights === true && weightChanged
+              ? new Date().toISOString()
+              : d.updateClientWeights === false
+                ? null
+                : (prevMeta?.goalWeightUpdatedAt ?? null);
+
           await db.query(
             `INSERT INTO workout_schema_exercises (
                trainer_id, section_id, exercise_id, sort_order, prescribed_sets,
-               rep_range_label, time_target_label, rir_target, target_weight_kg, rest_seconds,
+               rep_range_label, time_target_label, rir_target, target_weight_kg, goal_weight_updated_at, rest_seconds,
                tracking_columns, coach_cue, technique_yt_id, technique_yt_start, technique_video_key
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
             [
               trainerId,
               sectionId,
@@ -1132,7 +1166,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ex.repRangeLabel ?? null,
               ex.timeTargetLabel ?? null,
               ex.rirTarget ?? null,
-              ex.targetWeightKg ?? null,
+              nextWeight,
+              goalWeightUpdatedAt,
               ex.restSeconds ?? 60,
               ex.trackingColumns,
               ex.coachCue ?? null,
@@ -1163,15 +1198,19 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 
-  // Duplicate an existing saved workout plan (deep copy of all sections & exercises under a new name)
+  // Duplicate an existing saved workout plan (deep copy of all sections & exercises under a new name,
+  // with optional immediate assignment to a specific client so trainers can personalize copies per client)
   app.post<{ Params: { id: string } }>("/api/trainer/schemas/:id/duplicate", trainerOnly, async (req, reply) => {
     const parsed = z
       .object({
         title: z.string().trim().min(2).max(140).optional(),
+        assignClientId: z.string().uuid().optional(),
+        scheduleDays: z.array(z.number().int().min(1).max(7)).optional(),
+        scheduleWeeks: z.array(z.number().int().min(1).max(16)).optional(),
       })
       .safeParse(req.body ?? {});
     if (!parsed.success) {
-      return reply.code(400).send({ error: "Invalid title for duplicated plan" });
+      return reply.code(400).send({ error: "Invalid duplicate payload" });
     }
     const trainerId = req.authUser!.trainerId!;
 
@@ -1183,12 +1222,26 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       const orig = origRes.rows[0];
       if (!orig) return null;
 
-      const newTitle = parsed.data.title || `${orig.title} (Copy)`;
+      let clientName: string | null = null;
+      let validClientId: string | null = null;
+      if (parsed.data.assignClientId) {
+        const cRes = await db.query<{ id: string; full_name: string }>(
+          `SELECT id, full_name FROM users WHERE id = $1 AND trainer_id = $2 AND role = 'client' LIMIT 1`,
+          [parsed.data.assignClientId, trainerId]
+        );
+        if (cRes.rows[0]) {
+          validClientId = cRes.rows[0].id;
+          clientName = cRes.rows[0].full_name;
+        }
+      }
+
+      const newTitle =
+        parsed.data.title || (clientName ? `${orig.title} — ${clientName}` : `${orig.title} (Copy)`);
       const newPlanRes = await db.query<{ id: string }>(
-        `INSERT INTO workout_schemas (trainer_id, title, hero_image_url, workout_notes, is_template)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO workout_schemas (trainer_id, title, hero_image_url, workout_notes, is_template, is_starter)
+         VALUES ($1, $2, $3, $4, $5, FALSE)
          RETURNING id`,
-        [trainerId, newTitle, orig.hero_image_url, orig.workout_notes, orig.is_template]
+        [trainerId, newTitle, orig.hero_image_url, orig.workout_notes, validClientId ? false : orig.is_template]
       );
       const newPlanId = newPlanRes.rows[0].id;
 
@@ -1236,7 +1289,31 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
           );
         }
       }
-      return { id: newPlanId, title: newTitle };
+
+      if (validClientId) {
+        const orderRes = await db.query<{ next_order: number }>(
+          `SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
+           FROM client_workout_assignments
+           WHERE trainer_id = $1 AND client_id = $2 AND is_active = TRUE`,
+          [trainerId, validClientId]
+        );
+        const cleanDays =
+          parsed.data.scheduleDays && parsed.data.scheduleDays.length > 0
+            ? Array.from(new Set(parsed.data.scheduleDays)).sort((a, b) => a - b)
+            : null;
+        const cleanWeeks =
+          parsed.data.scheduleWeeks && parsed.data.scheduleWeeks.length > 0
+            ? Array.from(new Set(parsed.data.scheduleWeeks)).sort((a, b) => a - b)
+            : null;
+        await db.query(
+          `INSERT INTO client_workout_assignments (
+             trainer_id, client_id, schema_id, schedule_days, schedule_weeks, sort_order, is_active
+           ) VALUES ($1, $2, $3, $4, $5, $6, TRUE)`,
+          [trainerId, validClientId, newPlanId, cleanDays, cleanWeeks, orderRes.rows[0]?.next_order ?? 0]
+        );
+      }
+
+      return { id: newPlanId, title: newTitle, assignedClientId: validClientId };
     });
 
     if (!duplicated) return reply.code(404).send({ error: "Workout plan not found" });

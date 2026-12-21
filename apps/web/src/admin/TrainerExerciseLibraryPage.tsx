@@ -106,7 +106,7 @@ export function TrainerExerciseLibraryPage() {
       setEditing(null);
       setEditUploadPct(null);
       setEditUploadErr(null);
-      setNotice("Saved technique video and coaching cue.");
+      setNotice("Saved technique video and training cue.");
     },
   });
 
@@ -281,11 +281,10 @@ export function TrainerExerciseLibraryPage() {
               key={cat}
               type="button"
               onClick={() => setCatFilter(cat)}
-              className={`h-8 px-3.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
-                catFilter === cat
-                  ? "bg-primary text-on-primary"
-                  : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-              }`}
+              className={`h-8 px-3.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${catFilter === cat
+                ? "bg-primary text-on-primary"
+                : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                }`}
             >
               {cat}
             </button>
@@ -427,11 +426,10 @@ export function TrainerExerciseLibraryPage() {
                 <button
                   type="button"
                   onClick={() => setPreviewMedia("animation")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
-                    previewMedia === "animation"
-                      ? "bg-primary-tint border-primary-border text-primary"
-                      : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${previewMedia === "animation"
+                    ? "bg-primary-tint border-primary-border text-primary"
+                    : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
+                    }`}
                 >
                   Anatomical Animation
                 </button>
@@ -439,11 +437,10 @@ export function TrainerExerciseLibraryPage() {
                   <button
                     type="button"
                     onClick={() => setPreviewMedia("coach")}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer ${
-                      previewMedia === "coach"
-                        ? "bg-primary-tint border-primary-border text-primary"
-                        : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
-                    }`}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer ${previewMedia === "coach"
+                      ? "bg-primary-tint border-primary-border text-primary"
+                      : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary"
+                      }`}
                   >
                     <Icon
                       name={previewEx.techniqueVideo.source === "upload" ? "videocam" : "smart_display"}
@@ -463,9 +460,8 @@ export function TrainerExerciseLibraryPage() {
                       key={g}
                       type="button"
                       onClick={() => setPreviewGender(g)}
-                      className={`px-2.5 h-7 rounded-full text-[11px] font-semibold capitalize cursor-pointer ${
-                        previewGender === g ? "bg-primary text-on-primary" : "text-on-surface-secondary"
-                      }`}
+                      className={`px-2.5 h-7 rounded-full text-[11px] font-semibold capitalize cursor-pointer ${previewGender === g ? "bg-primary text-on-primary" : "text-on-surface-secondary"
+                        }`}
                     >
                       {g}
                     </button>
@@ -693,7 +689,7 @@ export function TrainerExerciseLibraryPage() {
             )}
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs text-on-surface-secondary">Default Coaching Cue</label>
+            <label className="text-xs text-on-surface-secondary">Default Training Cue</label>
             <textarea
               rows={3}
               value={cue}

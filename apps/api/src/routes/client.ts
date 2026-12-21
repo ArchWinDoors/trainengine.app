@@ -522,7 +522,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
         deltaKg: r.delta_kg,
       }));
 
-      // Build human-friendly coaching highlights for the Progress Report card
+      // Build human-friendly training highlights for the Progress Report card
       const highlights: Array<{
         kind: "weight" | "activity" | "volume" | "workouts";
         icon: string;
@@ -1174,6 +1174,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
         string,
         Array<{ setNumber: number; reps: number | null; weightKg: number | null; timeSeconds: number | null; rir: number | null }>
       >();
+      const lastLoggedAtByExercise = new Map<string, string>();
       if (exerciseIds.length > 0) {
         const prevRes = await db.query<{
           exercise_id: string;
@@ -1182,6 +1183,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
           weight_kg: string | null;
           time_seconds: number | null;
           rir: string | null;
+          logged_at: string;
         }>(
           `WITH latest_sessions AS (
              SELECT DISTINCT ON (exercise_id) exercise_id, session_id
@@ -1189,7 +1191,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
              WHERE client_id = $1 AND exercise_id = ANY($2::uuid[]) AND is_completed = TRUE
              ORDER BY exercise_id, logged_at DESC
            )
-           SELECT l.exercise_id, l.set_number, l.reps, l.weight_kg, l.time_seconds, l.rir
+           SELECT l.exercise_id, l.set_number, l.reps, l.weight_kg, l.time_seconds, l.rir, l.logged_at
            FROM workout_set_logs l
            JOIN latest_sessions ls ON ls.exercise_id = l.exercise_id AND ls.session_id = l.session_id
            WHERE l.client_id = $1 AND l.is_completed = TRUE
@@ -1206,6 +1208,10 @@ export async function registerClientRoutes(app: FastifyInstance) {
             rir: r.rir !== null ? Number(r.rir) : null,
           });
           lastSetsByExercise.set(r.exercise_id, arr);
+          const prevTs = lastLoggedAtByExercise.get(r.exercise_id);
+          if (!prevTs || new Date(r.logged_at).getTime() > new Date(prevTs).getTime()) {
+            lastLoggedAtByExercise.set(r.exercise_id, r.logged_at);
+          }
         }
       }
 
@@ -1231,6 +1237,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
               rirTarget: e.rir_target,
               targetWeightKg:
                 e.target_weight_kg !== null && e.target_weight_kg !== undefined ? Number(e.target_weight_kg) : null,
+              goalWeightUpdatedAt: e.goal_weight_updated_at ?? null,
+              lastLoggedAt: lastLoggedAtByExercise.get(e.exercise_id) ?? null,
               restSeconds: e.rest_seconds,
               trackingColumns: e.tracking_columns,
               coachCue: e.coach_cue ?? e.default_coach_cue ?? null,
@@ -1496,11 +1504,11 @@ export async function registerClientRoutes(app: FastifyInstance) {
             femaleMedia:
               ex.female_demo_video_key || ex.female_thumbnail_key
                 ? {
-                    thumbnailUrl: resolveCdnUrl(ex.female_thumbnail_key),
-                    posterUrl: resolveCdnUrl(ex.female_poster_key),
-                    demoVideoUrl: resolveCdnUrl(ex.female_demo_video_key),
-                    demoVideoWebmUrl: resolveCdnUrl(ex.female_demo_video_webm_key),
-                  }
+                  thumbnailUrl: resolveCdnUrl(ex.female_thumbnail_key),
+                  posterUrl: resolveCdnUrl(ex.female_poster_key),
+                  demoVideoUrl: resolveCdnUrl(ex.female_demo_video_key),
+                  demoVideoWebmUrl: resolveCdnUrl(ex.female_demo_video_webm_key),
+                }
                 : null,
             techniqueVideo,
           },
@@ -1555,11 +1563,11 @@ export async function registerClientRoutes(app: FastifyInstance) {
         assignedRes.rows.length > 0
           ? assignedRes.rows
           : templatesRes.rows.map((t) => ({
-              assignment_id: `default-${t.template_id}`,
-              cadence: "post_workout",
-              next_due_date: null,
-              ...t,
-            }));
+            assignment_id: `default-${t.template_id}`,
+            cadence: "post_workout",
+            next_due_date: null,
+            ...t,
+          }));
 
       return { assigned, submissions: submissions.rows };
     });
@@ -2183,27 +2191,47 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
     const exercises = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
-      const [profRes, res] = await Promise.all([
-        db.query<{ sex: string | null }>(`SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`, [clientId]),
-        db.query(
-          `SELECT id, name, category, equipment, primary_muscles, thumbnail_key, female_thumbnail_key, default_metrics
-           FROM exercises
-           WHERE (trainer_id IS NULL AND is_published = TRUE) OR trainer_id = $1
-           ORDER BY name ASC
-           LIMIT 1000`,
-          [trainerId]
-        ),
-      ]);
+      const profRes = await db.query<{ sex: string | null }>(
+        `SELECT sex FROM client_profiles WHERE user_id = $1 LIMIT 1`,
+        [clientId]
+      );
+      const res = await db.query(
+        `SELECT id, name, category, equipment, primary_muscles, thumbnail_key, female_thumbnail_key, default_metrics
+         FROM exercises
+         WHERE (trainer_id IS NULL AND is_published = TRUE) OR trainer_id = $1
+         ORDER BY name ASC
+         LIMIT 1000`,
+        [trainerId]
+      );
+      const lastRes = await db.query<{ exercise_id: string; weight_kg: string | null; reps: number | null }>(
+        `SELECT DISTINCT ON (exercise_id) exercise_id, weight_kg, reps
+         FROM workout_set_logs
+         WHERE client_id = $1 AND is_completed = TRUE
+         ORDER BY exercise_id, logged_at DESC, set_number ASC`,
+        [clientId]
+      );
       const preferFemale = (profRes.rows[0]?.sex || "").toLowerCase() === "female";
-      return res.rows.map((e) => ({
-        id: e.id,
-        name: e.name,
-        category: e.category,
-        equipment: e.equipment,
-        primaryMuscles: e.primary_muscles ?? [],
-        thumbnailUrl: pickExerciseThumb(e.thumbnail_key, e.female_thumbnail_key, preferFemale),
-        defaultMetrics: e.default_metrics,
-      }));
+      const lastByEx = new Map<string, { weightKg: number | null; reps: number | null }>();
+      for (const r of lastRes.rows) {
+        lastByEx.set(r.exercise_id, {
+          weightKg: r.weight_kg !== null ? Number(r.weight_kg) : null,
+          reps: r.reps,
+        });
+      }
+      return res.rows.map((e) => {
+        const last = lastByEx.get(e.id);
+        return {
+          id: e.id,
+          name: e.name,
+          category: e.category,
+          equipment: e.equipment,
+          primaryMuscles: e.primary_muscles ?? [],
+          thumbnailUrl: pickExerciseThumb(e.thumbnail_key, e.female_thumbnail_key, preferFemale),
+          defaultMetrics: e.default_metrics,
+          lastWeightKg: last?.weightKg ?? null,
+          lastReps: last?.reps ?? null,
+        };
+      });
     });
     return reply.send({ exercises });
   });

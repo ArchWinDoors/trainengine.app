@@ -94,22 +94,12 @@ export function AdminLayout() {
           <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between gap-2"} pt-1`}>
             {!collapsed && (
               <div className="flex items-center gap-3 min-w-0 px-1">
-                {tenant?.iconUrl ? (
-                  <>
-                    {brandIcon}
-                    <div className="min-w-0">
-                      <div className="font-bold text-base truncate">{tenant.brandName}</div>
-                      <div className="text-[11px] font-mono text-on-surface-muted truncate">
-                        {tenant.hostname}
-                      </div>
-                    </div>
-                  </>
-                ) : tenant?.logoUrl ? (
+                {tenant?.logoUrl ? (
                   <div className="flex flex-col gap-1 min-w-0">
                     <img
                       src={tenant.logoUrl}
                       alt={tenant.brandName}
-                      className="max-h-11 w-auto max-w-[170px] object-contain object-left"
+                      className="max-h-11 w-auto max-w-[172px] object-contain object-left"
                     />
                   </div>
                 ) : (
@@ -224,11 +214,11 @@ export function AdminLayout() {
           <div className="flex flex-col gap-5">
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="flex items-center gap-2.5 min-w-0">
-                {tenant?.logoUrl && !tenant.iconUrl ? (
+                {tenant?.logoUrl ? (
                   <img
                     src={tenant.logoUrl}
                     alt={tenant.brandName}
-                    className="max-h-10 w-auto max-w-[170px] object-contain object-left"
+                    className="max-h-10 w-auto max-w-[175px] object-contain object-left"
                   />
                 ) : (
                   <>

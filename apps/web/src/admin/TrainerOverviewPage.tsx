@@ -72,9 +72,9 @@ export function TrainerOverviewPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Coaching Overview</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Training Overview</h1>
           <p className="text-sm text-on-surface-secondary">
-            Monitor client adherence, review post-workout check-ins, and send coaching updates.
+            Monitor client adherence, review post-workout check-ins, and send training updates.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -108,9 +108,8 @@ export function TrainerOverviewPage() {
             className="bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex items-center gap-4"
           >
             <div
-              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                k.danger ? "bg-destructive-tint text-destructive" : "bg-primary-tint text-primary"
-              }`}
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${k.danger ? "bg-destructive-tint text-destructive" : "bg-primary-tint text-primary"
+                }`}
             >
               <Icon name={k.icon} size={22} />
             </div>

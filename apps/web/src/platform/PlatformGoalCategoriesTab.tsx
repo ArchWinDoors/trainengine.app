@@ -261,9 +261,8 @@ export function PlatformGoalCategoriesTab({ onNotice }: PlatformGoalCategoriesTa
           {categories.map((c) => (
             <div
               key={c.id}
-              className={`bg-surface-card border rounded-[20px] p-5 flex flex-col gap-3 ${
-                c.is_active ? "border-outline-subtle" : "border-warning/40 opacity-75"
-              }`}
+              className={`bg-surface-card border rounded-[20px] p-5 flex flex-col gap-3 ${c.is_active ? "border-outline-subtle" : "border-warning/40 opacity-75"
+                }`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -365,11 +364,10 @@ export function PlatformGoalCategoriesTab({ onNotice }: PlatformGoalCategoriesTa
                     </td>
                     <td className="py-3.5 px-4">
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          t.is_active
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${t.is_active
                             ? "bg-success-tint text-success"
                             : "bg-warning/20 text-warning"
-                        }`}
+                          }`}
                       >
                         {t.is_active ? "Active" : "Hidden"}
                       </span>
@@ -445,11 +443,10 @@ export function PlatformGoalCategoriesTab({ onNotice }: PlatformGoalCategoriesTa
                   type="button"
                   onClick={() => setCatIcon(ic)}
                   aria-label={ic}
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${
-                    catIcon === ic
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${catIcon === ic
                       ? "bg-primary-tint text-primary border-primary-border"
                       : "bg-surface-input text-on-surface-secondary border-outline-subtle"
-                  }`}
+                    }`}
                 >
                   <Icon name={ic} size={18} />
                 </button>
@@ -613,11 +610,10 @@ export function PlatformGoalCategoriesTab({ onNotice }: PlatformGoalCategoriesTa
                   type="button"
                   onClick={() => setTplIcon(ic)}
                   aria-label={ic}
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${
-                    tplIcon === ic
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${tplIcon === ic
                       ? "bg-primary-tint text-primary border-primary-border"
                       : "bg-surface-input text-on-surface-secondary border-outline-subtle"
-                  }`}
+                    }`}
                 >
                   <Icon name={ic} size={18} />
                 </button>
@@ -625,7 +621,7 @@ export function PlatformGoalCategoriesTab({ onNotice }: PlatformGoalCategoriesTa
             </div>
           </div>
           <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-on-surface-secondary">Default Coaching Cue</span>
+            <span className="text-xs font-medium text-on-surface-secondary">Default Training Cue</span>
             <textarea
               rows={2}
               value={tplCue}

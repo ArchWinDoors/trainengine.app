@@ -21,10 +21,10 @@ const DEFAULT_SERVICES: TrainerLandingService[] = [
       "Simple daily habit tracking, nutrition targets, and post-workout check-ins so you never guess what to adjust.",
   },
   {
-    badge: "Coaching",
+    badge: "Training",
     title: "Technique & Progress Tracking",
     description:
-      "HD exercise demos, direct coaching cues, and automatic 1RM and volume tracking in your own mobile portal.",
+      "HD exercise demos, direct training cues, and automatic 1RM and volume tracking in your own mobile portal.",
   },
 ];
 
@@ -39,7 +39,7 @@ function safeHref(url?: string): string | null {
 export function TrainerLandingPage() {
   const { tenant, user } = useApp();
 
-  const brandName = tenant?.brandName ?? "Coaching Studio";
+  const brandName = tenant?.brandName ?? "Training Studio";
   const landing = tenant?.landing ?? {};
   const allowToggle = tenant?.allowThemeToggle !== false;
   const storageKey = `te_site_theme_${tenant?.slug ?? "studio"}`;
@@ -99,11 +99,11 @@ export function TrainerLandingPage() {
   const activeIconUrl = isLight
     ? (tenant?.iconLightUrl || tenant?.iconUrl || null)
     : (tenant?.iconUrl || tenant?.iconLightUrl || null);
-  const tagline = landing.tagline || "Personal Training & Online Coaching";
+  const tagline = landing.tagline || "Personal Training & Online Training";
   const headline = landing.headline || `Train Smarter With ${brandName}`;
   const subheadline =
     landing.subheadline ||
-    "Structured workout plans, habit coaching, and direct progress feedback — all inside your private client training portal.";
+    "Structured workout plans, habit training, and direct progress feedback — all inside your private client training portal.";
   const ctaLabel = landing.ctaLabel || (user ? "Open My Portal" : "Client Sign In");
   const primaryHref = user
     ? user.role === "trainer"
@@ -167,10 +167,10 @@ export function TrainerLandingPage() {
               </a>
             )}
             <a
-              href="#coaching"
+              href="#training"
               className="hidden sm:inline text-sm font-medium text-on-surface-secondary hover:text-on-surface"
             >
-              Coaching
+              Training
             </a>
             {allowToggle && (
               <button
@@ -267,11 +267,11 @@ export function TrainerLandingPage() {
           </div>
         </section>
 
-        {/* Coaching Pillars / Programs */}
-        <section id="coaching" className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 flex flex-col gap-8">
+        {/* Training Pillars / Programs */}
+        <section id="training" className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 flex flex-col gap-8">
           <div className="flex flex-col gap-2 max-w-2xl">
             <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-              Coaching Experience
+              Training Experience
             </span>
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
               Everything you need in one place
@@ -347,7 +347,7 @@ export function TrainerLandingPage() {
                     <div>
                       <h3 className="text-base font-bold">Train Anywhere — Web, iOS &amp; Android</h3>
                       <p className="text-sm text-on-surface-secondary mt-1 leading-relaxed">
-                        Access your workouts, nutrition logger, and coaching check-ins straight in
+                        Access your workouts, nutrition logger, and training check-ins straight in
                         your browser or through the TrainEngine mobile app with Apple Health &amp;
                         Samsung Health sync.
                       </p>
@@ -391,7 +391,7 @@ export function TrainerLandingPage() {
                 <h3 className="text-base font-bold">Get in Touch</h3>
                 <p className="text-sm text-on-surface-secondary">
                   Already a client? Sign in to access your workouts, habits, and check-ins. Looking to
-                  start coaching? Reach out below.
+                  start training? Reach out below.
                 </p>
 
                 <div className="flex flex-col gap-2.5">

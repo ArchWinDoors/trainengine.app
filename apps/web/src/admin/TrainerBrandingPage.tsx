@@ -55,10 +55,10 @@ const DEFAULT_SERVICES: TrainerLandingService[] = [
       "Simple daily habit tracking, nutrition targets, and post-workout check-ins so you stay consistent.",
   },
   {
-    badge: "Coaching",
+    badge: "Training",
     title: "Technique & Progress Tracking",
     description:
-      "HD exercise demos, direct coaching cues, and automatic 1RM and volume tracking in your mobile portal.",
+      "HD exercise demos, direct training cues, and automatic 1RM and volume tracking in your mobile portal.",
   },
 ];
 
@@ -491,11 +491,10 @@ export function TrainerBrandingPage() {
                         key={opt.id}
                         type="button"
                         onClick={() => setWebsiteTheme(opt.id)}
-                        className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                          websiteTheme === opt.id
-                            ? "bg-primary text-on-primary"
-                            : "text-on-surface-secondary hover:text-on-surface"
-                        }`}
+                        className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${websiteTheme === opt.id
+                          ? "bg-primary text-on-primary"
+                          : "text-on-surface-secondary hover:text-on-surface"
+                          }`}
                       >
                         <Icon name={opt.icon} size={15} />
                         <span>{opt.label}</span>
@@ -692,11 +691,10 @@ export function TrainerBrandingPage() {
                   role="switch"
                   aria-checked={landingEnabled}
                   onClick={() => setLandingEnabled((v) => !v)}
-                  className={`h-8 px-4 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
-                    landingEnabled
-                      ? "bg-primary text-on-primary"
-                      : "bg-surface-card-elevated border border-outline text-on-surface-secondary"
-                  }`}
+                  className={`h-8 px-4 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${landingEnabled
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface-card-elevated border border-outline text-on-surface-secondary"
+                    }`}
                 >
                   {landingEnabled ? "Enabled" : "Disabled"}
                 </button>
@@ -741,7 +739,7 @@ export function TrainerBrandingPage() {
                       rows={2}
                       value={subheadline}
                       onChange={(e) => setSubheadline(e.target.value)}
-                      placeholder="Structured workout plans, habit coaching, and direct progress feedback..."
+                      placeholder="Structured workout plans, habit training, and direct progress feedback..."
                       className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
                     />
                   </label>
@@ -831,12 +829,12 @@ export function TrainerBrandingPage() {
                   </div>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs text-on-surface-secondary">About / Coaching Bio</span>
+                    <span className="text-xs text-on-surface-secondary">About / Training Bio</span>
                     <textarea
                       rows={3}
                       value={aboutBody}
                       onChange={(e) => setAboutBody(e.target.value)}
-                      placeholder="Share your coaching background, specialties, and who you help…"
+                      placeholder="Share your training background, specialties, and who you help…"
                       className="rounded-xl bg-surface-input border border-outline-subtle p-3 text-sm"
                     />
                   </label>
@@ -862,11 +860,11 @@ export function TrainerBrandingPage() {
                     </label>
                   </div>
 
-                  {/* Coaching Service Cards */}
+                  {/* Training Service Cards */}
                   <div className="flex flex-col gap-2 pt-2 border-t border-outline-subtle">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-on-surface-secondary">
-                        Coaching Highlights / Programs ({services.length})
+                        Training Highlights / Programs ({services.length})
                       </span>
                       {services.length < 6 && (
                         <button
@@ -960,18 +958,16 @@ export function TrainerBrandingPage() {
                             key={block.id}
                             type="button"
                             onClick={() => toggleFeatureBlock(block.id)}
-                            className={`p-3 rounded-xl border text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
-                              enabled
-                                ? "bg-primary-tint/50 border-primary text-on-surface"
-                                : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-                            }`}
+                            className={`p-3 rounded-xl border text-left flex items-start gap-2.5 transition-colors cursor-pointer ${enabled
+                              ? "bg-primary-tint/50 border-primary text-on-surface"
+                              : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                              }`}
                           >
                             <div
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                                enabled
-                                  ? "bg-primary text-on-primary"
-                                  : "bg-surface-card border border-outline-subtle text-on-surface-muted"
-                              }`}
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${enabled
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface-card border border-outline-subtle text-on-surface-muted"
+                                }`}
                             >
                               <Icon name={enabled ? "check" : block.icon} size={16} />
                             </div>

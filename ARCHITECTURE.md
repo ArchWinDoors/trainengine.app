@@ -728,7 +728,7 @@ Reference clips like `Crunches.mp4` (~3.8 MB) should be transcoded once before u
 2. Fastify saves the resulting S3 keys into `exercises` and returns full CDN URLs (`${MEDIA_CDN_BASE_URL}/${key}`, or CloudFront Signed URLs if gated).
 
 ### 7.4 Trainer Technique Videos (YouTube Links — Zero Storage Cost)
-Trainers can pair their own coaching/technique videos alongside the built-in anatomical animations simply by pasting a YouTube link (including **Unlisted** videos and vertical **YouTube Shorts**):
+Trainers can pair their own training/technique videos alongside the built-in anatomical animations simply by pasting a YouTube link (including **Unlisted** videos and vertical **YouTube Shorts**):
 
 - **Three-Level Resolution Priority** (in the client `How To` drawer):
   1. **Routine-specific override** (`workout_schema_exercises.technique_yt_id`) — e.g. a custom form cue for a specific client's routine.

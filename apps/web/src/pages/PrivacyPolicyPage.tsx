@@ -69,7 +69,7 @@ export function PrivacyPolicyPage() {
             <p>
               TrainEngine (<span className="font-mono text-on-surface">trainengine.app</span>) operates a
               multi-tenant white-label personal training platform used by independent Personal Trainers
-              (&ldquo;Trainers&rdquo;) and their registered coaching clients (&ldquo;Clients&rdquo;). When you
+              (&ldquo;Trainers&rdquo;) and their registered training clients (&ldquo;Clients&rdquo;). When you
               access a Trainer&apos;s branded portal (for example,{" "}
               <span className="font-mono text-on-surface">*.trainengine.app</span> or a Trainer&apos;s custom
               domain), TrainEngine acts as the technical service provider hosting the application on behalf of
@@ -106,7 +106,7 @@ export function PrivacyPolicyPage() {
               <li>
                 <strong className="text-on-surface">How We Use Google Data:</strong> Exclusively to verify your
                 identity, link your Google account to your invited or registered TrainEngine profile, display
-                your name and avatar inside your coaching workspace, and maintain an authenticated session.
+                your name and avatar inside your training workspace, and maintain an authenticated session.
               </li>
               <li>
                 <strong className="text-on-surface">Limited Use &amp; No Sharing for Advertising:</strong>{" "}
@@ -148,9 +148,9 @@ export function PrivacyPolicyPage() {
                 fitness profile metadata (such as height, date of birth, or goal summary).
               </li>
               <li>
-                <strong className="text-on-surface">Coaching &amp; Fitness Logs:</strong> Assigned workout plans,
+                <strong className="text-on-surface">Training &amp; Fitness Logs:</strong> Assigned workout plans,
                 logged sets/reps/weights/RIR, habit completions, daily step logs, nutrition and macro logs,
-                weekly check-in responses, progress photos you choose to upload, and messages or coaching notes
+                weekly check-in responses, progress photos you choose to upload, and messages or training notes
                 exchanged with your Trainer.
               </li>
               <li>
@@ -168,7 +168,7 @@ export function PrivacyPolicyPage() {
             </h2>
             <p>
               Every Trainer operates in an isolated tenant workspace enforced at the database layer using
-              PostgreSQL Row-Level Security (RLS). Your coaching data is visible only to you and the Personal
+              PostgreSQL Row-Level Security (RLS). Your training data is visible only to you and the Personal
               Trainer whose studio you belong to—never to other Trainers or unrelated Clients.
             </p>
             <p>We share data only with essential infrastructure providers required to operate the service:</p>
@@ -197,9 +197,9 @@ export function PrivacyPolicyPage() {
               enforced via database Row-Level Security.
             </p>
             <p>
-              We retain your account and coaching history for as long as your account remains active with your
+              We retain your account and training history for as long as your account remains active with your
               Trainer, or as needed to comply with legal obligations. When you or your Trainer request account
-              deletion, your personal profile, OAuth tokens, and coaching logs are permanently removed from our
+              deletion, your personal profile, OAuth tokens, and training logs are permanently removed from our
               active database and purged from encrypted backups on their normal rotation schedule (within 30
               days).
             </p>

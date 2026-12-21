@@ -881,6 +881,14 @@ export function ClientProfilePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("te:open-client-tour"))}
+            className="h-9 px-3.5 rounded-full bg-primary-tint border border-primary-border text-primary hover:bg-primary hover:text-on-primary font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Icon name="explore" size={15} />
+            <span>Replay App Tour</span>
+          </button>
           <Link
             to="/privacy"
             className="h-9 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-primary text-on-surface-secondary hover:text-on-surface font-semibold inline-flex items-center gap-1.5 transition-colors"

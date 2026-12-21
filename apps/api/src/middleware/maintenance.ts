@@ -29,15 +29,15 @@ export async function getPlatformMaintenanceState(): Promise<MaintenanceState> {
 
   const state: MaintenanceState = row
     ? {
-        enabled: row.maintenance_enabled,
-        message: row.maintenance_message,
-        updatedAt: row.updated_at,
-      }
+      enabled: row.maintenance_enabled,
+      message: row.maintenance_message,
+      updatedAt: row.updated_at,
+    }
     : {
-        enabled: false,
-        message: "We are performing scheduled maintenance. Please check back shortly.",
-        updatedAt: null,
-      };
+      enabled: false,
+      message: "We are performing scheduled maintenance. Please check back shortly.",
+      updatedAt: null,
+    };
 
   cachedState = { value: state, expiresAt: Date.now() + CACHE_TTL_MS };
   return state;
@@ -425,7 +425,7 @@ export function renderNotFoundHtml(tenant: TenantBootstrap | null, rawHost: stri
       <div><span class="pill mono">ERR 404 • OFF PROGRAM</span></div>
       <h1 style="margin:0;font-size:28px;letter-spacing:-0.02em">Page Not Found</h1>
       <p style="margin:0;color:#A1A1AA;font-size:14px;line-height:1.55">
-        That route or training domain doesn&apos;t exist on our floor. It may have been moved or is not linked to an active coaching studio yet.
+        That route or training domain doesn&apos;t exist on our floor. It may have been moved or is not linked to an active training studio yet.
       </p>
       <div class="terminal mono">
         <div style="color:#71717A">$ route_check --host ${escapeHtml(rawHost)}</div>

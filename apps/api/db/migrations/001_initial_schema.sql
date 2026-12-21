@@ -29,7 +29,7 @@ CREATE TABLE trainers (
 CREATE TABLE trainer_domains (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     trainer_id          UUID NOT NULL REFERENCES trainers(id) ON DELETE CASCADE,
-    hostname            TEXT NOT NULL UNIQUE,         -- lowercase, e.g. 'app.apexcoaching.io' or 'apex.trainengine.app'
+    hostname            TEXT NOT NULL UNIQUE,         -- lowercase, e.g. 'app.apextraining.io' or 'apex.trainengine.app'
     is_primary          BOOLEAN NOT NULL DEFAULT FALSE,
     domain_type         TEXT NOT NULL CHECK (domain_type IN ('subdomain', 'custom')),
     verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'verified', 'ssl_active', 'failed')),

@@ -61,6 +61,8 @@ interface RoutineExercise {
   timeTargetLabel: string | null;
   rirTarget: string | null;
   targetWeightKg?: number | null;
+  goalWeightUpdatedAt?: string | null;
+  lastLoggedAt?: string | null;
   restSeconds: number | null;
   trackingColumns: string[];
   coachCue: string | null;
@@ -99,6 +101,8 @@ interface CatalogExercise {
   primaryMuscles?: string[];
   thumbnailUrl: string | null;
   defaultMetrics: { columns?: string[] } | string[] | null;
+  lastWeightKg?: number | null;
+  lastReps?: number | null;
 }
 
 interface WorkoutHistorySession {
@@ -298,6 +302,7 @@ export function ClientWorkoutsPage() {
     tab?: "how-to" | "history";
   } | null>(null);
   const [collapsedExIds, setCollapsedExIds] = useState<Record<string, boolean>>({});
+  const [dismissedGoalPrompts, setDismissedGoalPrompts] = useState<Record<string, boolean>>({});
   const [weightPickerExId, setWeightPickerExId] = useState<string | null>(null);
   const [weightPickerScope, setWeightPickerScope] = useState<"next" | "all">("all");
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -426,6 +431,7 @@ export function ClientWorkoutsPage() {
         }
       }
       setSetsByEx(initial);
+      setDismissedGoalPrompts({});
       setLiveSections(routine.sections.map((s) => ({ ...s, exercises: [...s.exercises] })));
       setActiveSectionId(null);
       setRepositionMode(false);
@@ -462,20 +468,34 @@ export function ClientWorkoutsPage() {
       coachCue: null,
       thumbnailUrl: cat.thumbnailUrl,
       techniqueVideo: null,
+      lastSets:
+        cat.lastWeightKg !== null && cat.lastWeightKg !== undefined
+          ? [{ setNumber: 1, reps: cat.lastReps ?? null, weightKg: cat.lastWeightKg, timeSeconds: null, rir: null }]
+          : [],
     };
   }
 
   function ensureSetsInitialized(ex: RoutineExercise) {
     setSetsByEx((prev) => {
       if (prev[ex.exerciseId]?.length) return prev;
-      const defaultReps = String(parseRepsFromLabel(ex.repRangeLabel, 10));
+      const prevSet = ex.lastSets?.[0];
+      const defaultReps =
+        prevSet?.reps !== null && prevSet?.reps !== undefined
+          ? String(prevSet.reps)
+          : String(parseRepsFromLabel(ex.repRangeLabel, 10));
+      const defaultWeight =
+        prevSet?.weightKg !== null && prevSet?.weightKg !== undefined
+          ? String(prevSet.weightKg)
+          : ex.targetWeightKg !== null && ex.targetWeightKg !== undefined
+            ? String(ex.targetWeightKg)
+            : "0";
       const defaultTime = String(parseSecondsFromLabel(ex.timeTargetLabel, 30));
       return {
         ...prev,
         [ex.exerciseId]: Array.from({ length: ex.prescribedSets }, (_, i) => ({
           setNumber: i + 1,
           reps: defaultReps,
-          weightKg: "0",
+          weightKg: defaultWeight,
           timeSeconds: defaultTime,
           rir: ex.rirTarget?.match(/\d+/)?.[0] ?? "2",
           isCompleted: false,
@@ -567,7 +587,18 @@ export function ClientWorkoutsPage() {
       trackingColumns: trackingCols,
       coachCue: null,
       techniqueVideo: null,
-      lastSets: [],
+      lastSets:
+        replacement.lastWeightKg !== null && replacement.lastWeightKg !== undefined
+          ? [
+              {
+                setNumber: 1,
+                reps: replacement.lastReps ?? null,
+                weightKg: replacement.lastWeightKg,
+                timeSeconds: null,
+                rir: null,
+              },
+            ]
+          : [],
       swappedFromName: targetExercise.swappedFromName ?? targetExercise.name,
     };
 
@@ -683,12 +714,30 @@ export function ClientWorkoutsPage() {
   }
 
   function updateCell(exerciseId: string, setNumber: number, field: keyof SetRowState, val: string) {
-    setSetsByEx((prev) => ({
-      ...prev,
-      [exerciseId]: (prev[exerciseId] ?? []).map((r) =>
-        r.setNumber === setNumber ? { ...r, [field]: val } : r
-      ),
-    }));
+    setSetsByEx((prev) => {
+      const list = prev[exerciseId] ?? [];
+      const currentRow = list.find((r) => r.setNumber === setNumber);
+      const oldVal = currentRow ? String(currentRow[field] ?? "") : "";
+      return {
+        ...prev,
+        [exerciseId]: list.map((r) => {
+          if (r.setNumber === setNumber) {
+            return { ...r, [field]: val };
+          }
+          // When updating weight on an earlier set, automatically carry it down to remaining
+          // uncompleted sets that still have the previous weight (or 0/blank) to avoid double entry
+          if (
+            field === "weightKg" &&
+            r.setNumber > setNumber &&
+            !r.isCompleted &&
+            (r.weightKg === oldVal || r.weightKg === "0" || r.weightKg === "")
+          ) {
+            return { ...r, weightKg: val };
+          }
+          return r;
+        }),
+      };
+    });
   }
 
   function applyQuickWeight(exerciseId: string, weightKg: number, scope: "next" | "all") {
@@ -723,15 +772,31 @@ export function ClientWorkoutsPage() {
     field: "reps" | "weightKg",
     delta: number
   ) {
-    setSetsByEx((prev) => ({
-      ...prev,
-      [exerciseId]: (prev[exerciseId] ?? []).map((r) => {
-        if (r.setNumber !== setNumber) return r;
-        const cur = Number(r[field] || 0);
-        const nextVal = Math.max(0, Math.round((cur + delta) * 10) / 10);
-        return { ...r, [field]: String(nextVal) };
-      }),
-    }));
+    setSetsByEx((prev) => {
+      const list = prev[exerciseId] ?? [];
+      const targetRow = list.find((r) => r.setNumber === setNumber);
+      if (!targetRow) return prev;
+      const oldVal = String(targetRow[field] ?? "0");
+      const cur = Number(oldVal || 0);
+      const nextVal = String(Math.max(0, Math.round((cur + delta) * 10) / 10));
+      return {
+        ...prev,
+        [exerciseId]: list.map((r) => {
+          if (r.setNumber === setNumber) {
+            return { ...r, [field]: nextVal };
+          }
+          if (
+            field === "weightKg" &&
+            r.setNumber > setNumber &&
+            !r.isCompleted &&
+            (r.weightKg === oldVal || r.weightKg === "0" || r.weightKg === "")
+          ) {
+            return { ...r, weightKg: nextVal };
+          }
+          return r;
+        }),
+      };
+    });
   }
 
   function addSet(exerciseId: string) {
@@ -790,6 +855,9 @@ export function ClientWorkoutsPage() {
     qc.invalidateQueries({ queryKey: ["client-workouts-history"] });
     qc.invalidateQueries({ queryKey: ["client-statistics"] });
     qc.invalidateQueries({ queryKey: ["client-home"] });
+    qc.invalidateQueries({ queryKey: ["client-routine"] });
+    qc.invalidateQueries({ queryKey: ["client-workouts"] });
+    qc.invalidateQueries({ queryKey: ["client-exercises-catalog"] });
     setActiveSessionId(null);
     setActiveSectionId(null);
     setLiveSections([]);
@@ -1309,9 +1377,17 @@ export function ClientWorkoutsPage() {
                               </span>
                             )}
                             {ex.targetWeightKg !== null && ex.targetWeightKg !== undefined && ex.targetWeightKg > 0 && (
-                              <span className="px-2 py-0.5 rounded-md bg-primary-tint/70 text-primary text-[11px] font-semibold tabular-nums">
-                                Target: {ex.targetWeightKg} kg
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  applyQuickWeight(ex.exerciseId, ex.targetWeightKg!, "all");
+                                  setDismissedGoalPrompts((prev) => ({ ...prev, [ex.exerciseId]: true }));
+                                }}
+                                title="Tap to apply Trainer's Goal Weight to remaining sets"
+                                className="px-2 py-0.5 rounded-md bg-primary-tint/70 hover:bg-primary hover:text-on-primary text-primary text-[11px] font-semibold tabular-nums cursor-pointer transition-colors"
+                              >
+                                Goal: {ex.targetWeightKg} kg
+                              </button>
                             )}
                             {lastSummary && (
                               <span className="px-2 py-0.5 rounded-md bg-surface-card/70 text-[11px] text-on-surface-muted tabular-nums">
@@ -1373,6 +1449,52 @@ export function ClientWorkoutsPage() {
                           {ex.coachCue}
                         </p>
                       )}
+                      {(() => {
+                        const goalW = ex.targetWeightKg ?? 0;
+                        const lastW = ex.lastSets?.[0]?.weightKg;
+                        const hasNewGoal =
+                          goalW > 0 &&
+                          Boolean(ex.goalWeightUpdatedAt) &&
+                          !dismissedGoalPrompts[ex.exerciseId] &&
+                          lastW !== null &&
+                          lastW !== undefined &&
+                          lastW !== goalW &&
+                          (!ex.lastLoggedAt ||
+                            new Date(ex.goalWeightUpdatedAt!).getTime() > new Date(ex.lastLoggedAt).getTime());
+                        if (!hasNewGoal) return null;
+                        return (
+                          <div className="mt-1 p-2.5 rounded-xl bg-primary-tint/50 border border-primary-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-1.5 text-on-surface">
+                              <Icon name="fitness_center" size={15} className="text-primary shrink-0" />
+                              <span>
+                                Trainer set Goal Weight to <strong className="text-primary">{goalW} kg</strong>{" "}
+                                <span className="text-on-surface-muted">(your last: {lastW} kg)</span>
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  applyQuickWeight(ex.exerciseId, goalW, "all");
+                                  setDismissedGoalPrompts((prev) => ({ ...prev, [ex.exerciseId]: true }));
+                                }}
+                                className="h-7 px-3 rounded-full bg-primary text-on-primary text-[11px] font-bold cursor-pointer"
+                              >
+                                Use {goalW} kg
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDismissedGoalPrompts((prev) => ({ ...prev, [ex.exerciseId]: true }))
+                                }
+                                className="h-7 px-2.5 rounded-full bg-surface-card border border-outline-subtle text-on-surface-secondary hover:text-on-surface text-[11px] font-semibold cursor-pointer"
+                              >
+                                Keep {lastW} kg
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Dynamic Logging Grid (#242528) */}

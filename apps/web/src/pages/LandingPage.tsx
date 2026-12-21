@@ -85,11 +85,11 @@ export function LandingPage() {
           <div className="lg:col-span-7 flex flex-col gap-5">
             <span className="inline-flex items-center self-start gap-1.5 px-3 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-medium">
               <Icon name="bolt" size={16} filled />
-              White-Label Coaching SaaS · Web, iOS &amp; Android
+              White-Label Training SaaS · Web, iOS &amp; Android
             </span>
 
             <h1 className="text-4xl lg:text-5xl font-bold tracking-tight text-on-surface leading-[1.1] text-balance">
-              Your coaching brand. Our training engine.
+              Your training brand. Our training engine.
             </h1>
 
             <p className="text-[15px] lg:text-base text-on-surface-secondary max-w-prose leading-relaxed text-pretty">
@@ -189,7 +189,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Core Coaching & Client Features Grid */}
+        {/* Core Training & Client Features Grid */}
         <section
           id="features"
           aria-labelledby="features-heading"
@@ -339,7 +339,7 @@ export function LandingPage() {
                 Inside The Client App
               </span>
               <h2 id="platform-heading" className="text-2xl sm:text-3xl font-bold tracking-tight">
-                Built for both sides of coaching
+                Built for both sides of training
               </h2>
               <p className="text-[15px] text-on-surface-secondary leading-relaxed">
                 A calm, high-contrast gym interface clients love using every session—connected in
@@ -362,7 +362,7 @@ export function LandingPage() {
                   alt: "TrainEngine active workout logger with DB Bench Press coach cue, set inputs, and rest timer",
                   badge: "Live Set Logger",
                   title: "Coach Cues & Rest Timers",
-                  desc: "Fast thumb-friendly reps & weight logging with automatic rest countdowns, section notes, and your bespoke coaching cues.",
+                  desc: "Fast thumb-friendly reps & weight logging with automatic rest countdowns, section notes, and your bespoke training cues.",
                 },
                 {
                   img: muscleHeatmapImg,
@@ -452,7 +452,7 @@ export function LandingPage() {
               </h2>
               <p className="text-[15px] text-on-surface-secondary leading-relaxed">
                 <strong className="text-on-surface">Don&apos;t have a website?</strong> Host a
-                landing page on our server — branded to your business! Showcase your coaching
+                landing page on our server — branded to your business! Showcase your training
                 programs, bio, logos, and client portal features with zero web design hassle.
               </p>
               <p className="text-sm text-on-surface-secondary leading-relaxed">

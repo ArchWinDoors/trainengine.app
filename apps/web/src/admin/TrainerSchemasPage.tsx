@@ -207,6 +207,11 @@ export function TrainerSchemasPage() {
   const [assignClientsList, setAssignClientsList] = useState<PlanAssignmentClientRow[]>([]);
   const [assignLoading, setAssignLoading] = useState(false);
   const [builderTourOpen, setBuilderTourOpen] = useState(false);
+  const [origWeightsByExId, setOrigWeightsByExId] = useState<Record<string, number | null>>({});
+  const [weightPromptOpen, setWeightPromptOpen] = useState(false);
+  const [changedWeightCount, setChangedWeightCount] = useState(0);
+  const [dupClientId, setDupClientId] = useState("");
+  const [dupAssignNow, setDupAssignNow] = useState(true);
 
   // Save Section as Reusable Block modal
   const [saveBlockSecIdx, setSaveBlockSecIdx] = useState<number | null>(null);
@@ -266,12 +271,15 @@ export function TrainerSchemasPage() {
     setSections([makeDefaultSection("Workout")]);
     setActiveSectionIdx(0);
     setCollapsedExKeys({});
+    setOrigWeightsByExId({});
     setErrMsg(null);
   }
 
   function openDuplicateModal(target: { id: string; title: string }) {
     setDupTarget(target);
     setDupTitle(`${target.title} (Copy)`);
+    setDupClientId("");
+    setDupAssignNow(true);
   }
 
   function toggleExerciseCollapse(exKey: string) {
@@ -300,30 +308,42 @@ export function TrainerSchemasPage() {
       const loadedSections: DraftSection[] =
         s.sections.length > 0
           ? s.sections.map((sec) => ({
-              key: sec.id || uid(),
-              title: sec.title,
-              sectionType: sec.sectionType || "regular",
-              sectionNotes: sec.sectionNotes ?? "",
-              exercises: sec.exercises.map((e) => ({
-                key: e.id || uid(),
-                exerciseId: e.exerciseId,
-                name: e.name,
-                prescribedSets: String(e.prescribedSets ?? 3),
-                repRangeLabel: e.repRangeLabel ?? "",
-                rirTarget: e.rirTarget ?? "",
-                targetWeightKg:
-                  e.targetWeightKg !== null && e.targetWeightKg !== undefined ? String(e.targetWeightKg) : "",
-                restSeconds: String(e.restSeconds ?? 60),
-                coachCue: e.coachCue ?? "",
-                techniqueYoutubeUrl: e.techniqueYoutubeUrl ?? "",
-                techniqueVideoKey: e.techniqueVideoKey ?? null,
-                techniqueVideoUrl: e.techniqueVideoUrl ?? null,
-                trackingColumns: e.trackingColumns?.length ? e.trackingColumns : ["reps", "weight"],
-              })),
-            }))
+            key: sec.id || uid(),
+            title: sec.title,
+            sectionType: sec.sectionType || "regular",
+            sectionNotes: sec.sectionNotes ?? "",
+            exercises: sec.exercises.map((e) => ({
+              key: e.id || uid(),
+              exerciseId: e.exerciseId,
+              name: e.name,
+              prescribedSets: String(e.prescribedSets ?? 3),
+              repRangeLabel: e.repRangeLabel ?? "",
+              rirTarget: e.rirTarget ?? "",
+              targetWeightKg:
+                e.targetWeightKg !== null && e.targetWeightKg !== undefined ? String(e.targetWeightKg) : "",
+              restSeconds: String(e.restSeconds ?? 60),
+              coachCue: e.coachCue ?? "",
+              techniqueYoutubeUrl: e.techniqueYoutubeUrl ?? "",
+              techniqueVideoKey: e.techniqueVideoKey ?? null,
+              techniqueVideoUrl: e.techniqueVideoUrl ?? null,
+              trackingColumns: e.trackingColumns?.length ? e.trackingColumns : ["reps", "weight"],
+            })),
+          }))
           : [makeDefaultSection("Workout")];
       setSections(loadedSections);
       setActiveSectionIdx(0);
+      const weightSnap: Record<string, number | null> = {};
+      for (const sec of loadedSections) {
+        for (const item of sec.exercises) {
+          if (!(item.exerciseId in weightSnap)) {
+            weightSnap[item.exerciseId] =
+              item.targetWeightKg.trim() !== "" && Number.isFinite(Number(item.targetWeightKg))
+                ? Number(item.targetWeightKg)
+                : null;
+          }
+        }
+      }
+      setOrigWeightsByExId(weightSnap);
       // Start all existing exercise cards collapsed for clean mobile & desktop scanning
       const initialCollapsed: Record<string, boolean> = {};
       for (const sec of loadedSections) {
@@ -340,12 +360,15 @@ export function TrainerSchemasPage() {
   }
 
   const saveSchema = useMutation({
-    mutationFn: () => {
+    mutationFn: (opts?: { updateClientWeights?: boolean }) => {
       const payload = {
         title: title.trim(),
         workoutNotes: notes.trim() || null,
         isTemplate: true,
         isStarter,
+        ...(opts?.updateClientWeights !== undefined
+          ? { updateClientWeights: opts.updateClientWeights }
+          : {}),
         sections: sections.map((sec, sIdx) => ({
           title: sec.title.trim() || `Section ${sIdx + 1}`,
           sectionType: sec.sectionType,
@@ -386,22 +409,64 @@ export function TrainerSchemasPage() {
         body: JSON.stringify(payload),
       });
     },
-    onSuccess: (res) => {
+    onSuccess: (res, vars) => {
       qc.invalidateQueries({ queryKey: ["trainer-schemas"] });
+      setWeightPromptOpen(false);
       setErrMsg(null);
       const savedTitle = title.trim() || "Workout Plan";
       setLastSavedPlan({ id: res.id, title: savedTitle });
       if (editingId) {
-        setSavedMsg("Workout plan updated! Any assigned clients will immediately see the latest changes.");
+        const nextSnap: Record<string, number | null> = {};
+        for (const sec of sections) {
+          for (const item of sec.exercises) {
+            if (!(item.exerciseId in nextSnap)) {
+              nextSnap[item.exerciseId] =
+                item.targetWeightKg.trim() !== "" && Number.isFinite(Number(item.targetWeightKg))
+                  ? Number(item.targetWeightKg)
+                  : null;
+            }
+          }
+        }
+        setOrigWeightsByExId(nextSnap);
+        setSavedMsg(
+          vars?.updateClientWeights === true
+            ? "Workout plan updated! Assigned clients will be prompted to use the new Goal Weight on their next session."
+            : "Workout plan updated! Clients' saved weights remain intact."
+        );
       } else {
         resetToNewPlan();
         setSavedMsg(`"${savedTitle}" saved! Assign it to clients right now or continue building.`);
       }
     },
     onError: (err) => {
+      setWeightPromptOpen(false);
       setErrMsg(err instanceof Error ? err.message : "Could not save workout plan");
     },
   });
+
+  function handleSaveClick() {
+    if (editingId && activeEditingSchema && activeEditingSchema.assigned_clients > 0) {
+      let changed = 0;
+      for (const sec of sections) {
+        for (const item of sec.exercises) {
+          const parsed =
+            item.targetWeightKg.trim() !== "" && Number.isFinite(Number(item.targetWeightKg))
+              ? Number(item.targetWeightKg)
+              : null;
+          const prev = origWeightsByExId[item.exerciseId] ?? null;
+          if (parsed !== null && parsed > 0 && parsed !== prev) {
+            changed += 1;
+          }
+        }
+      }
+      if (changed > 0) {
+        setChangedWeightCount(changed);
+        setWeightPromptOpen(true);
+        return;
+      }
+    }
+    saveSchema.mutate(undefined);
+  }
 
   const savePlanAssignments = useMutation({
     mutationFn: () => {
@@ -637,17 +702,39 @@ export function TrainerSchemasPage() {
   });
 
   const duplicateSchema = useMutation({
-    mutationFn: ({ id, newTitle }: { id: string; newTitle: string }) =>
-      apiFetch<{ id: string; title: string }>(`/api/trainer/schemas/${id}/duplicate`, {
-        method: "POST",
-        body: JSON.stringify({ title: newTitle.trim() || undefined }),
-      }),
+    mutationFn: ({
+      id,
+      newTitle,
+      assignClientId,
+    }: {
+      id: string;
+      newTitle: string;
+      assignClientId?: string;
+    }) =>
+      apiFetch<{ id: string; title: string; assignedClientId?: string | null }>(
+        `/api/trainer/schemas/${id}/duplicate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: newTitle.trim() || undefined,
+            assignClientId: assignClientId || undefined,
+          }),
+        }
+      ),
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ["trainer-schemas"] });
+      if (created.assignedClientId) {
+        qc.invalidateQueries({ queryKey: ["trainer-client-360", created.assignedClientId] });
+      }
       setDupTarget(null);
       setDupTitle("");
+      setDupClientId("");
       void loadPlanForEdit(created.id).then(() => {
-        setSavedMsg(`Duplicated plan as "${created.title}". You can now customize and save your changes.`);
+        setSavedMsg(
+          created.assignedClientId
+            ? `Created & assigned personalized copy "${created.title}". Customize any Goal Weights or cues below.`
+            : `Duplicated plan as "${created.title}". You can now customize and save your changes.`
+        );
       });
     },
     onError: (err) => {
@@ -674,26 +761,26 @@ export function TrainerSchemasPage() {
       prev.map((sec, idx) =>
         idx === safeIdx
           ? {
-              ...sec,
-              exercises: [
-                ...sec.exercises,
-                {
-                  key: newKey,
-                  exerciseId: ex.id,
-                  name: ex.name,
-                  prescribedSets: "3",
-                  repRangeLabel: "10-12 reps",
-                  rirTarget: "2",
-                  targetWeightKg: "",
-                  restSeconds: "60",
-                  coachCue: "",
-                  techniqueYoutubeUrl: "",
-                  techniqueVideoKey: null,
-                  techniqueVideoUrl: null,
-                  trackingColumns: ex.defaultMetrics.length ? ex.defaultMetrics : ["reps", "weight"],
-                },
-              ],
-            }
+            ...sec,
+            exercises: [
+              ...sec.exercises,
+              {
+                key: newKey,
+                exerciseId: ex.id,
+                name: ex.name,
+                prescribedSets: "3",
+                repRangeLabel: "10-12 reps",
+                rirTarget: "2",
+                targetWeightKg: "",
+                restSeconds: "60",
+                coachCue: "",
+                techniqueYoutubeUrl: "",
+                techniqueVideoKey: null,
+                techniqueVideoUrl: null,
+                trackingColumns: ex.defaultMetrics.length ? ex.defaultMetrics : ["reps", "weight"],
+              },
+            ],
+          }
           : sec
       )
     );
@@ -726,9 +813,9 @@ export function TrainerSchemasPage() {
       prev.map((sec, i) =>
         i === sIdx
           ? {
-              ...sec,
-              exercises: sec.exercises.map((item, j) => (j === eIdx ? { ...item, ...patch } : item)),
-            }
+            ...sec,
+            exercises: sec.exercises.map((item, j) => (j === eIdx ? { ...item, ...patch } : item)),
+          }
           : sec
       )
     );
@@ -1023,11 +1110,10 @@ export function TrainerSchemasPage() {
                       return (
                         <div
                           key={s.id}
-                          className={`w-full border rounded-xl p-2.5 flex items-center justify-between gap-2 text-sm transition-colors ${
-                            isEditing
+                          className={`w-full border rounded-xl p-2.5 flex items-center justify-between gap-2 text-sm transition-colors ${isEditing
                               ? "bg-primary-tint/50 border-primary-border"
                               : "bg-surface-card-elevated border-outline-subtle hover:border-primary/50"
-                          }`}
+                            }`}
                         >
                           <button
                             type="button"
@@ -1130,22 +1216,20 @@ export function TrainerSchemasPage() {
               <button
                 type="button"
                 onClick={() => setLeftLibTab("exercises")}
-                className={`flex-1 h-8 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                  leftLibTab === "exercises"
+                className={`flex-1 h-8 rounded-full text-xs font-semibold transition-colors cursor-pointer ${leftLibTab === "exercises"
                     ? "bg-surface-card-header text-on-surface"
                     : "text-on-surface-secondary hover:text-on-surface"
-                }`}
+                  }`}
               >
                 Exercises
               </button>
               <button
                 type="button"
                 onClick={() => setLeftLibTab("blocks")}
-                className={`flex-1 h-8 rounded-full text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                  leftLibTab === "blocks"
+                className={`flex-1 h-8 rounded-full text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${leftLibTab === "blocks"
                     ? "bg-surface-card-header text-on-surface"
                     : "text-on-surface-secondary hover:text-on-surface"
-                }`}
+                  }`}
               >
                 <span>Saved Blocks</span>
                 <span className="px-1.5 py-0.2 rounded-full bg-primary-tint text-primary text-[10px] font-bold tabular-nums">
@@ -1170,11 +1254,10 @@ export function TrainerSchemasPage() {
                         key={cat}
                         type="button"
                         onClick={() => setLibCategory(cat)}
-                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
-                          active
+                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${active
                             ? "bg-primary text-on-primary"
                             : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-                        }`}
+                          }`}
                       >
                         {cat}
                       </button>
@@ -1195,9 +1278,8 @@ export function TrainerSchemasPage() {
                   />
                 </div>
                 <div
-                  className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${
-                    savedPlansMinimized ? "max-h-[calc(100vh-23rem)] min-h-[260px]" : "max-h-80"
-                  }`}
+                  className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${savedPlansMinimized ? "max-h-[calc(100vh-23rem)] min-h-[260px]" : "max-h-80"
+                    }`}
                 >
                   {filteredLib.length === 0 ? (
                     <p className="text-xs text-on-surface-muted py-4 text-center">No exercises match your search.</p>
@@ -1259,11 +1341,10 @@ export function TrainerSchemasPage() {
                         key={kind}
                         type="button"
                         onClick={() => setBlockKindFilter(kind)}
-                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
-                          active
+                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize transition-colors cursor-pointer ${active
                             ? "bg-primary text-on-primary"
                             : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-                        }`}
+                          }`}
                       >
                         {kind}
                       </button>
@@ -1284,9 +1365,8 @@ export function TrainerSchemasPage() {
                   />
                 </div>
                 <div
-                  className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${
-                    savedPlansMinimized ? "max-h-[calc(100vh-23rem)] min-h-[260px]" : "max-h-80"
-                  }`}
+                  className={`flex flex-col gap-2 overflow-y-auto pr-0.5 ${savedPlansMinimized ? "max-h-[calc(100vh-23rem)] min-h-[260px]" : "max-h-80"
+                    }`}
                 >
                   {filteredBlocks.length === 0 ? (
                     <div className="py-5 px-3 text-center text-xs text-on-surface-muted border border-dashed border-outline rounded-xl">
@@ -1488,13 +1568,12 @@ export function TrainerSchemasPage() {
                     setDragSource(null);
                     setDragOverTarget(null);
                   }}
-                  className={`rounded-2xl border p-4 flex flex-col gap-3.5 transition-colors ${
-                    isSectionDropHover
+                  className={`rounded-2xl border p-4 flex flex-col gap-3.5 transition-colors ${isSectionDropHover
                       ? "border-primary bg-primary-tint/25 ring-2 ring-primary/40"
                       : isTarget
                         ? "border-primary-border bg-surface-card-elevated/40"
                         : "border-outline-subtle bg-surface"
-                  }`}
+                    }`}
                 >
                   <div className="grid sm:grid-cols-12 gap-2.5 items-end">
                     <label className="sm:col-span-6 flex flex-col gap-1">
@@ -1568,11 +1647,10 @@ export function TrainerSchemasPage() {
                             e.stopPropagation();
                             setBulkOpenKeys((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }));
                           }}
-                          className={`h-7 px-2.5 rounded-full border font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                            bulkOpen
+                          className={`h-7 px-2.5 rounded-full border font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${bulkOpen
                               ? "bg-primary-tint border-primary-border text-primary"
                               : "bg-surface-card border-outline-subtle text-on-surface-secondary hover:text-primary"
-                          }`}
+                            }`}
                         >
                           <Icon name="tune" size={13} />
                           <span>Bulk Apply</span>
@@ -1781,15 +1859,13 @@ export function TrainerSchemasPage() {
                             setDragSource(null);
                             setDragOverTarget(null);
                           }}
-                          className={`bg-surface-card-elevated border rounded-2xl flex flex-col gap-3 transition-all ${
-                            isCollapsed ? "px-3 py-2.5" : "p-4"
-                          } ${
-                            isDraggingThis
+                          className={`bg-surface-card-elevated border rounded-2xl flex flex-col gap-3 transition-all ${isCollapsed ? "px-3 py-2.5" : "p-4"
+                            } ${isDraggingThis
                               ? "opacity-45 border-primary/50 scale-[0.99]"
                               : isDropBeforeThis || isRecentlyAdded
                                 ? "border-primary ring-2 ring-primary/70"
                                 : "border-outline-subtle"
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 flex-1 min-w-0">
@@ -1867,269 +1943,268 @@ export function TrainerSchemasPage() {
                           {!isCollapsed && (
                             <>
 
-                          {/* Labeled Sets (slider + input), Rep Range, Target RIR (slider + input), Rest */}
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                            <div className="sm:col-span-3 flex flex-col gap-1">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                                  Sets
-                                </label>
-                                <span className="text-[11px] text-primary font-semibold tabular-nums">
-                                  {setsNum}
-                                </span>
-                              </div>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                pattern="[0-9]*"
-                                value={ex.prescribedSets}
-                                onFocus={placeCursorStart}
-                                onChange={(e) =>
-                                  updateExercise(sIdx, i, {
-                                    prescribedSets: e.target.value.replace(/[^0-9]/g, "").slice(0, 2),
-                                  })
-                                }
-                                placeholder="3"
-                                className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs tabular-nums"
-                              />
-                              <input
-                                type="range"
-                                min={1}
-                                max={10}
-                                value={setsNum}
-                                onChange={(e) => updateExercise(sIdx, i, { prescribedSets: e.target.value })}
-                                aria-label={`Sets slider for ${ex.name}`}
-                                className="w-full accent-primary h-1.5 cursor-pointer"
-                              />
-                            </div>
-
-                            <label className="sm:col-span-4 flex flex-col gap-1">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                                Rep Range / Time
-                              </span>
-                              <input
-                                value={ex.repRangeLabel}
-                                onFocus={placeCursorStart}
-                                onChange={(e) => updateExercise(sIdx, i, { repRangeLabel: e.target.value })}
-                                placeholder="e.g. 10-12 reps"
-                                className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
-                              />
-                            </label>
-
-                            <div className="sm:col-span-3 flex flex-col gap-1">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                                  Target RIR
-                                </label>
-                                <span className="text-[11px] text-primary font-semibold tabular-nums">
-                                  {ex.rirTarget || "0"}
-                                </span>
-                              </div>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                pattern="[0-9]*"
-                                value={ex.rirTarget}
-                                onFocus={placeCursorStart}
-                                onChange={(e) =>
-                                  updateExercise(sIdx, i, {
-                                    rirTarget: e.target.value.replace(/[^0-9.\-]/g, "").slice(0, 6),
-                                  })
-                                }
-                                placeholder="2"
-                                className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs tabular-nums"
-                              />
-                              <input
-                                type="range"
-                                min={0}
-                                max={10}
-                                value={rirNum}
-                                onChange={(e) => updateExercise(sIdx, i, { rirTarget: e.target.value })}
-                                aria-label={`Target RIR slider for ${ex.name}`}
-                                className="w-full accent-primary h-1.5 cursor-pointer"
-                              />
-                            </div>
-
-                            <label className="sm:col-span-2 flex flex-col gap-1">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                                Rest (s)
-                              </span>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                pattern="[0-9]*"
-                                value={ex.restSeconds}
-                                onFocus={placeCursorStart}
-                                onChange={(e) =>
-                                  updateExercise(sIdx, i, {
-                                    restSeconds: e.target.value.replace(/[^0-9]/g, "").slice(0, 3),
-                                  })
-                                }
-                                placeholder="60"
-                                className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs tabular-nums"
-                              />
-                            </label>
-                          </div>
-
-                          {/* Quick Target Weight (kg) Picker */}
-                          <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                                Target Weight (kg)
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const cur = Number(ex.targetWeightKg) || 0;
-                                    const next = Math.max(0, Math.round((cur - 2.5) * 10) / 10);
-                                    updateExercise(sIdx, i, { targetWeightKg: String(next) });
-                                  }}
-                                  className="h-7 px-2 rounded-lg bg-surface-card border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
-                                >
-                                  -2.5
-                                </button>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={ex.targetWeightKg}
-                                  onFocus={placeCursorStart}
-                                  onChange={(e) =>
-                                    updateExercise(sIdx, i, {
-                                      targetWeightKg: e.target.value.replace(/[^0-9.]/g, "").slice(0, 6),
-                                    })
-                                  }
-                                  placeholder="Optional kg"
-                                  className="w-20 h-7 rounded-lg bg-surface-input border border-outline-subtle px-2 text-center text-xs font-semibold tabular-nums"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const cur = Number(ex.targetWeightKg) || 0;
-                                    const next = Math.min(1000, Math.round((cur + 2.5) * 10) / 10);
-                                    updateExercise(sIdx, i, { targetWeightKg: String(next) });
-                                  }}
-                                  className="h-7 px-2 rounded-lg bg-surface-card border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
-                                >
-                                  +2.5
-                                </button>
-                              </div>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {QUICK_WEIGHTS_KG.map((w) => {
-                                const isSelected =
-                                  ex.targetWeightKg !== "" && Number(ex.targetWeightKg) === w;
-                                return (
-                                  <button
-                                    key={w}
-                                    type="button"
-                                    onClick={() =>
+                              {/* Labeled Sets (slider + input), Rep Range, Target RIR (slider + input), Rest */}
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                                <div className="sm:col-span-3 flex flex-col gap-1">
+                                  <div className="flex items-center justify-between">
+                                    <label className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                      Sets
+                                    </label>
+                                    <span className="text-[11px] text-primary font-semibold tabular-nums">
+                                      {setsNum}
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
+                                    value={ex.prescribedSets}
+                                    onFocus={placeCursorStart}
+                                    onChange={(e) =>
                                       updateExercise(sIdx, i, {
-                                        targetWeightKg: isSelected ? "" : String(w),
+                                        prescribedSets: e.target.value.replace(/[^0-9]/g, "").slice(0, 2),
                                       })
                                     }
-                                    className={`h-7 px-2.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors ${
-                                      isSelected
-                                        ? "bg-primary text-on-primary"
-                                        : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary hover:text-on-surface"
-                                    }`}
-                                  >
-                                    {w === 0 ? "BW" : `${w} kg`}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
+                                    placeholder="3"
+                                    className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs tabular-nums"
+                                  />
+                                  <input
+                                    type="range"
+                                    min={1}
+                                    max={10}
+                                    value={setsNum}
+                                    onChange={(e) => updateExercise(sIdx, i, { prescribedSets: e.target.value })}
+                                    aria-label={`Sets slider for ${ex.name}`}
+                                    className="w-full accent-primary h-1.5 cursor-pointer"
+                                  />
+                                </div>
 
-                          <label className="flex flex-col gap-1">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                              Coaching Cue
-                            </span>
-                            <input
-                              value={ex.coachCue}
-                              onChange={(e) => updateExercise(sIdx, i, { coachCue: e.target.value })}
-                              placeholder="e.g. Keep elbow locked in place"
-                              className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
-                            />
-                          </label>
+                                <label className="sm:col-span-4 flex flex-col gap-1">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                    Rep Range / Time
+                                  </span>
+                                  <input
+                                    value={ex.repRangeLabel}
+                                    onFocus={placeCursorStart}
+                                    onChange={(e) => updateExercise(sIdx, i, { repRangeLabel: e.target.value })}
+                                    placeholder="e.g. 10-12 reps"
+                                    className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
+                                  />
+                                </label>
 
-                          <div className="flex flex-col gap-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
-                                Technique Video (Upload Max 40 MB or YouTube)
-                              </span>
-                              <label className="h-7 px-2.5 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-primary hover:text-on-primary transition-colors">
-                                <Icon name="upload" size={14} />
-                                <span>
-                                  {exUploadPct[ex.key] !== undefined
-                                    ? `Uploading ${exUploadPct[ex.key]}%`
-                                    : ex.techniqueVideoKey
-                                      ? "Replace Video"
-                                      : "Upload Video (40 MB max)"}
+                                <div className="sm:col-span-3 flex flex-col gap-1">
+                                  <div className="flex items-center justify-between">
+                                    <label className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                      Target RIR
+                                    </label>
+                                    <span className="text-[11px] text-primary font-semibold tabular-nums">
+                                      {ex.rirTarget || "0"}
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
+                                    value={ex.rirTarget}
+                                    onFocus={placeCursorStart}
+                                    onChange={(e) =>
+                                      updateExercise(sIdx, i, {
+                                        rirTarget: e.target.value.replace(/[^0-9.\-]/g, "").slice(0, 6),
+                                      })
+                                    }
+                                    placeholder="2"
+                                    className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs tabular-nums"
+                                  />
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={10}
+                                    value={rirNum}
+                                    onChange={(e) => updateExercise(sIdx, i, { rirTarget: e.target.value })}
+                                    aria-label={`Target RIR slider for ${ex.name}`}
+                                    className="w-full accent-primary h-1.5 cursor-pointer"
+                                  />
+                                </div>
+
+                                <label className="sm:col-span-2 flex flex-col gap-1">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                    Rest (s)
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
+                                    value={ex.restSeconds}
+                                    onFocus={placeCursorStart}
+                                    onChange={(e) =>
+                                      updateExercise(sIdx, i, {
+                                        restSeconds: e.target.value.replace(/[^0-9]/g, "").slice(0, 3),
+                                      })
+                                    }
+                                    placeholder="60"
+                                    className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs tabular-nums"
+                                  />
+                                </label>
+                              </div>
+
+                              {/* Quick Target Weight (kg) Picker */}
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                    Target Weight (kg)
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const cur = Number(ex.targetWeightKg) || 0;
+                                        const next = Math.max(0, Math.round((cur - 2.5) * 10) / 10);
+                                        updateExercise(sIdx, i, { targetWeightKg: String(next) });
+                                      }}
+                                      className="h-7 px-2 rounded-lg bg-surface-card border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
+                                    >
+                                      -2.5
+                                    </button>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={ex.targetWeightKg}
+                                      onFocus={placeCursorStart}
+                                      onChange={(e) =>
+                                        updateExercise(sIdx, i, {
+                                          targetWeightKg: e.target.value.replace(/[^0-9.]/g, "").slice(0, 6),
+                                        })
+                                      }
+                                      placeholder="Optional kg"
+                                      className="w-20 h-7 rounded-lg bg-surface-input border border-outline-subtle px-2 text-center text-xs font-semibold tabular-nums"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const cur = Number(ex.targetWeightKg) || 0;
+                                        const next = Math.min(1000, Math.round((cur + 2.5) * 10) / 10);
+                                        updateExercise(sIdx, i, { targetWeightKg: String(next) });
+                                      }}
+                                      className="h-7 px-2 rounded-lg bg-surface-card border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
+                                    >
+                                      +2.5
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {QUICK_WEIGHTS_KG.map((w) => {
+                                    const isSelected =
+                                      ex.targetWeightKg !== "" && Number(ex.targetWeightKg) === w;
+                                    return (
+                                      <button
+                                        key={w}
+                                        type="button"
+                                        onClick={() =>
+                                          updateExercise(sIdx, i, {
+                                            targetWeightKg: isSelected ? "" : String(w),
+                                          })
+                                        }
+                                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors ${isSelected
+                                            ? "bg-primary text-on-primary"
+                                            : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary hover:text-on-surface"
+                                          }`}
+                                      >
+                                        {w === 0 ? "BW" : `${w} kg`}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <label className="flex flex-col gap-1">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                  Training Cue
                                 </span>
                                 <input
-                                  type="file"
-                                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
-                                  disabled={exUploadPct[ex.key] !== undefined}
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    e.target.value = "";
-                                    void handleRowTechniqueVideoUpload(sIdx, i, ex, f);
-                                  }}
-                                  className="hidden"
+                                  value={ex.coachCue}
+                                  onChange={(e) => updateExercise(sIdx, i, { coachCue: e.target.value })}
+                                  placeholder="e.g. Keep elbow locked in place"
+                                  className="h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
                                 />
                               </label>
-                            </div>
-                            {exUploadPct[ex.key] !== undefined && (
-                              <div className="h-1.5 w-full rounded-full bg-surface-input overflow-hidden">
-                                <div
-                                  className="h-full bg-primary transition-[width] duration-150"
-                                  style={{ width: `${exUploadPct[ex.key]}%` }}
-                                />
+
+                              <div className="flex flex-col gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                                    Technique Video (Upload Max 40 MB or YouTube)
+                                  </span>
+                                  <label className="h-7 px-2.5 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-primary hover:text-on-primary transition-colors">
+                                    <Icon name="upload" size={14} />
+                                    <span>
+                                      {exUploadPct[ex.key] !== undefined
+                                        ? `Uploading ${exUploadPct[ex.key]}%`
+                                        : ex.techniqueVideoKey
+                                          ? "Replace Video"
+                                          : "Upload Video (40 MB max)"}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                                      disabled={exUploadPct[ex.key] !== undefined}
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0];
+                                        e.target.value = "";
+                                        void handleRowTechniqueVideoUpload(sIdx, i, ex, f);
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                </div>
+                                {exUploadPct[ex.key] !== undefined && (
+                                  <div className="h-1.5 w-full rounded-full bg-surface-input overflow-hidden">
+                                    <div
+                                      className="h-full bg-primary transition-[width] duration-150"
+                                      style={{ width: `${exUploadPct[ex.key]}%` }}
+                                    />
+                                  </div>
+                                )}
+                                {exUploadErr[ex.key] && (
+                                  <span className="text-xs text-destructive">{exUploadErr[ex.key]}</span>
+                                )}
+                                {ex.techniqueVideoUrl && (
+                                  <div className="flex items-center justify-between gap-2 rounded-lg bg-success-tint/60 border border-success/30 px-2.5 py-1.5 text-xs">
+                                    <a
+                                      href={ex.techniqueVideoUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-success font-semibold inline-flex items-center gap-1 hover:underline truncate"
+                                    >
+                                      <Icon name="videocam" size={15} />
+                                      <span>Uploaded Technique Video Attached</span>
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateExercise(sIdx, i, {
+                                          techniqueVideoKey: null,
+                                          techniqueVideoUrl: null,
+                                        })
+                                      }
+                                      className="text-destructive text-[11px] font-semibold hover:underline shrink-0 cursor-pointer"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                )}
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    value={ex.techniqueYoutubeUrl}
+                                    onChange={(e) => updateExercise(sIdx, i, { techniqueYoutubeUrl: e.target.value })}
+                                    placeholder="Or paste YouTube watch, youtu.be, or Shorts URL"
+                                    className="flex-1 h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
+                                  />
+                                  {ytValid && (
+                                    <span className="px-2.5 py-1 rounded-full bg-success-tint text-success text-[11px] font-semibold shrink-0">
+                                      YouTube Linked
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                            )}
-                            {exUploadErr[ex.key] && (
-                              <span className="text-xs text-destructive">{exUploadErr[ex.key]}</span>
-                            )}
-                            {ex.techniqueVideoUrl && (
-                              <div className="flex items-center justify-between gap-2 rounded-lg bg-success-tint/60 border border-success/30 px-2.5 py-1.5 text-xs">
-                                <a
-                                  href={ex.techniqueVideoUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-success font-semibold inline-flex items-center gap-1 hover:underline truncate"
-                                >
-                                  <Icon name="videocam" size={15} />
-                                  <span>Uploaded Technique Video Attached</span>
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateExercise(sIdx, i, {
-                                      techniqueVideoKey: null,
-                                      techniqueVideoUrl: null,
-                                    })
-                                  }
-                                  className="text-destructive text-[11px] font-semibold hover:underline shrink-0 cursor-pointer"
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            )}
-                            <div className="flex items-center gap-2">
-                              <input
-                                value={ex.techniqueYoutubeUrl}
-                                onChange={(e) => updateExercise(sIdx, i, { techniqueYoutubeUrl: e.target.value })}
-                                placeholder="Or paste YouTube watch, youtu.be, or Shorts URL"
-                                className="flex-1 h-9 rounded-lg bg-surface-input border border-outline-subtle px-3 text-xs"
-                              />
-                              {ytValid && (
-                                <span className="px-2.5 py-1 rounded-full bg-success-tint text-success text-[11px] font-semibold shrink-0">
-                                  YouTube Linked
-                                </span>
-                              )}
-                            </div>
-                          </div>
                             </>
                           )}
                         </div>
@@ -2137,11 +2212,10 @@ export function TrainerSchemasPage() {
                     })}
                     {sec.exercises.length === 0 && (
                       <div
-                        className={`py-7 text-center text-xs border border-dashed rounded-2xl transition-colors ${
-                          isSectionDropHover
+                        className={`py-7 text-center text-xs border border-dashed rounded-2xl transition-colors ${isSectionDropHover
                             ? "border-primary text-primary bg-primary-tint/20"
                             : "border-outline text-on-surface-muted"
-                        }`}
+                          }`}
                       >
                         {dragSource
                           ? `Drop exercise here to move it into ${sec.title || "this section"}`
@@ -2178,7 +2252,7 @@ export function TrainerSchemasPage() {
             type="button"
             data-tour="builder-save"
             disabled={!title.trim() || totalExercises === 0 || saveSchema.isPending}
-            onClick={() => saveSchema.mutate()}
+            onClick={handleSaveClick}
             className="h-12 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold cursor-pointer"
           >
             {saveSchema.isPending
@@ -2199,6 +2273,54 @@ export function TrainerSchemasPage() {
         onClose={() => setBuilderTourOpen(false)}
       />
 
+      {/* Update Client Equipment / Weights Prompt Modal */}
+      <ModalDialog
+        open={weightPromptOpen}
+        onClose={() => {
+          if (!saveSchema.isPending) setWeightPromptOpen(false);
+        }}
+        title="Update Client Equipment / Weights?"
+        maxWidthClass="max-w-md"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-on-surface-secondary leading-relaxed">
+            You changed the Goal Weight on{" "}
+            <strong className="text-on-surface">
+              {changedWeightCount} exercise{changedWeightCount === 1 ? "" : "s"}
+            </strong>{" "}
+            in this plan (assigned to{" "}
+            <strong className="text-on-surface">
+              {activeEditingSchema?.assigned_clients ?? 1}{" "}
+              {(activeEditingSchema?.assigned_clients ?? 1) === 1 ? "client" : "clients"}
+            </strong>
+            ).
+          </p>
+          <p className="text-xs text-on-surface-muted leading-relaxed">
+            Choosing <strong>Yes</strong> keeps their logged history safe and prompts them on their next workout to
+            adopt your new Goal Weight. Choosing <strong>No</strong> saves the plan while retaining each client&apos;s
+            last logged weights.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+            <button
+              type="button"
+              disabled={saveSchema.isPending}
+              onClick={() => saveSchema.mutate({ updateClientWeights: false })}
+              className="flex-1 h-11 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-outline text-xs font-semibold text-on-surface cursor-pointer"
+            >
+              No — Keep Client Weights
+            </button>
+            <button
+              type="button"
+              disabled={saveSchema.isPending}
+              onClick={() => saveSchema.mutate({ updateClientWeights: true })}
+              className="flex-1 h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-bold cursor-pointer"
+            >
+              {saveSchema.isPending ? "Saving…" : "Yes — Prompt Clients"}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+
       {/* Duplicate Workout Plan Modal */}
       <ModalDialog
         open={Boolean(dupTarget)}
@@ -2206,22 +2328,58 @@ export function TrainerSchemasPage() {
           if (!duplicateSchema.isPending) {
             setDupTarget(null);
             setDupTitle("");
+            setDupClientId("");
           }
         }}
-        title="Duplicate Workout Plan"
+        title="Copy Workout Plan"
         maxWidthClass="max-w-md"
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (!dupTarget || !dupTitle.trim()) return;
-            duplicateSchema.mutate({ id: dupTarget.id, newTitle: dupTitle.trim() });
+            duplicateSchema.mutate({
+              id: dupTarget.id,
+              newTitle: dupTitle.trim(),
+              assignClientId: dupClientId && dupAssignNow ? dupClientId : undefined,
+            });
           }}
           className="flex flex-col gap-4"
         >
           <p className="text-xs text-on-surface-secondary">
-            Create an independent copy of <strong className="text-on-surface">{dupTarget?.title}</strong> with all sections, exercises, target weights, cues, and YouTube links preserved.
+            Create an independent copy of <strong className="text-on-surface">{dupTarget?.title}</strong> so you can
+            customize Goal Weights, cues, or swaps for a specific client without affecting other clients.
           </p>
+
+          {(clientsData?.clients?.length ?? 0) > 0 && (
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs font-semibold text-on-surface-secondary">
+                Personalize for Client (recommended)
+              </span>
+              <select
+                value={dupClientId}
+                onChange={(e) => {
+                  const cid = e.target.value;
+                  setDupClientId(cid);
+                  const chosen = (clientsData?.clients ?? []).find((c) => c.id === cid);
+                  if (chosen && dupTarget) {
+                    setDupTitle(`${dupTarget.title} — ${chosen.full_name}`);
+                  } else if (dupTarget) {
+                    setDupTitle(`${dupTarget.title} (Copy)`);
+                  }
+                }}
+                className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+              >
+                <option value="">General copy (not tied to one client)</option>
+                {(clientsData?.clients ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_name} ({c.email})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-on-surface-secondary">New Plan Name</span>
             <input
@@ -2229,10 +2387,23 @@ export function TrainerSchemasPage() {
               autoFocus
               value={dupTitle}
               onChange={(e) => setDupTitle(e.target.value)}
-              placeholder="e.g. Phase 2 — Upper Body"
+              placeholder="e.g. Session 1 — Push — Sarah"
               className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-sm font-semibold"
             />
           </label>
+
+          {dupClientId && (
+            <label className="flex items-center gap-2 text-xs text-on-surface-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dupAssignNow}
+                onChange={(e) => setDupAssignNow(e.target.checked)}
+                className="w-4 h-4 accent-primary rounded"
+              />
+              <span>Immediately assign this copy to the selected client</span>
+            </label>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
@@ -2240,6 +2411,7 @@ export function TrainerSchemasPage() {
               onClick={() => {
                 setDupTarget(null);
                 setDupTitle("");
+                setDupClientId("");
               }}
               className="h-10 px-4 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
             >
@@ -2251,7 +2423,13 @@ export function TrainerSchemasPage() {
               className="h-10 px-5 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Icon name="content_copy" size={16} />
-              <span>{duplicateSchema.isPending ? "Duplicating…" : "Create Copy"}</span>
+              <span>
+                {duplicateSchema.isPending
+                  ? "Creating…"
+                  : dupClientId && dupAssignNow
+                    ? "Copy & Assign"
+                    : "Create Copy"}
+              </span>
             </button>
           </div>
         </form>
@@ -2305,11 +2483,10 @@ export function TrainerSchemasPage() {
                 return (
                   <div
                     key={client.id}
-                    className={`rounded-2xl border p-3 flex flex-col gap-2.5 transition-colors ${
-                      st.assigned
+                    className={`rounded-2xl border p-3 flex flex-col gap-2.5 transition-colors ${st.assigned
                         ? "bg-primary-tint/35 border-primary-border"
                         : "bg-surface-card-elevated border-outline-subtle"
-                    }`}
+                      }`}
                   >
                     <label className="flex items-center justify-between gap-3 cursor-pointer">
                       <div className="min-w-0">
@@ -2364,11 +2541,10 @@ export function TrainerSchemasPage() {
                                       };
                                     });
                                   }}
-                                  className={`w-7 h-7 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
-                                    active
+                                  className={`w-7 h-7 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${active
                                       ? "bg-primary text-on-primary"
                                       : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
-                                  }`}
+                                    }`}
                                 >
                                   {d.short}
                                 </button>
@@ -2397,11 +2573,10 @@ export function TrainerSchemasPage() {
                                   };
                                 });
                               }}
-                              className={`h-6 px-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
-                                st.scheduleWeeks.length === 0
+                              className={`h-6 px-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${st.scheduleWeeks.length === 0
                                   ? "bg-primary text-on-primary"
                                   : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
-                              }`}
+                                }`}
                             >
                               Every
                             </button>
@@ -2427,11 +2602,10 @@ export function TrainerSchemasPage() {
                                       };
                                     });
                                   }}
-                                  className={`h-6 px-2 rounded-full text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
-                                    active
+                                  className={`h-6 px-2 rounded-full text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${active
                                       ? "bg-primary text-on-primary"
                                       : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:border-primary"
-                                  }`}
+                                    }`}
                                 >
                                   W{w}
                                 </button>
@@ -2513,11 +2687,10 @@ export function TrainerSchemasPage() {
                   key={kind}
                   type="button"
                   onClick={() => setSaveBlockKind(kind)}
-                  className={`h-8 px-3 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
-                    saveBlockKind === kind
+                  className={`h-8 px-3 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${saveBlockKind === kind
                       ? "bg-primary text-on-primary"
                       : "bg-surface-card-elevated border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-                  }`}
+                    }`}
                 >
                   {kind}
                 </button>

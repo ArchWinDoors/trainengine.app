@@ -86,7 +86,7 @@ export async function autofillExerciseWithGemini(input: {
     `  "secondaryMuscles": ["0 to 3 secondary muscle group names"],`,
     `  "defaultMetrics": ["subset of reps, weight, time, rir, distance appropriate for this exercise"],`,
     `  "instructions": "4 concise numbered steps (1. ...\\n2. ...\\n3. ...\\n4. ...) describing setup, execution, breathing, and return.",`,
-    `  "defaultCoachCue": "One punchy 1-sentence coaching cue for form and control."`,
+    `  "defaultCoachCue": "One punchy 1-sentence training cue for form and control."`,
     `}`,
   ]
     .filter(Boolean)
@@ -272,12 +272,12 @@ export async function estimateMealWithGemini(input: {
     ? { mealSummary: "Estimated Meal", confidence: "medium", items: parsedJson }
     : parsedJson && typeof parsedJson === "object"
       ? {
-          ...(parsedJson as Record<string, unknown>),
-          confidence:
-            typeof (parsedJson as Record<string, unknown>).confidence === "string"
-              ? String((parsedJson as Record<string, unknown>).confidence).toLowerCase()
-              : "medium",
-        }
+        ...(parsedJson as Record<string, unknown>),
+        confidence:
+          typeof (parsedJson as Record<string, unknown>).confidence === "string"
+            ? String((parsedJson as Record<string, unknown>).confidence).toLowerCase()
+            : "medium",
+      }
       : parsedJson;
   const validated = MealEstimateResultSchema.parse(normalizedInput);
   return {
@@ -350,9 +350,9 @@ export const AiPlanSessionSchema = z.object({
     (v) =>
       Array.isArray(v)
         ? v
-            .map((d) => Number(d))
-            .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)
-            .slice(0, 7)
+          .map((d) => Number(d))
+          .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)
+          .slice(0, 7)
         : [],
     z.array(z.number().int().min(1).max(7)).max(7)
   ),

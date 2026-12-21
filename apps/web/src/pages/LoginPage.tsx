@@ -179,8 +179,8 @@ export function LoginPage() {
       if (res.studios.length === 0) {
         setStudioError(
           raw.includes("@")
-            ? "No active coaching studio was found for that email. Try entering your trainer's studio name or domain (e.g. knightfall.trainengine.app)."
-            : "No coaching studio matched that name or domain. Double-check with your coach."
+            ? "No active training studio was found for that email. Try entering your trainer's studio name or domain (e.g. knightfall.trainengine.app)."
+            : "No training studio matched that name or domain. Double-check with your coach."
         );
         setStudioMatches([]);
       } else if (res.studios.length === 1) {
@@ -239,7 +239,7 @@ export function LoginPage() {
     if (inNativeApp) {
       const host = nativeStudioHost || tenant?.hostname;
       if (!host) {
-        setError("Select your coaching studio first.");
+        setError("Select your training studio first.");
         return;
       }
       query.set("native", "1");
@@ -299,7 +299,7 @@ export function LoginPage() {
 
           <section className="bg-surface-card border border-outline-subtle rounded-3xl p-5 sm:p-6 flex flex-col gap-5">
             <div className="flex flex-col gap-1">
-              <h1 className="text-lg font-semibold text-on-surface">Find Your Coaching Studio</h1>
+              <h1 className="text-lg font-semibold text-on-surface">Find Your Training Studio</h1>
               <p className="text-sm text-on-surface-secondary">
                 Enter the email address your coach invited you with — or type your studio's name.
               </p>
@@ -384,372 +384,372 @@ export function LoginPage() {
         </button>
       )}
       <main className="min-h-dvh w-full max-w-[430px] mx-auto px-4 py-10 flex flex-col justify-center gap-6">
-      {/* Top Brand Header */}
-      <div className="flex flex-col items-center text-center gap-3">
-        {isPlatform ? (
-          <img
-            src="/brand/trainengine-dark.svg"
-            alt="TrainEngine"
-            className="h-12 sm:h-14 w-auto max-w-[280px] object-contain"
-          />
-        ) : (
-          <>
-            {activeLogoUrl ? (
-              <>
-                <img
-                  src={activeLogoUrl}
-                  alt={brandName}
-                  className="max-h-28 w-auto max-w-[280px] object-contain"
-                />
-                <h1 className="sr-only">{brandName}</h1>
-              </>
-            ) : activeIconUrl ? (
-              <>
-                <img
-                  src={activeIconUrl}
-                  alt={brandName}
-                  className="w-16 h-16 object-contain rounded-2xl"
-                />
-                <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
-              </>
-            ) : (
-              <>
-                <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
-                  <Icon name="bolt" size={28} filled />
-                </div>
-                <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
-              </>
-            )}
-          </>
-        )}
-        {inNativeApp && nativeStudioHost && (
-          <button
-            type="button"
-            onClick={() => void clearNativeStudio()}
-            className="mt-1 h-7 px-3 rounded-full bg-surface-card border border-outline-subtle text-[11px] font-medium text-on-surface-secondary hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Icon name="swap_horiz" size={14} />
-            <span>Switch Studio</span>
-          </button>
-        )}
-      </div>
-
-      {/* Centered Obsidian Auth Card */}
-      <section
-        aria-label={inviteToken ? "Accept studio invitation" : "Sign in"}
-        className="bg-surface-card border border-outline-subtle rounded-3xl p-5 sm:p-6 flex flex-col gap-5"
-      >
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-on-surface">
-            {forgotMode
-              ? "Reset your password"
-              : inviteToken
-                ? "Accept your invitation"
-                : isPlatform
-                  ? "Management Console Sign In"
-                  : "Welcome back"}
-          </h2>
-          <p className="text-sm text-on-surface-secondary">
-            {forgotMode
-              ? "Enter your account email and we'll send you a link to set a new password. Also works if you originally signed up with Google or Apple."
-              : inviteToken && inviteMeta
-                ? `Activate your client account for ${inviteMeta.email}.`
-                : isPlatform
-                  ? "Manage personal trainers, domains, and platform maintenance."
-                  : "Sign in to view your training plan, workouts, and daily habits."}
-          </p>
-        </div>
-
-        {inviteToken && user && !inviteInvalid && (
-          <div className="px-3.5 py-2.5 rounded-xl bg-primary-tint/50 border border-primary-border text-xs text-on-surface-secondary leading-relaxed">
-            Currently signed in as <strong className="text-on-surface">{user.email}</strong>. Activating this invite will switch this browser to the invited client account.
-          </div>
-        )}
-
-        {inviteToken && inviteChecking ? (
-          <div className="py-6 text-center text-sm text-on-surface-muted">Verifying invitation link…</div>
-        ) : inviteToken && inviteInvalid ? (
-          <div className="flex flex-col gap-3">
-            <div
-              role="alert"
-              className="px-3.5 py-3 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm leading-relaxed"
-            >
-              {inviteInvalid}
-            </div>
-            <Link
-              to="/login"
-              className="w-full h-11 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold inline-flex items-center justify-center text-on-surface"
-            >
-              Go to Sign In
-            </Link>
-          </div>
-        ) : (
-        <>
-
-        {/* OAuth Buttons on Trainer White-Label Domains */}
-        {!isPlatform && !forgotMode && (
-          <>
-            <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                disabled={oauthOpening !== null}
-                onClick={() => void handleOAuthStart("google")}
-                className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Icon name="passkey" size={20} />
-                <span>{oauthOpening === "google" ? "Opening Google…" : "Continue with Google"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={oauthOpening !== null}
-                onClick={() => void handleOAuthStart("apple")}
-                className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Icon name="phone_iphone" size={20} />
-                <span>{oauthOpening === "apple" ? "Opening Apple…" : "Continue with Apple"}</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="flex-1 h-px bg-outline-subtle" />
-              <span className="text-xs font-medium text-on-surface-secondary">or email</span>
-              <div className="flex-1 h-px bg-outline-subtle" />
-            </div>
-          </>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="px-3.5 py-2.5 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm"
-          >
-            {error}
-          </div>
-        )}
-
-        {forgotMode ? (
-          <form onSubmit={handleForgotSubmit} className="flex flex-col gap-3.5">
-            {forgotSentMsg && (
-              <div className="px-3.5 py-3 rounded-xl bg-success-tint border border-success/30 text-success text-sm leading-relaxed">
-                {forgotSentMsg}
-              </div>
-            )}
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="forgot-email" className="text-xs font-medium text-on-surface-secondary">
-                Account Email
-              </label>
-              <input
-                id="forgot-email"
-                name="email"
-                type="email"
-                autoComplete="username"
-                spellCheck={false}
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={isPlatform ? "admin@trainengine.app" : "you@example.com"}
-                className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={forgotSubmitting}
-              className="w-full h-[52px] mt-1 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-pressed disabled:opacity-60 text-on-primary text-[15px] font-semibold transition-colors cursor-pointer"
-            >
-              {forgotSubmitting ? "Sending Reset Link…" : "Send Reset Link"}
-            </button>
-
+        {/* Top Brand Header */}
+        <div className="flex flex-col items-center text-center gap-3">
+          {isPlatform ? (
+            <img
+              src="/brand/trainengine-dark.svg"
+              alt="TrainEngine"
+              className="h-12 sm:h-14 w-auto max-w-[280px] object-contain"
+            />
+          ) : (
+            <>
+              {activeLogoUrl ? (
+                <>
+                  <img
+                    src={activeLogoUrl}
+                    alt={brandName}
+                    className="max-h-28 w-auto max-w-[280px] object-contain"
+                  />
+                  <h1 className="sr-only">{brandName}</h1>
+                </>
+              ) : activeIconUrl ? (
+                <>
+                  <img
+                    src={activeIconUrl}
+                    alt={brandName}
+                    className="w-16 h-16 object-contain rounded-2xl"
+                  />
+                  <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
+                </>
+              ) : (
+                <>
+                  <div className="w-14 h-14 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
+                    <Icon name="bolt" size={28} filled />
+                  </div>
+                  <h1 className="text-2xl font-bold tracking-tight text-on-surface">{brandName}</h1>
+                </>
+              )}
+            </>
+          )}
+          {inNativeApp && nativeStudioHost && (
             <button
               type="button"
-              onClick={() => {
-                setForgotMode(false);
-                setForgotSentMsg(null);
-                setError(null);
-              }}
-              className="w-full h-10 rounded-full text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+              onClick={() => void clearNativeStudio()}
+              className="mt-1 h-7 px-3 rounded-full bg-surface-card border border-outline-subtle text-[11px] font-medium text-on-surface-secondary hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
             >
-              Back to Sign In
+              <Icon name="swap_horiz" size={14} />
+              <span>Switch Studio</span>
             </button>
-          </form>
-        ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-          {inviteToken ? (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="invite-name" className="text-xs font-medium text-on-surface-secondary">
-                Your Name
-              </label>
-              <input
-                id="invite-name"
-                name="fullname"
-                type="text"
-                autoComplete="name"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Alex Taylor"
-                className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
-              />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="login-email" className="text-xs font-medium text-on-surface-secondary">
-                Email
-              </label>
-              <input
-                id="login-email"
-                name="email"
-                type="email"
-                autoComplete="username"
-                spellCheck={false}
-                enterKeyHint="next"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={isPlatform ? "admin@trainengine.app" : "you@example.com"}
-                className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
-              />
+          )}
+        </div>
+
+        {/* Centered Obsidian Auth Card */}
+        <section
+          aria-label={inviteToken ? "Accept studio invitation" : "Sign in"}
+          className="bg-surface-card border border-outline-subtle rounded-3xl p-5 sm:p-6 flex flex-col gap-5"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="text-lg font-semibold text-on-surface">
+              {forgotMode
+                ? "Reset your password"
+                : inviteToken
+                  ? "Accept your invitation"
+                  : isPlatform
+                    ? "Management Console Sign In"
+                    : "Welcome back"}
+            </h2>
+            <p className="text-sm text-on-surface-secondary">
+              {forgotMode
+                ? "Enter your account email and we'll send you a link to set a new password. Also works if you originally signed up with Google or Apple."
+                : inviteToken && inviteMeta
+                  ? `Activate your client account for ${inviteMeta.email}.`
+                  : isPlatform
+                    ? "Manage personal trainers, domains, and platform maintenance."
+                    : "Sign in to view your training plan, workouts, and daily habits."}
+            </p>
+          </div>
+
+          {inviteToken && user && !inviteInvalid && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-primary-tint/50 border border-primary-border text-xs text-on-surface-secondary leading-relaxed">
+              Currently signed in as <strong className="text-on-surface">{user.email}</strong>. Activating this invite will switch this browser to the invited client account.
             </div>
           )}
 
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="login-password" className="text-xs font-medium text-on-surface-secondary">
-                {inviteToken ? "Create Password" : "Password"}
-              </label>
-              {!inviteToken && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotMode(true);
-                    setForgotSentMsg(null);
-                    setError(null);
-                  }}
-                  className="text-xs font-semibold text-primary hover:underline cursor-pointer"
-                >
-                  Forgot password?
-                </button>
-              )}
-            </div>
-            <div className="flex items-center bg-surface-input border border-outline-subtle rounded-xl px-3.5 h-11 focus-within:border-primary">
-              <input
-                id="login-password"
-                name="password"
-                type={showPw ? "text" : "password"}
-                autoComplete={inviteToken ? "new-password" : "current-password"}
-                enterKeyHint="done"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className="bg-transparent border-0 p-0 text-base sm:text-sm text-on-surface focus:outline-none w-full min-w-0"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPw((s) => !s)}
-                aria-label={showPw ? "Hide password" : "Show password"}
-                className="text-on-surface-secondary hover:text-on-surface ml-2"
+          {inviteToken && inviteChecking ? (
+            <div className="py-6 text-center text-sm text-on-surface-muted">Verifying invitation link…</div>
+          ) : inviteToken && inviteInvalid ? (
+            <div className="flex flex-col gap-3">
+              <div
+                role="alert"
+                className="px-3.5 py-3 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm leading-relaxed"
               >
-                <Icon name={showPw ? "visibility_off" : "visibility"} size={18} />
-              </button>
+                {inviteInvalid}
+              </div>
+              <Link
+                to="/login"
+                className="w-full h-11 rounded-full bg-surface-card-elevated border border-outline-subtle text-sm font-semibold inline-flex items-center justify-center text-on-surface"
+              >
+                Go to Sign In
+              </Link>
             </div>
-          </div>
+          ) : (
+            <>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full h-[52px] mt-1 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-pressed disabled:opacity-60 text-on-primary text-[15px] font-semibold transition-colors cursor-pointer"
-          >
-            {submitting ? "Signing in…" : inviteToken ? "Activate Account" : "Sign In"}
-          </button>
-        </form>
-        )}
-        </>
-        )}
-
-        {/* Dev-Only Quick Host Switcher & Demo Credentials */}
-        {import.meta.env.DEV && (
-          <div className="pt-3 border-t border-outline-subtle flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-muted">
-              <span>DEV TENANT SWITCHER</span>
-              <span>{getDevHost() || tenant?.hostname}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => switchDevHost("apex.trainengine.app")}
-                className="h-8 rounded-lg bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-medium text-on-surface-secondary"
-              >
-                Apex (Trainer/Client)
-              </button>
-              <button
-                type="button"
-                onClick={() => switchDevHost("trainengine.app")}
-                className="h-8 rounded-lg bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-medium text-on-surface-secondary"
-              >
-                Platform Admin
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {isPlatform ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail("admin@trainengine.app");
-                    setPassword("ChangeMe123!");
-                  }}
-                  className="px-2.5 py-1 rounded-full bg-primary-tint text-primary text-[11px] font-medium"
-                >
-                  Fill Platform Admin
-                </button>
-              ) : (
+              {/* OAuth Buttons on Trainer White-Label Domains */}
+              {!isPlatform && !forgotMode && (
                 <>
+                  <div className="flex flex-col gap-2.5">
+                    <button
+                      type="button"
+                      disabled={oauthOpening !== null}
+                      onClick={() => void handleOAuthStart("google")}
+                      className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <Icon name="passkey" size={20} />
+                      <span>{oauthOpening === "google" ? "Opening Google…" : "Continue with Google"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={oauthOpening !== null}
+                      onClick={() => void handleOAuthStart("apple")}
+                      className="w-full h-12 rounded-full bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <Icon name="phone_iphone" size={20} />
+                      <span>{oauthOpening === "apple" ? "Opening Apple…" : "Continue with Apple"}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="flex-1 h-px bg-outline-subtle" />
+                    <span className="text-xs font-medium text-on-surface-secondary">or email</span>
+                    <div className="flex-1 h-px bg-outline-subtle" />
+                  </div>
+                </>
+              )}
+
+              {error && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm"
+                >
+                  {error}
+                </div>
+              )}
+
+              {forgotMode ? (
+                <form onSubmit={handleForgotSubmit} className="flex flex-col gap-3.5">
+                  {forgotSentMsg && (
+                    <div className="px-3.5 py-3 rounded-xl bg-success-tint border border-success/30 text-success text-sm leading-relaxed">
+                      {forgotSentMsg}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="forgot-email" className="text-xs font-medium text-on-surface-secondary">
+                      Account Email
+                    </label>
+                    <input
+                      id="forgot-email"
+                      name="email"
+                      type="email"
+                      autoComplete="username"
+                      spellCheck={false}
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={isPlatform ? "admin@trainengine.app" : "you@example.com"}
+                      className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={forgotSubmitting}
+                    className="w-full h-[52px] mt-1 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-pressed disabled:opacity-60 text-on-primary text-[15px] font-semibold transition-colors cursor-pointer"
+                  >
+                    {forgotSubmitting ? "Sending Reset Link…" : "Send Reset Link"}
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
-                      setEmail("ivy.chen@gmail.com");
-                      setPassword("ClientPass123!");
+                      setForgotMode(false);
+                      setForgotSentMsg(null);
+                      setError(null);
+                    }}
+                    className="w-full h-10 rounded-full text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
+                  >
+                    Back to Sign In
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+                  {inviteToken ? (
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="invite-name" className="text-xs font-medium text-on-surface-secondary">
+                        Your Name
+                      </label>
+                      <input
+                        id="invite-name"
+                        name="fullname"
+                        type="text"
+                        autoComplete="name"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Alex Taylor"
+                        className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="login-email" className="text-xs font-medium text-on-surface-secondary">
+                        Email
+                      </label>
+                      <input
+                        id="login-email"
+                        name="email"
+                        type="email"
+                        autoComplete="username"
+                        spellCheck={false}
+                        enterKeyHint="next"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder={isPlatform ? "admin@trainengine.app" : "you@example.com"}
+                        className="w-full min-w-0 h-11 bg-surface-input border border-outline-subtle rounded-xl px-3.5 text-base sm:text-sm text-on-surface placeholder:text-on-surface-placeholder focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="login-password" className="text-xs font-medium text-on-surface-secondary">
+                        {inviteToken ? "Create Password" : "Password"}
+                      </label>
+                      {!inviteToken && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotMode(true);
+                            setForgotSentMsg(null);
+                            setError(null);
+                          }}
+                          className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center bg-surface-input border border-outline-subtle rounded-xl px-3.5 h-11 focus-within:border-primary">
+                      <input
+                        id="login-password"
+                        name="password"
+                        type={showPw ? "text" : "password"}
+                        autoComplete={inviteToken ? "new-password" : "current-password"}
+                        enterKeyHint="done"
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••••••"
+                        className="bg-transparent border-0 p-0 text-base sm:text-sm text-on-surface focus:outline-none w-full min-w-0"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPw((s) => !s)}
+                        aria-label={showPw ? "Hide password" : "Show password"}
+                        className="text-on-surface-secondary hover:text-on-surface ml-2"
+                      >
+                        <Icon name={showPw ? "visibility_off" : "visibility"} size={18} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-[52px] mt-1 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-pressed disabled:opacity-60 text-on-primary text-[15px] font-semibold transition-colors cursor-pointer"
+                  >
+                    {submitting ? "Signing in…" : inviteToken ? "Activate Account" : "Sign In"}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+
+          {/* Dev-Only Quick Host Switcher & Demo Credentials */}
+          {import.meta.env.DEV && (
+            <div className="pt-3 border-t border-outline-subtle flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-muted">
+                <span>DEV TENANT SWITCHER</span>
+                <span>{getDevHost() || tenant?.hostname}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => switchDevHost("apex.trainengine.app")}
+                  className="h-8 rounded-lg bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-medium text-on-surface-secondary"
+                >
+                  Apex (Trainer/Client)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchDevHost("trainengine.app")}
+                  className="h-8 rounded-lg bg-surface-card-elevated hover:bg-surface-card-header border border-outline-subtle text-xs font-medium text-on-surface-secondary"
+                >
+                  Platform Admin
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {isPlatform ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail("admin@trainengine.app");
+                      setPassword("ChangeMe123!");
                     }}
                     className="px-2.5 py-1 rounded-full bg-primary-tint text-primary text-[11px] font-medium"
                   >
-                    Fill Client (Ivy)
+                    Fill Platform Admin
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail("marcus@apexcoaching.io");
-                      setPassword("CoachPass123!");
-                    }}
-                    className="px-2.5 py-1 rounded-full bg-surface-card-elevated text-on-surface-secondary text-[11px] font-medium"
-                  >
-                    Fill Coach (Marcus)
-                  </button>
-                </>
-              )}
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail("ivy.chen@gmail.com");
+                        setPassword("ClientPass123!");
+                      }}
+                      className="px-2.5 py-1 rounded-full bg-primary-tint text-primary text-[11px] font-medium"
+                    >
+                      Fill Client (Ivy)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail("marcus@apextraining.io");
+                        setPassword("CoachPass123!");
+                      }}
+                      className="px-2.5 py-1 rounded-full bg-surface-card-elevated text-on-surface-secondary text-[11px] font-medium"
+                    >
+                      Fill Coach (Marcus)
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-      </section>
+          )}
+        </section>
 
-      <footer className="flex flex-col items-center justify-center gap-2 pt-2 text-xs text-on-surface-secondary">
-        <div className="flex items-center gap-4">
-          <Link to="/privacy" className="hover:text-on-surface underline-offset-2 hover:underline">
-            Privacy Policy
-          </Link>
-          <span className="text-outline-strong">·</span>
-          <Link to="/terms" className="hover:text-on-surface underline-offset-2 hover:underline">
-            Terms of Service
-          </Link>
-        </div>
-        {tenant?.showPoweredBy !== false && (
-          <div className="flex items-center gap-1.5">
-            <span>Powered by</span>
-            <span className="font-semibold text-on-surface">TrainEngine</span>
+        <footer className="flex flex-col items-center justify-center gap-2 pt-2 text-xs text-on-surface-secondary">
+          <div className="flex items-center gap-4">
+            <Link to="/privacy" className="hover:text-on-surface underline-offset-2 hover:underline">
+              Privacy Policy
+            </Link>
+            <span className="text-outline-strong">·</span>
+            <Link to="/terms" className="hover:text-on-surface underline-offset-2 hover:underline">
+              Terms of Service
+            </Link>
           </div>
-        )}
-      </footer>
-    </main>
+          {tenant?.showPoweredBy !== false && (
+            <div className="flex items-center gap-1.5">
+              <span>Powered by</span>
+              <span className="font-semibold text-on-surface">TrainEngine</span>
+            </div>
+          )}
+        </footer>
+      </main>
     </div>
   );
 }

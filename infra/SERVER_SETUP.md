@@ -62,7 +62,7 @@ npm run build
 # Apply schema + Row-Level Security migrations (uses DATABASE_MIGRATOR_URL)
 npm run db:migrate
 
-# Optional: seed initial platform admin, demo trainer (Apex Coaching), and starter exercises
+# Optional: seed initial platform admin, demo trainer (Apex Training), and starter exercises
 npm run db:seed
 ```
 

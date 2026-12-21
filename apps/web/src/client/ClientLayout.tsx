@@ -1,15 +1,16 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
+import { CLIENT_WALKTHROUGH_STEPS, SpotlightTour } from "../admin/TrainerWalkthroughTour";
 import { Icon } from "../components/Icon";
 import { UserAvatar } from "../components/UserAvatar";
 import { useApp } from "../context/AppContext";
 
 const NAV_ITEMS = [
-  { to: "/app", end: true, icon: "home", label: "Home" },
-  { to: "/app/workouts", icon: "fitness_center", label: "Workouts" },
-  { to: "/app/habits", icon: "spa", label: "Habits" },
-  { to: "/app/nutrition", icon: "nutrition", label: "Nutrition" },
-  { to: "/app/profile", icon: "person", label: "Profile" },
+  { to: "/app", end: true, icon: "home", label: "Home", tourId: "client-nav-home" },
+  { to: "/app/workouts", icon: "fitness_center", label: "Workouts", tourId: "client-nav-workouts" },
+  { to: "/app/habits", icon: "spa", label: "Habits", tourId: "client-nav-habits" },
+  { to: "/app/nutrition", icon: "nutrition", label: "Nutrition", tourId: "client-nav-nutrition" },
+  { to: "/app/profile", icon: "person", label: "Profile", tourId: "client-nav-profile" },
 ];
 
 export function ClientLayout() {
@@ -21,6 +22,35 @@ export function ClientLayout() {
       return false;
     }
   });
+  const [clientTourOpen, setClientTourOpen] = useState(false);
+
+  const clientTourKey = user?.id ? `te_client_tour_done_${user.id}` : "te_client_tour_done";
+
+  useEffect(() => {
+    if (!user || user.role !== "client") return;
+    try {
+      if (localStorage.getItem(clientTourKey) === "1") return;
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => setClientTourOpen(true), 500);
+    return () => window.clearTimeout(timer);
+  }, [user?.id, user?.role, clientTourKey]);
+
+  useEffect(() => {
+    const onOpenTour = () => setClientTourOpen(true);
+    window.addEventListener("te:open-client-tour", onOpenTour);
+    return () => window.removeEventListener("te:open-client-tour", onOpenTour);
+  }, []);
+
+  function closeClientTour() {
+    setClientTourOpen(false);
+    try {
+      localStorage.setItem(clientTourKey, "1");
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   function toggleRail() {
     setRailCollapsed((prev) => {
@@ -45,34 +75,44 @@ export function ClientLayout() {
         <div className="flex flex-col gap-6">
           <div className={`flex items-center ${railCollapsed ? "justify-center" : "justify-between gap-2 px-2"}`}>
             {!railCollapsed && (
-              <div className="flex items-center gap-3 min-w-0">
-                {(tenant?.iconUrl || tenant?.logoUrl) ? (
-                  tenant?.iconUrl ? (
-                    <>
-                      <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {tenant?.logoUrl ? (
+                  <>
+                    {/* Compact square icon on md narrow rail; wide logo on lg expanded rail */}
+                    {tenant.iconUrl ? (
+                      <div className="lg:hidden w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
                         <img
                           src={tenant.iconUrl}
                           alt={tenant.brandName}
                           className="w-full h-full object-contain p-1"
                         />
                       </div>
-                      <span className="hidden lg:block font-bold text-base truncate">
-                        {tenant.brandName}
-                      </span>
-                    </>
-                  ) : (
+                    ) : null}
                     <img
-                      src={tenant.logoUrl!}
+                      src={tenant.logoUrl}
                       alt={tenant.brandName}
-                      className="max-h-10 w-auto max-w-[140px] object-contain object-left"
+                      className={`${tenant.iconUrl ? "hidden lg:block" : "block"} max-h-10 w-auto max-w-[152px] object-contain object-left`}
                     />
-                  )
+                  </>
+                ) : tenant?.iconUrl ? (
+                  <>
+                    <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
+                      <img
+                        src={tenant.iconUrl}
+                        alt={tenant.brandName}
+                        className="w-full h-full object-contain p-1"
+                      />
+                    </div>
+                    <span className="hidden lg:block font-bold text-sm truncate">
+                      {tenant.brandName}
+                    </span>
+                  </>
                 ) : (
                   <>
                     <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center overflow-hidden shrink-0">
                       <Icon name="bolt" size={22} filled />
                     </div>
-                    <span className="hidden lg:block font-bold text-base truncate">
+                    <span className="hidden lg:block font-bold text-sm truncate">
                       {tenant?.brandName ?? "TrainEngine"}
                     </span>
                   </>
@@ -96,6 +136,7 @@ export function ClientLayout() {
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                data-tour={item.tourId}
                 title={railCollapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   `h-11 rounded-xl flex items-center text-sm font-medium transition-colors ${
@@ -118,19 +159,33 @@ export function ClientLayout() {
           </nav>
         </div>
 
-        <div className={`flex items-center ${railCollapsed ? "justify-center" : "gap-2.5 px-2"}`}>
-          <UserAvatar
-            avatarUrl={user?.avatarUrl}
-            fullName={user?.fullName}
-            sizeClass="w-9 h-9"
-            textClass="text-xs"
-          />
-          {!railCollapsed && (
-            <div className="hidden lg:block min-w-0">
-              <div className="text-sm font-medium truncate">{user?.fullName}</div>
-              <div className="text-xs text-on-surface-muted truncate">{user?.email}</div>
-            </div>
-          )}
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => setClientTourOpen(true)}
+            title="Start App Walkthrough"
+            className={`h-9 rounded-xl bg-primary-tint/60 hover:bg-primary-tint border border-primary-border text-primary text-xs font-semibold flex items-center cursor-pointer transition-colors ${
+              railCollapsed ? "justify-center px-0" : "justify-center lg:justify-start gap-2 px-2 lg:px-3"
+            }`}
+          >
+            <Icon name="explore" size={17} />
+            {!railCollapsed && <span className="hidden lg:inline">App Tour</span>}
+          </button>
+
+          <div className={`flex items-center ${railCollapsed ? "justify-center" : "gap-2.5 px-2"}`}>
+            <UserAvatar
+              avatarUrl={user?.avatarUrl}
+              fullName={user?.fullName}
+              sizeClass="w-9 h-9"
+              textClass="text-xs"
+            />
+            {!railCollapsed && (
+              <div className="hidden lg:block min-w-0">
+                <div className="text-sm font-medium truncate">{user?.fullName}</div>
+                <div className="text-xs text-on-surface-muted truncate">{user?.email}</div>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -156,6 +211,7 @@ export function ClientLayout() {
               key={item.to}
               to={item.to}
               end={item.end}
+              data-tour={item.tourId}
               aria-label={item.label}
               className={({ isActive }) =>
                 `flex-1 h-[52px] rounded-full flex items-center justify-center transition-colors ${
@@ -182,6 +238,13 @@ export function ClientLayout() {
           ))}
         </div>
       </nav>
+
+      <SpotlightTour
+        open={clientTourOpen}
+        subtitle={`${tenant?.brandName ?? "TrainEngine"} App Guide`}
+        steps={CLIENT_WALKTHROUGH_STEPS}
+        onClose={closeClientTour}
+      />
     </div>
   );
 }

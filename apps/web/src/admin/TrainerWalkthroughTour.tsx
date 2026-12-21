@@ -20,7 +20,7 @@ export const STUDIO_WALKTHROUGH_STEPS: WalkthroughStep[] = [
     targetSelector: '[data-tour="nav-overview"]',
     icon: "dashboard",
     badge: "Step 1 · Command Center",
-    title: "Welcome to Your Coaching Overview",
+    title: "Welcome to Your Training Overview",
     body: "Start each day here. See active clients, 7-day completed workouts, recent sessions, and your Check-In Review Queue with automatic Needs-Attention flags.",
     tip: "Click Review on any pending check-in to leave feedback that posts directly to the client's Home hub.",
   },
@@ -143,6 +143,59 @@ export const WORKOUT_BUILDER_TOUR_STEPS: WalkthroughStep[] = [
   },
 ];
 
+export const CLIENT_WALKTHROUGH_STEPS: WalkthroughStep[] = [
+  {
+    id: "client-home",
+    route: "/app",
+    targetSelector: '[data-tour="client-nav-home"]',
+    icon: "home",
+    badge: "Step 1 · Home Hub",
+    title: "Welcome to Your Training Hub",
+    body: "See your daily workout schedule, habit progress, Trainer Notes, and quick check-in prompts all on one clean screen.",
+    tip: "Tap Today's Workout anytime to jump straight into your session.",
+  },
+  {
+    id: "client-workouts",
+    route: "/app/workouts",
+    targetSelector: '[data-tour="client-nav-workouts"]',
+    icon: "fitness_center",
+    badge: "Step 2 · Workouts & Logger",
+    title: "Log Sets, Demos & Muscle Heat Map",
+    body: "Open any assigned workout to preview HD exercise demos, follow your trainer's cues, and log reps & weights with built-in rest timers.",
+    tip: "Enter your weight on Set 1 and it automatically copies down to remaining sets — and saves for your next session!",
+  },
+  {
+    id: "client-habits",
+    route: "/app/habits",
+    targetSelector: '[data-tour="client-nav-habits"]',
+    icon: "spa",
+    badge: "Step 3 · Habits & Activities",
+    title: "Daily Habits, Streaks & Extra Activities",
+    body: "Tap your daily habit rings to stay on streak, add personal habits from Goal Templates, or log walks, swims, cycling, and recovery.",
+    tip: "Tap any habit card to inspect your monthly completion calendar and best streak.",
+  },
+  {
+    id: "client-nutrition",
+    route: "/app/nutrition",
+    targetSelector: '[data-tour="client-nav-nutrition"]',
+    icon: "nutrition",
+    badge: "Step 4 · Nutrition Logger",
+    title: "Fast Food, Barcode & AI Meal Logging",
+    body: "Track calories and macros with 1,000+ curated foods, a live barcode scanner, AI photo or text meal estimation, and 1-tap saved favorite meals.",
+    tip: "Tap 'AI Meal' to snap a photo or type what you ate for instant macro estimates.",
+  },
+  {
+    id: "client-profile",
+    route: "/app/profile",
+    targetSelector: '[data-tour="client-nav-profile"]',
+    icon: "person",
+    badge: "Step 5 · Health Sync & Settings",
+    title: "Health Sync, Theme & Preferences",
+    body: "Connect Apple Health or Samsung Health / Health Connect to sync steps and body weight automatically, pick your app accent color, and manage your profile.",
+    tip: "You can replay this App Tour anytime from your Profile or sidebar menu.",
+  },
+];
+
 interface SpotlightRect {
   top: number;
   left: number;
@@ -199,14 +252,26 @@ export function SpotlightTour({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose, steps.length]);
 
+  function findVisibleTarget(selector?: string): HTMLElement | null {
+    if (!selector) return null;
+    const nodes = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
+    for (const el of nodes) {
+      const r = el.getBoundingClientRect();
+      if (r.width >= 12 && r.height >= 12 && r.right >= 0 && r.left <= window.innerWidth) {
+        return el;
+      }
+    }
+    return null;
+  }
+
   // Auto-scroll target element gently into view when stepping through in-page tutorials
   useEffect(() => {
     if (!open || !step?.targetSelector) return;
-    const el = document.querySelector(step.targetSelector) as HTMLElement | null;
+    const el = findVisibleTarget(step.targetSelector);
     if (!el) return;
     const r = el.getBoundingClientRect();
     const isOffscreen = r.top < 24 || r.bottom > window.innerHeight - 24;
-    if (isOffscreen && r.width > 12 && r.height > 12) {
+    if (isOffscreen) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [open, stepIdx, step?.targetSelector]);
@@ -219,20 +284,12 @@ export function SpotlightTour({
 
     function measure() {
       setViewport({ w: window.innerWidth, h: window.innerHeight });
-      if (!step?.targetSelector) {
-        setRect(null);
-        return;
-      }
-      const el = document.querySelector(step.targetSelector) as HTMLElement | null;
+      const el = findVisibleTarget(step?.targetSelector);
       if (!el) {
         setRect(null);
         return;
       }
       const r = el.getBoundingClientRect();
-      if (r.width < 12 || r.height < 12 || r.right < 0 || r.left > window.innerWidth) {
-        setRect(null);
-        return;
-      }
       const clampedTop = Math.max(8, r.top);
       const clampedHeight = Math.min(r.height, window.innerHeight - clampedTop - 16, 420);
       if (clampedHeight < 20) {
@@ -369,13 +426,12 @@ export function SpotlightTour({
                 type="button"
                 aria-label={`Go to step ${idx + 1}: ${s.title}`}
                 onClick={() => setStepIdx(idx)}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  idx === stepIdx
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${idx === stepIdx
                     ? "w-5 bg-primary"
                     : idx < stepIdx
                       ? "w-2 bg-primary/50"
                       : "w-2 bg-outline-strong"
-                }`}
+                  }`}
               />
             ))}
           </div>

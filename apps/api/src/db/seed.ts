@@ -17,10 +17,10 @@ async function seed() {
       [config.SEED_PLATFORM_ADMIN_EMAIL.toLowerCase(), adminPasswordHash]
     );
 
-    // 2. Demo Trainer ("Apex Coaching") matching Stitch designs
+    // 2. Demo Trainer ("Apex Training") matching Stitch designs
     const trainerRes = await db.query<{ id: string }>(
       `INSERT INTO trainers (slug, business_name, owner_email, status, allow_self_signup)
-       VALUES ('apex', 'Apex Coaching', 'marcus@apexcoaching.io', 'active', true)
+       VALUES ('apex', 'Apex Training', 'marcus@apextraining.io', 'active', true)
        ON CONFLICT (slug) DO UPDATE SET business_name = EXCLUDED.business_name
        RETURNING id`
     );
@@ -31,7 +31,7 @@ async function seed() {
       `INSERT INTO trainer_domains (trainer_id, hostname, is_primary, domain_type, verification_status, verified_at)
        VALUES
          ($1, $2, true,  'subdomain', 'ssl_active', now()),
-         ($1, 'app.apexcoaching.io', false, 'custom', 'verified', now())
+         ($1, 'app.apextraining.io', false, 'custom', 'verified', now())
        ON CONFLICT (hostname) DO NOTHING`,
       [trainerId, `apex.${config.PLATFORM_DOMAIN}`]
     );
@@ -42,7 +42,7 @@ async function seed() {
       `INSERT INTO trainer_branding (
          trainer_id, brand_name, primary_color_hex, on_primary_hex,
          header_gradient_end_hex, show_powered_by, support_email
-       ) VALUES ($1, 'Apex Coaching', $2, $3, $4, true, 'support@apexcoaching.io')
+       ) VALUES ($1, 'Apex Training', $2, $3, $4, true, 'support@apextraining.io')
        ON CONFLICT (trainer_id) DO NOTHING`,
       [trainerId, tokens.primary, tokens.onPrimary, tokens.headerGradientEnd]
     );
@@ -50,7 +50,7 @@ async function seed() {
     // Trainer owner account
     const coachRes = await db.query<{ id: string }>(
       `INSERT INTO users (trainer_id, role, email, password_hash, full_name)
-       VALUES ($1, 'trainer', 'marcus@apexcoaching.io', $2, 'Coach Marcus')
+       VALUES ($1, 'trainer', 'marcus@apextraining.io', $2, 'Coach Marcus')
        ON CONFLICT (trainer_id, email) DO UPDATE SET full_name = EXCLUDED.full_name
        RETURNING id`,
       [trainerId, demoTrainerPasswordHash]
@@ -271,7 +271,7 @@ async function seed() {
 
   console.log("[seed] Demo data seeded successfully.");
   console.log(`  Platform Admin : ${config.SEED_PLATFORM_ADMIN_EMAIL} / ${config.SEED_PLATFORM_ADMIN_PASSWORD}`);
-  console.log("  Demo Trainer   : marcus@apexcoaching.io / CoachPass123! (slug: apex)");
+  console.log("  Demo Trainer   : marcus@apextraining.io / CoachPass123! (slug: apex)");
   console.log("  Demo Client    : ivy.chen@gmail.com / ClientPass123!");
   await pool.end();
 }

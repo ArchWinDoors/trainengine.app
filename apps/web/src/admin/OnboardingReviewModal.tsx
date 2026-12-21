@@ -198,18 +198,17 @@ function buildPrintableOnboardingHtml(
 
     <div class="alert">
       <div class="alert-title">${hasInjury ? "Injuries, Pain & Health Considerations" : "No Injuries or Limitations Reported"}</div>
-      ${
-        hasInjury
-          ? `<div>${[
-              injuriesAreas.length ? `<strong>Areas:</strong> ${escapeHtml(injuriesAreas.join(", "))}` : "",
-              injuriesDetails ? `<strong>Details:</strong> ${escapeHtml(injuriesDetails)}` : "",
-              medicalConditions ? `<strong>Medical / Medications:</strong> ${escapeHtml(medicalConditions)}` : "",
-              exercisesToAvoid ? `<strong>Exercises to Avoid:</strong> ${escapeHtml(exercisesToAvoid)}` : "",
-            ]
-              .filter(Boolean)
-              .join("<br/>")}</div>`
-          : `<div>Client indicated no current or recurring injuries or limitations.</div>`
-      }
+      ${hasInjury
+      ? `<div>${[
+        injuriesAreas.length ? `<strong>Areas:</strong> ${escapeHtml(injuriesAreas.join(", "))}` : "",
+        injuriesDetails ? `<strong>Details:</strong> ${escapeHtml(injuriesDetails)}` : "",
+        medicalConditions ? `<strong>Medical / Medications:</strong> ${escapeHtml(medicalConditions)}` : "",
+        exercisesToAvoid ? `<strong>Exercises to Avoid:</strong> ${escapeHtml(exercisesToAvoid)}` : "",
+      ]
+        .filter(Boolean)
+        .join("<br/>")}</div>`
+      : `<div>Client indicated no current or recurring injuries or limitations.</div>`
+    }
     </div>
 
     <h2>Questionnaire Responses</h2>
@@ -218,19 +217,19 @@ function buildPrintableOnboardingHtml(
       ${row("Weekly Schedule", `${r.daysPerWeek ?? "—"} days/week · ${r.sessionMinutes ?? "—"} min/session`)}
       ${row("Equipment Access", str(r.equipmentAccess) || "—")}
       ${row(
-        "Main Reasons for Exercising",
-        [...list(r.mainReasons), str(r.mainReasonsOther) ? `Other: ${str(r.mainReasonsOther)}` : ""].filter(Boolean).join(", ")
-      )}
+      "Main Reasons for Exercising",
+      [...list(r.mainReasons), str(r.mainReasonsOther) ? `Other: ${str(r.mainReasonsOther)}` : ""].filter(Boolean).join(", ")
+    )}
       ${row("What Success Looks Like", list(r.successLooksLike).join(", "))}
       ${row("Target Focus Areas", list(r.targetFocusAreas).join(", "))}
       ${row("Enjoyed Activities", list(r.enjoyedActivities).join(", "))}
       ${row(
-        "Past Challenges",
-        [...list(r.pastChallenges), str(r.pastChallengesOther) ? `Other: ${str(r.pastChallengesOther)}` : ""].filter(Boolean).join(", ")
-      )}
+      "Past Challenges",
+      [...list(r.pastChallenges), str(r.pastChallengesOther) ? `Other: ${str(r.pastChallengesOther)}` : ""].filter(Boolean).join(", ")
+    )}
       ${row("Body Stats", statsParts.join(" · "))}
       ${row("Dietary Notes / Allergies", str(r.nutritionNotes))}
-      ${row("Additional Coach Notes", str(r.additionalNotes))}
+      ${row("Additional Trainer Notes", str(r.additionalNotes))}
     </table>
 
     <h2>Liability Waiver &amp; Training Agreement</h2>
@@ -239,16 +238,15 @@ function buildPrintableOnboardingHtml(
       <p>1. <strong>Voluntary Participation &amp; Assumption of Risk:</strong> I understand that personal training, resistance training, cardiovascular conditioning, and physical exercise programs provided by <strong>${safeBrand}</strong> involve inherent physical risks, including but not limited to muscle strains, sprains, fatigue, cardiovascular stress, or accidental injury. I voluntarily choose to participate in these activities and assume full responsibility for all risks associated with my participation, whether in-person, remotely, or using digital training programs.</p>
       <p>2. <strong>Health &amp; Medical Disclosure:</strong> I confirm that the health, injury, and medical information I have disclosed in this onboarding form is complete and accurate to the best of my knowledge. I understand that my coach is not a licensed medical doctor and does not diagnose or treat medical conditions. I accept responsibility for consulting a qualified physician prior to beginning or modifying any exercise or nutrition program, especially if I have pre-existing health conditions, injuries, or feel pain, dizziness, or shortness of breath during training.</p>
       <p>3. <strong>Release &amp; Indemnification:</strong> To the fullest extent permitted by applicable law, I release, waive, and hold harmless <strong>${safeBrand}</strong>, its coaches, contractors, and affiliated platform providers from any claims, liabilities, or damages arising out of my participation in training sessions, workouts, or general nutrition guidance, except where prohibited by law.</p>
-      <p>4. <strong>Privacy &amp; Coaching Records:</strong> I consent to <strong>${safeBrand}</strong> securely storing my onboarding answers, workout logs, progress check-ins, and signed agreement for the purpose of delivering personalized coaching services.</p>
+      <p>4. <strong>Privacy &amp; Training Records:</strong> I consent to <strong>${safeBrand}</strong> securely storing my onboarding answers, workout logs, progress check-ins, and signed agreement for the purpose of delivering personalized training services.</p>
     </div>
 
     <div class="sig-grid">
       <div class="sig-img-wrap">
-        ${
-          req.signature_data
-            ? `<img src="${req.signature_data}" alt="Client Signature" />`
-            : `<div style="padding:24px;color:#71717a;">No signature recorded</div>`
-        }
+        ${req.signature_data
+      ? `<img src="${req.signature_data}" alt="Client Signature" />`
+      : `<div style="padding:24px;color:#71717a;">No signature recorded</div>`
+    }
       </div>
       <div class="sig-meta">
         <div>
@@ -550,11 +548,10 @@ export function OnboardingReviewModal({
             <>
               {/* Injuries & Limitations Callout */}
               <div
-                className={`p-4 rounded-2xl border space-y-2 ${
-                  hasInjuryFlag
-                    ? "bg-warning/10 border-warning/40"
-                    : "bg-success-tint/60 border-success/30"
-                }`}
+                className={`p-4 rounded-2xl border space-y-2 ${hasInjuryFlag
+                  ? "bg-warning/10 border-warning/40"
+                  : "bg-success-tint/60 border-success/30"
+                  }`}
               >
                 <div className="flex items-center gap-2">
                   <Icon
@@ -697,7 +694,7 @@ export function OnboardingReviewModal({
               {(r.age || r.sex || r.heightCm || r.currentWeightKg || r.goalWeightKg || asString(r.nutritionNotes) || asString(r.additionalNotes)) && (
                 <div className="p-3.5 rounded-2xl bg-surface-card-elevated border border-outline-subtle text-xs space-y-1.5">
                   <div className="text-[11px] uppercase tracking-wider font-semibold text-on-surface-muted">
-                    Body Stats &amp; Coach Notes
+                    Body Stats &amp; Trainer Notes
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-on-surface">
                     {Boolean(r.age) && <span>Age: <strong>{String(r.age)}</strong></span>}
@@ -892,9 +889,8 @@ export function OnboardingReviewModal({
                         return (
                           <div
                             key={`${session.title}-${sIdx}`}
-                            className={`rounded-2xl bg-surface-card border p-4 space-y-3 transition-opacity ${
-                              checked ? "border-primary/50" : "border-outline-subtle opacity-60"
-                            }`}
+                            className={`rounded-2xl bg-surface-card border p-4 space-y-3 transition-opacity ${checked ? "border-primary/50" : "border-outline-subtle opacity-60"
+                              }`}
                           >
                             <div className="flex items-start justify-between gap-3">
                               <label className="flex items-start gap-2.5 cursor-pointer">

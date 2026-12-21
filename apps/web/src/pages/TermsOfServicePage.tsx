@@ -80,11 +80,11 @@ export function TermsOfServicePage() {
           <section className="flex flex-col gap-2.5 text-sm text-on-surface-secondary leading-relaxed">
             <h2 className="text-lg font-semibold text-on-surface">2. Description of the Service</h2>
             <p>
-              TrainEngine provides white-label coaching software enabling independent Personal Trainers
+              TrainEngine provides white-label training software enabling independent Personal Trainers
               (&ldquo;Trainers&rdquo;) to manage workout plans, exercise demonstrations, habit and nutrition
               goals, client check-ins, and progress tracking for their clients (&ldquo;Clients&rdquo;) under a
               Trainer&apos;s own brand and domain. TrainEngine provides the software platform only and is not a
-              party to the coaching relationship or service agreement between a Trainer and their Clients.
+              party to the training relationship or service agreement between a Trainer and their Clients.
             </p>
           </section>
 
@@ -113,8 +113,8 @@ export function TermsOfServicePage() {
           <section className="flex flex-col gap-2.5 text-sm text-on-surface-secondary leading-relaxed">
             <h2 className="text-lg font-semibold text-on-surface">4. Health &amp; Fitness Disclaimer</h2>
             <p>
-              All workout plans, exercise instructions, habit targets, nutrition guidelines, and coaching notes
-              delivered through the Service are provided for informational and fitness coaching purposes only
+              All workout plans, exercise instructions, habit targets, nutrition guidelines, and training notes
+              delivered through the Service are provided for informational and fitness training purposes only
               and do <strong className="text-on-surface">not</strong> constitute medical advice, diagnosis, or
               treatment. Physical exercise carries inherent risks of injury. You should consult a qualified
               physician before beginning any new exercise or nutrition program and stop immediately if you
@@ -142,7 +142,7 @@ export function TermsOfServicePage() {
               </li>
             </ul>
             <p>
-              Trainers are solely responsible for their professional certifications, client coaching advice,
+              Trainers are solely responsible for their professional certifications, client training advice,
               linked third-party YouTube technique videos, and compliance with applicable privacy laws regarding
               their Clients.
             </p>
@@ -153,7 +153,7 @@ export function TermsOfServicePage() {
             <p>
               TrainEngine retains all rights to the platform software, interface design, and global exercise
               library assets. Trainers retain ownership of their custom brand assets, workout plans, and
-              coaching notes; Clients retain ownership of their logged progress data and uploaded photos. You
+              training notes; Clients retain ownership of their logged progress data and uploaded photos. You
               grant TrainEngine a limited license to host, process, and display your content solely to deliver
               the Service to you and your connected Trainer or Clients.
             </p>

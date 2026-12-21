@@ -3,7 +3,7 @@ name: "Train Engine — White-Label Personal Training Design System"
 platform: "Train Engine"
 domain: "trainengine.app"
 version: "1.0.0"
-description: "A dark-first, tactile, white-label design system for Train Engine's React web application (served on trainer custom domains via Nginx), unifying a mobile-first Client coaching experience and a desktop-first Trainer Admin Dashboard."
+description: "A dark-first, tactile, white-label design system for Train Engine's React web application (served on trainer custom domains via Nginx), unifying a mobile-first Client training experience and a desktop-first Trainer Admin Dashboard."
 theme:
   mode: "dark-default"
   supportsLightMode: true
@@ -176,7 +176,7 @@ components:
 
 **Train Engine** (`trainengine.app`) is a white-label personal training platform delivered as a responsive React web application and hosted behind **Nginx** on each trainer's custom domain (e.g., `app.coachname.com` or `coachname.trainengine.app`).
 
-The visual identity follows an **"Obsidian Coaching Precision"** aesthetic:
+The visual identity follows an **"Obsidian Training Precision"** aesthetic:
 - **Dark-first, focused, and distraction-free** so clients can log workouts in a gym under bright overhead lights or dim home rooms without glare, while trainers can monitor dozens of clients with calm, high-legibility clarity.
 - **White-label ready by architecture**: Neutral obsidian surfaces (`#111112`–`#2C2F32`) form an invariant structural canvas, while a single semantic **Brand Primary** color (`--brand-primary`, defaulting to Electric Sky Blue `#5992ED`) drives hero headers, primary pill CTAs, active tabs, chart fills, rest timer progress, and tinted icon badges. Any trainer can swap their logo, wordmark, hero banner, and accent color without breaking visual hierarchy or readability.
 - **Two tightly unified surfaces**:
@@ -220,7 +220,7 @@ These colors never shift with trainer branding so health and status indicators s
 
 ### Text & Hairline Borders
 - **Primary Text (`#F5F5F7`)**: High-contrast soft white (avoids harsh pure `#FFFFFF` halation on OLED screens).
-- **Secondary Text (`#A1A1AA`)**: Subtitles, coaching instructions, date labels, axis ticks, table headers.
+- **Secondary Text (`#A1A1AA`)**: Subtitles, training instructions, date labels, axis ticks, table headers.
 - **Muted / Placeholder (`#71717A` / `#63636B`)**: Empty states, inactive calendar days, unstarted set placeholders (`-`).
 - **Hairline Borders**: `rgba(255, 255, 255, 0.07)` on cards and list dividers; `rgba(255, 255, 255, 0.11)` on glass pills and menus.
 
@@ -316,7 +316,7 @@ The shape language blends **athletic firmness** with **approachable, thumb-frien
 
 ### 7.5 Active Exercise Set-Logging Card (Signature Component)
 - **Two-zone dark card (`radius: 20px`)**:
-  - **Header Zone (`#2C2F32`)**: `44×44px` white rounded anatomical thumbnail, Exercise Name (`16px` Semibold), inline prescription chips (`2 sets`, `10-12 reps`, `8-10sec time`), overflow `...` and collapse chevron, plus optional full-width trainer coaching note paragraph (`14px` `#D4D4D8`).
+  - **Header Zone (`#2C2F32`)**: `44×44px` white rounded anatomical thumbnail, Exercise Name (`16px` Semibold), inline prescription chips (`2 sets`, `10-12 reps`, `8-10sec time`), overflow `...` and collapse chevron, plus optional full-width trainer training note paragraph (`14px` `#D4D4D8`).
   - **Logging Grid (`#242528`)**: Dynamic column headers (`11px` uppercase `#71717A`) adapting to the exercise schema:
     - Strength: `REPS` | `WEIGHT` | `RIR` (optional)
     - Isometric / Mobility: `REPS` | `TIME`
@@ -332,7 +332,7 @@ The shape language blends **athletic firmness** with **approachable, thumb-frien
 - **`How To` Tab**:
   - Pure white `#FFFFFF` rounded stage (`radius: 16px`, `16:10` aspect ratio) playing the looping anatomical demonstration video (from CloudFront CDN, e.g. `Crunches.mp4`) with highlighted target muscle groups.
   - **Optional Trainer Technique Video (YouTube)**: When the trainer has attached a YouTube technique link (regular video or vertical Short), display either a clean inline media pill switcher (`Animation` | `Coach Video`) above the player or a dedicated dark `COACH TECHNIQUE VIDEO` card directly beneath the anatomical loop using a click-to-load YouTube thumbnail facade (`youtube-nocookie.com`) with a `--brand-primary` play button.
-  - Dark `#19191B` `INSTRUCTIONS` card (plus trainer-specific coaching cue callout when present).
+  - Dark `#19191B` `INSTRUCTIONS` card (plus trainer-specific training cue callout when present).
 - **`History` Tab**:
   - Metric switcher pill bar (`Weight` | `Reps` | `Time` | `1RM` | `Volume`).
   - Smooth line/area chart (`2px` `--brand-primary` stroke, vertical gradient fill from `30%` to `0%` `--brand-primary`, horizontal dashed gridlines, right-aligned Y-axis) under an `AVERAGE` KPI readout.
@@ -400,8 +400,8 @@ Use this inventory when prompting Google Stitch to generate screens so the entir
 10. **Trainer Overview Dashboard**: 4 KPI cards (`Active Clients`, `Workouts Logged This Week`, `Check-Ins Pending Review`, `Avg Habit Adherence`), "Needs Attention" check-in queue (flagging pain/low-energy responses in `#EE7573`), and live client activity stream.
 11. **Clients Directory & Invite Flow**: Search/filter bar, client roster table with adherence bars, active program tags, OAuth/Email auth status, and `+ Invite Client` modal (generates branded email invite or domain signup link).
 12. **Client 360° Workspace**: Persistent client header (avatar, goals, quick `Send Note` & `Assign Schema` CTAs) with tabs for `Progress Charts` (mirroring client Exercise History, Habits, Nutrition, Steps), `Assigned Workouts & Goals`, `Check-In Reviews`, and `Coach Notes & Messages`.
-13. **Workout Schema Builder**: Split-pane library + routine composer supporting pre-defined templates, draggable sections (`Warmup`, `Workout`, `Cooldown`), per-exercise set/rep/time/RIR targets, coaching cues, paste-to-attach YouTube technique video URL input (with instant thumbnail preview), and one-click bulk assignment to clients.
-14. **Habits, Check-In & Resource Templates**: Reusable builders for daily habit goals, custom check-in questionnaires (slider, toggle, radio, text), and Vault/Collections coaching documents.
+13. **Workout Schema Builder**: Split-pane library + routine composer supporting pre-defined templates, draggable sections (`Warmup`, `Workout`, `Cooldown`), per-exercise set/rep/time/RIR targets, training cues, paste-to-attach YouTube technique video URL input (with instant thumbnail preview), and one-click bulk assignment to clients.
+14. **Habits, Check-In & Resource Templates**: Reusable builders for daily habit goals, custom check-in questionnaires (slider, toggle, radio, text), and Vault/Collections training documents.
 15. **White-Label Branding & Nginx Domain Settings**: Live brand configurator (Brand Name, Logo/Favicon uploads, Primary Color picker with contrast guard, Hero Banner, Email Sender identity) + Custom Domain panel (`CNAME` instructions, Nginx TLS/SSL status badge, and instant mobile/desktop live preview).
 
 ---

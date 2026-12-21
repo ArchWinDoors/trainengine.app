@@ -305,9 +305,8 @@ export function OnboardingFormPage() {
 
   return (
     <div
-      className={`${
-        isLight ? "theme-light" : ""
-      } min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface pt-safe pb-safe`}
+      className={`${isLight ? "theme-light" : ""
+        } min-h-dvh w-full max-w-full overflow-x-clip bg-surface text-on-surface pt-safe pb-safe`}
     >
       <main className="w-full max-w-2xl mx-auto px-4 py-8 sm:py-12 space-y-6">
         {/* Studio Header */}
@@ -398,16 +397,14 @@ export function OnboardingFormPage() {
                         key={opt}
                         type="button"
                         onClick={() => setExperienceLevel(opt)}
-                        className={`w-full text-left px-4 py-3 rounded-xl border text-sm transition-colors flex items-center gap-3 cursor-pointer ${
-                          active
-                            ? "bg-primary-tint border-primary text-on-surface font-semibold"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`w-full text-left px-4 py-3 rounded-xl border text-sm transition-colors flex items-center gap-3 cursor-pointer ${active
+                          ? "bg-primary-tint border-primary text-on-surface font-semibold"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         <span
-                          className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${
-                            active ? "border-primary" : "border-outline-strong"
-                          }`}
+                          className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${active ? "border-primary" : "border-outline-strong"
+                            }`}
                         >
                           {active && <span className="w-2 h-2 rounded-full bg-primary" />}
                         </span>
@@ -449,11 +446,10 @@ export function OnboardingFormPage() {
                         type="button"
                         disabled={maxed}
                         onClick={() => toggleMulti(mainReasons, setMainReasons, opt, 3)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                          active
-                            ? "bg-primary text-on-primary border-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${active
+                          ? "bg-primary text-on-primary border-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {opt}
                       </button>
@@ -484,11 +480,10 @@ export function OnboardingFormPage() {
                         key={opt}
                         type="button"
                         onClick={() => toggleMulti(successLooksLike, setSuccessLooksLike, opt)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                          active
-                            ? "bg-primary-tint border-primary text-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${active
+                          ? "bg-primary-tint border-primary text-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {opt}
                       </button>
@@ -510,11 +505,10 @@ export function OnboardingFormPage() {
                         key={area}
                         type="button"
                         onClick={() => toggleMulti(targetFocusAreas, setTargetFocusAreas, area)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                          active
-                            ? "bg-primary-tint border-primary text-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${active
+                          ? "bg-primary-tint border-primary text-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {area}
                       </button>
@@ -547,11 +541,10 @@ export function OnboardingFormPage() {
                         key={act}
                         type="button"
                         onClick={() => toggleMulti(enjoyedActivities, setEnjoyedActivities, act)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                          active
-                            ? "bg-primary-tint border-primary text-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${active
+                          ? "bg-primary-tint border-primary text-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {act}
                       </button>
@@ -573,11 +566,10 @@ export function OnboardingFormPage() {
                         key={ch}
                         type="button"
                         onClick={() => toggleMulti(pastChallenges, setPastChallenges, ch)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                          active
-                            ? "bg-primary-tint border-primary text-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${active
+                          ? "bg-primary-tint border-primary text-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {ch}
                       </button>
@@ -608,16 +600,14 @@ export function OnboardingFormPage() {
                         key={opt}
                         type="button"
                         onClick={() => setEquipmentAccess(opt)}
-                        className={`w-full text-left px-4 py-3 rounded-xl border text-sm transition-colors flex items-center gap-3 cursor-pointer ${
-                          active
-                            ? "bg-primary-tint border-primary text-on-surface font-semibold"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`w-full text-left px-4 py-3 rounded-xl border text-sm transition-colors flex items-center gap-3 cursor-pointer ${active
+                          ? "bg-primary-tint border-primary text-on-surface font-semibold"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         <span
-                          className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${
-                            active ? "border-primary" : "border-outline-strong"
-                          }`}
+                          className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${active ? "border-primary" : "border-outline-strong"
+                            }`}
                         >
                           {active && <span className="w-2 h-2 rounded-full bg-primary" />}
                         </span>
@@ -640,11 +630,10 @@ export function OnboardingFormPage() {
                         key={d}
                         type="button"
                         onClick={() => setDaysPerWeek(d)}
-                        className={`h-10 rounded-xl text-sm font-bold border transition-colors cursor-pointer ${
-                          daysPerWeek === d
-                            ? "bg-primary text-on-primary border-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`h-10 rounded-xl text-sm font-bold border transition-colors cursor-pointer ${daysPerWeek === d
+                          ? "bg-primary text-on-primary border-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {d}
                       </button>
@@ -662,11 +651,10 @@ export function OnboardingFormPage() {
                         key={m}
                         type="button"
                         onClick={() => setSessionMinutes(m)}
-                        className={`h-10 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                          sessionMinutes === m
-                            ? "bg-primary text-on-primary border-primary"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`h-10 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${sessionMinutes === m
+                          ? "bg-primary text-on-primary border-primary"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {m === 75 ? "75m+" : `${m}m`}
                       </button>
@@ -702,13 +690,12 @@ export function OnboardingFormPage() {
                         key={area}
                         type="button"
                         onClick={() => toggleInjuryArea(area)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                          active
-                            ? area === "None"
-                              ? "bg-primary-tint border-primary text-primary"
-                              : "bg-warning/15 border-warning text-warning"
-                            : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
-                        }`}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${active
+                          ? area === "None"
+                            ? "bg-primary-tint border-primary text-primary"
+                            : "bg-warning/15 border-warning text-warning"
+                          : "bg-surface-card-elevated border-outline-subtle text-on-surface-muted hover:text-on-surface"
+                          }`}
                       >
                         {area}
                       </button>
@@ -913,9 +900,9 @@ export function OnboardingFormPage() {
                   in training sessions, workouts, or general nutrition guidance, except where prohibited by law.
                 </p>
                 <p>
-                  4. <strong>Privacy &amp; Coaching Records:</strong> I consent to <strong>{brandName}</strong>{" "}
+                  4. <strong>Privacy &amp; Training Records:</strong> I consent to <strong>{brandName}</strong>{" "}
                   securely storing my onboarding answers, workout logs, progress check-ins, and signed agreement for the
-                  purpose of delivering personalized coaching services.
+                  purpose of delivering personalized training services.
                 </p>
               </div>
 

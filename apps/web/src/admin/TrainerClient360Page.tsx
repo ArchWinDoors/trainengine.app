@@ -192,6 +192,35 @@ export function TrainerClient360Page() {
     },
   });
 
+  const cloneAndAssignSchema = useMutation({
+    mutationFn: () => {
+      const base = (schemasData?.schemas ?? []).find((s) => s.id === selectedSchemaId);
+      if (!base || !data?.client) throw new Error("Select a workout plan first");
+      const effectiveWeeks =
+        newAssignWeeks.length > 0
+          ? newAssignWeeks
+          : typeof viewingWeek === "number"
+            ? [viewingWeek]
+            : [];
+      return apiFetch<{ id: string; title: string }>(`/api/trainer/schemas/${base.id}/duplicate`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: `${base.title} — ${data.client.full_name}`,
+          assignClientId: data.client.id,
+          scheduleDays: newAssignDays.length > 0 ? newAssignDays : undefined,
+          scheduleWeeks: effectiveWeeks.length > 0 ? effectiveWeeks : undefined,
+        }),
+      });
+    },
+    onSuccess: () => {
+      setSelectedSchemaId("");
+      setNewAssignDays([]);
+      setNewAssignWeeks([]);
+      qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] });
+      qc.invalidateQueries({ queryKey: ["trainer-schemas"] });
+    },
+  });
+
   const saveProgramSchedule = useMutation({
     mutationFn: (patch: { currentWeek?: number; totalWeeks?: number }) =>
       apiFetch(`/api/trainer/clients/${clientId}/program-schedule`, {
@@ -1018,13 +1047,28 @@ export function TrainerClient360Page() {
                       </select>
                       <button
                         type="button"
-                        disabled={!selectedSchemaId || saveAssignments.isPending}
+                        disabled={!selectedSchemaId || cloneAndAssignSchema.isPending || saveAssignments.isPending}
+                        onClick={() => cloneAndAssignSchema.mutate()}
+                        title={`Create a personal copy named for ${data.client.full_name} and assign it`}
+                        className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Icon name="content_copy" size={14} />
+                        <span>
+                          {cloneAndAssignSchema.isPending
+                            ? "Copying…"
+                            : `Copy & Assign for ${data.client.full_name.split(" ")[0]}`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selectedSchemaId || saveAssignments.isPending || cloneAndAssignSchema.isPending}
                         onClick={handleAssignSchema}
-                        className="h-10 px-4 rounded-full bg-primary disabled:opacity-50 text-on-primary text-xs font-semibold cursor-pointer"
+                        title="Assign the shared workout plan without making a separate copy"
+                        className="h-10 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle hover:border-primary disabled:opacity-50 text-on-surface text-xs font-semibold cursor-pointer"
                       >
                         {typeof viewingWeek === "number" && newAssignWeeks.length === 0
-                          ? `Assign to Week ${viewingWeek}`
-                          : "Assign to Schedule"}
+                          ? `Assign Shared (W${viewingWeek})`
+                          : "Assign Shared"}
                       </button>
                     </div>
                     {selectedSchemaId && (
@@ -1407,9 +1451,9 @@ export function TrainerClient360Page() {
           </section>
         </div>
 
-        {/* Right 4 cols: Live Coach Notes Composer */}
+        {/* Right 4 cols: Live Trainer Notes Composer */}
         <aside className="lg:col-span-4 bg-surface-card border border-outline-subtle rounded-[20px] p-5 flex flex-col gap-4 self-start">
-          <h2 className="text-lg font-semibold">Coach Notes &amp; Updates</h2>
+          <h2 className="text-lg font-semibold">Trainer Notes &amp; Updates</h2>
           <form
             onSubmit={(e) => {
               e.preventDefault();

@@ -96,6 +96,40 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
   let app: FastifyInstance;
 
   before(async () => {
+    await withRlsTx({ role: "platform_admin" }, async (db) => {
+      await db.query(
+        `UPDATE trainer_branding tb SET brand_name = 'Apex Training'
+         FROM trainers t WHERE t.id = tb.trainer_id AND t.slug = 'apex'`
+      );
+      await db.query(
+        `UPDATE trainers SET business_name = 'Apex Training' WHERE slug = 'apex'`
+      );
+      // If both marcus@apextraining.io and marcus@apexcoaching.io exist under apex,
+      // merge coach_notes onto the canonical row and remove the extra test row cleanly.
+      await db.query(
+        `UPDATE coach_notes cn
+         SET author_id = keep.id
+         FROM users dup
+         JOIN trainers t ON t.id = dup.trainer_id AND t.slug = 'apex'
+         JOIN users keep ON keep.trainer_id = t.id AND keep.email = 'marcus@apextraining.io'
+         WHERE cn.author_id = dup.id AND dup.email = 'marcus@apexcoaching.io'`
+      );
+      await db.query(
+        `DELETE FROM users u
+         USING trainers t
+         WHERE t.id = u.trainer_id AND t.slug = 'apex' AND u.role = 'trainer'
+           AND u.email = 'marcus@apexcoaching.io'
+           AND EXISTS (
+             SELECT 1 FROM users u2
+             WHERE u2.trainer_id = t.id AND u2.email = 'marcus@apextraining.io'
+           )`
+      );
+      await db.query(
+        `UPDATE users u SET email = 'marcus@apextraining.io'
+         FROM trainers t WHERE t.id = u.trainer_id AND t.slug = 'apex' AND u.role = 'trainer'
+           AND u.email = 'marcus@apexcoaching.io'`
+      );
+    });
     app = await buildApp({ logger: false });
     await app.ready();
   });
@@ -129,7 +163,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(apexRes.statusCode, 200);
     assert.equal(apexRes.json().tenant.mode, "trainer");
-    assert.equal(apexRes.json().tenant.brandName, "Apex Coaching");
+    assert.equal(apexRes.json().tenant.brandName, "Apex Training");
     assert.equal(apexRes.json().tenant.tokens.primary, "#34D399");
 
     // Zero-flash HTML injection check
@@ -181,7 +215,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     assert.equal(apexLogin.statusCode, 200);
     const apexCookie = apexLogin.headers["set-cookie"] as string;
@@ -624,7 +658,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     assert.equal(trainerLogin.statusCode, 200);
     const trainerCookie = trainerLogin.headers["set-cookie"] as string;
@@ -757,7 +791,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     const trainerCookie = trainerLogin.headers["set-cookie"] as string;
     const c360 = await app.inject({
@@ -1392,7 +1426,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
 
     assert.ok(
       Array.isArray(report.highlights) &&
-        report.highlights.some((h: { kind: string; message: string }) => h.kind === "weight" && h.message.includes("5 kg")),
+      report.highlights.some((h: { kind: string; message: string }) => h.kind === "weight" && h.message.includes("5 kg")),
       "Should include motivating weight gain highlight"
     );
 
@@ -1449,7 +1483,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     assert.equal(trainerLogin.statusCode, 200);
     const trainerCookie = trainerLogin.headers["set-cookie"] as string;
@@ -1635,7 +1669,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     assert.equal(trainerLogin.statusCode, 200);
     const rawSetCookie = trainerLogin.headers["set-cookie"];
@@ -1745,7 +1779,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     const rawSetCookie = trainerLogin.headers["set-cookie"];
     const trainerCookie = (Array.isArray(rawSetCookie) ? rawSetCookie[0] : String(rawSetCookie ?? "")).split(";")[0];
@@ -1804,7 +1838,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     const rawT = trainerLogin.headers["set-cookie"];
     const trainerCookie = (Array.isArray(rawT) ? rawT[0] : String(rawT ?? "")).split(";")[0];
@@ -1852,7 +1886,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     const rawT = trainerLogin.headers["set-cookie"];
     const trainerCookie = (Array.isArray(rawT) ? rawT[0] : String(rawT ?? "")).split(";")[0];
@@ -2057,7 +2091,7 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-dev-host": "apex.trainengine.app" },
-      payload: { email: "marcus@apexcoaching.io", password: "CoachPass123!" },
+      payload: { email: "marcus@apextraining.io", password: "CoachPass123!" },
     });
     assert.equal(trainerLogin.statusCode, 200);
     const trainerCookie = trainerLogin.headers["set-cookie"] as string;

@@ -979,11 +979,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
               key={cat}
               type="button"
               onClick={() => setCatFilter(cat)}
-              className={`h-8 px-3.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
-                catFilter === cat
+              className={`h-8 px-3.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${catFilter === cat
                   ? "bg-primary text-on-primary"
                   : "bg-surface-card border border-outline-subtle text-on-surface-secondary hover:text-on-surface"
-              }`}
+                }`}
             >
               {cat}
             </button>
@@ -1013,9 +1012,8 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
           {filtered.map((ex) => (
             <article
               key={ex.id}
-              className={`bg-surface-card border rounded-[20px] p-4 flex flex-col gap-3 ${
-                ex.is_published ? "border-outline-subtle" : "border-warning/40 opacity-80"
-              }`}
+              className={`bg-surface-card border rounded-[20px] p-4 flex flex-col gap-3 ${ex.is_published ? "border-outline-subtle" : "border-warning/40 opacity-80"
+                }`}
             >
               <div className="flex items-start gap-3.5">
                 <div className="w-16 h-16 rounded-2xl bg-surface-media-stage shrink-0 overflow-hidden flex items-center justify-center border border-outline-subtle">
@@ -1051,21 +1049,19 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
 
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span
-                  className={`px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 ${
-                    ex.demo_video_key
+                  className={`px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 ${ex.demo_video_key
                       ? "bg-primary-tint text-primary"
                       : "bg-surface-card-elevated text-on-surface-muted"
-                  }`}
+                    }`}
                 >
                   <Icon name="male" size={13} />
                   <span>{ex.demo_video_key ? "Male Video" : "No Male"}</span>
                 </span>
                 <span
-                  className={`px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 ${
-                    ex.female_demo_video_key
+                  className={`px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 ${ex.female_demo_video_key
                       ? "bg-primary-tint text-primary"
                       : "bg-surface-card-elevated text-on-surface-muted"
-                  }`}
+                    }`}
                 >
                   <Icon name="female" size={13} />
                   <span>{ex.female_demo_video_key ? "Female Video" : "No Female"}</span>
@@ -1222,11 +1218,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                     key={m}
                     type="button"
                     onClick={() => toggleMetric(m)}
-                    className={`h-8 px-3 rounded-full text-xs font-semibold uppercase tracking-wide cursor-pointer border ${
-                      active
+                    className={`h-8 px-3 rounded-full text-xs font-semibold uppercase tracking-wide cursor-pointer border ${active
                         ? "bg-primary-tint text-primary border-primary-border"
                         : "bg-surface-input text-on-surface-muted border-outline-subtle"
-                    }`}
+                      }`}
                   >
                     {m}
                   </button>
@@ -1247,11 +1242,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                 <button
                   type="button"
                   onClick={() => setMediaGender("male")}
-                  className={`h-7 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                    mediaGender === "male"
+                  className={`h-7 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${mediaGender === "male"
                       ? "bg-primary text-on-primary"
                       : "text-on-surface-secondary hover:text-on-surface"
-                  }`}
+                    }`}
                 >
                   <Icon name="male" size={14} />
                   <span>Male (Default)</span>
@@ -1260,11 +1254,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                 <button
                   type="button"
                   onClick={() => setMediaGender("female")}
-                  className={`h-7 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                    mediaGender === "female"
+                  className={`h-7 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${mediaGender === "female"
                       ? "bg-primary text-on-primary"
                       : "text-on-surface-secondary hover:text-on-surface"
-                  }`}
+                    }`}
                 >
                   <Icon name="female" size={14} />
                   <span>Female</span>
@@ -1289,11 +1282,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
                   dropped.type.startsWith("image/") && dropped.type !== "image/gif";
                 void uploadExerciseFile(isImage ? "thumb" : "video", dropped);
               }}
-              className={`p-3.5 rounded-2xl border flex flex-col gap-3 transition-colors ${
-                draggingVideo
+              className={`p-3.5 rounded-2xl border flex flex-col gap-3 transition-colors ${draggingVideo
                   ? "bg-primary-tint/50 border-primary border-dashed"
                   : "bg-surface-card-elevated border-outline-subtle"
-              }`}
+                }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1499,7 +1491,7 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
 
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-on-surface-secondary">
-              Execution Instructions / Coaching Cues
+              Execution Instructions / Training Cues
             </span>
             <textarea
               rows={3}
@@ -1563,11 +1555,10 @@ export function PlatformExerciseLibraryTab({ onNotice }: PlatformExerciseLibrary
       >
         <div className="flex flex-col gap-4">
           <div
-            className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-              aiConfigData?.geminiConfigured
+            className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${aiConfigData?.geminiConfigured
                 ? "bg-success-tint border-success/30 text-success"
                 : "bg-warning/15 border-warning/40 text-warning"
-            }`}
+              }`}
           >
             <span>
               {aiConfigData?.geminiConfigured
