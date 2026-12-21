@@ -34,6 +34,7 @@ export interface SessionUser {
   avatarUrl: string | null;
   themeColorHex?: string | null;
   sex?: "female" | "male" | null;
+  deletionProtected?: boolean;
 }
 
 export interface MaintenanceInfo {

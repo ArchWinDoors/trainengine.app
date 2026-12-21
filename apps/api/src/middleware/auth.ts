@@ -1,6 +1,6 @@
 import type { UserRole } from "@trainengine/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { config } from "../config.js";
+import { config, isProtectedDemoEmail } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { sha256Hex } from "../lib/crypto.js";
 
@@ -15,6 +15,7 @@ export interface AuthUser {
   avatarUrl: string | null;
   themeColorHex: string | null;
   sex: "female" | "male" | null;
+  deletionProtected?: boolean;
 }
 
 function normalizeSex(raw: string | null | undefined): "female" | "male" | null {
@@ -86,6 +87,7 @@ export async function loadSessionUser(req: FastifyRequest): Promise<AuthUser | n
     avatarUrl: row.avatar_url,
     themeColorHex: row.theme_color_hex,
     sex: normalizeSex(row.sex),
+    deletionProtected: isProtectedDemoEmail(row.email),
   };
 }
 

@@ -39,9 +39,9 @@ export const TRAINER_LANDING_FEATURE_BLOCKS: readonly TrainerLandingFeatureBlock
   },
   {
     id: "assisted_workouts",
-    badge: "AI-Assisted",
+    badge: "Trainer Developed",
     title: "Assisted Workout Plans",
-    icon: "auto_awesome",
+    icon: "fitness_center",
     description:
       "Turn onboarding responses into tailored multi-session programs grounded in your Exercise Library, paired with male & female anatomical demos.",
     clientDescription:
@@ -102,6 +102,8 @@ export interface TrainerLandingConfig {
   subheadline?: string;
   aboutTitle?: string;
   aboutBody?: string;
+  aboutPhotoUrl?: string;
+  aboutSignatureUrl?: string;
   ctaLabel?: string;
   secondaryCtaLabel?: string;
   secondaryCtaHref?: string;
@@ -241,6 +243,8 @@ export const TrainerLandingConfigSchema = z.object({
   subheadline: z.string().trim().max(500).optional(),
   aboutTitle: z.string().trim().max(120).optional(),
   aboutBody: z.string().trim().max(2000).optional(),
+  aboutPhotoUrl: z.string().trim().max(500).optional(),
+  aboutSignatureUrl: z.string().trim().max(500).optional(),
   ctaLabel: z.string().trim().max(60).optional(),
   secondaryCtaLabel: z.string().trim().max(60).optional(),
   secondaryCtaHref: z.string().trim().max(300).optional(),

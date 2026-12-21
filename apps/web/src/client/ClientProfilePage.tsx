@@ -906,21 +906,35 @@ export function ClientProfilePage() {
         </div>
 
         <div className="pt-2 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-on-surface-muted leading-relaxed">
-            Permanently remove your profile, workouts, habits, body weight, and check-ins.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setDeleteConfirmText("");
-              setDeleteAccountErr(null);
-              setDeleteAccountOpen(true);
-            }}
-            className="h-9 px-3.5 rounded-full bg-destructive-tint/80 hover:bg-destructive text-destructive hover:text-on-destructive border border-destructive/30 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-          >
-            <Icon name="delete_forever" size={16} />
-            <span>Delete My Account</span>
-          </button>
+          {user?.deletionProtected ? (
+            <>
+              <p className="text-xs text-on-surface-muted leading-relaxed">
+                Self-service account deletion is disabled on this shared demo account. Standard client accounts can permanently delete their account and all data here.
+              </p>
+              <span className="h-9 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-on-surface-muted text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 select-none">
+                <Icon name="lock" size={15} />
+                <span>Demo Account Protected</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-on-surface-muted leading-relaxed">
+                Permanently remove your profile, workouts, habits, body weight, and check-ins.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteConfirmText("");
+                  setDeleteAccountErr(null);
+                  setDeleteAccountOpen(true);
+                }}
+                className="h-9 px-3.5 rounded-full bg-destructive-tint/80 hover:bg-destructive text-destructive hover:text-on-destructive border border-destructive/30 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              >
+                <Icon name="delete_forever" size={16} />
+                <span>Delete My Account</span>
+              </button>
+            </>
+          )}
         </div>
       </section>
 

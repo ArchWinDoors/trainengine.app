@@ -92,13 +92,17 @@ export function TrainerBrandingPage() {
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [aboutTitle, setAboutTitle] = useState("");
   const [aboutBody, setAboutBody] = useState("");
+  const [aboutPhotoUrl, setAboutPhotoUrl] = useState<string | null>(null);
+  const [aboutSignatureUrl, setAboutSignatureUrl] = useState<string | null>(null);
   const [services, setServices] = useState<TrainerLandingService[]>(DEFAULT_SERVICES);
   const [featureBlocks, setFeatureBlocks] = useState<TrainerLandingFeatureBlockId[]>([]);
   const [showMobileAppBadges, setShowMobileAppBadges] = useState(false);
 
   const [newDomain, setNewDomain] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [uploadingSlot, setUploadingSlot] = useState<"logo" | "logo-light" | "icon" | "icon-light" | "hero" | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<
+    "logo" | "logo-light" | "icon" | "icon-light" | "hero" | "about-photo" | "about-signature" | null
+  >(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
 
   const { data } = useQuery({
@@ -134,6 +138,8 @@ export function TrainerBrandingPage() {
     setYoutubeUrl(lc.youtubeUrl ?? "");
     setAboutTitle(lc.aboutTitle ?? "");
     setAboutBody(lc.aboutBody ?? "");
+    setAboutPhotoUrl(lc.aboutPhotoUrl ?? null);
+    setAboutSignatureUrl(lc.aboutSignatureUrl ?? null);
     setServices(lc.services && lc.services.length > 0 ? lc.services : DEFAULT_SERVICES);
     setFeatureBlocks(lc.featureBlocks ?? []);
     setShowMobileAppBadges(Boolean(lc.showMobileAppBadges));
@@ -159,6 +165,8 @@ export function TrainerBrandingPage() {
       youtubeUrl: youtubeUrl.trim() || undefined,
       aboutTitle: aboutTitle.trim() || undefined,
       aboutBody: aboutBody.trim() || undefined,
+      aboutPhotoUrl: aboutPhotoUrl?.trim() || undefined,
+      aboutSignatureUrl: aboutSignatureUrl?.trim() || undefined,
       services: services
         .map((s) => ({
           badge: s.badge?.trim() || undefined,
@@ -210,7 +218,7 @@ export function TrainerBrandingPage() {
   });
 
   async function handleAssetUpload(
-    slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero",
+    slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero" | "about-photo" | "about-signature",
     e: React.ChangeEvent<HTMLInputElement>
   ) {
     const file = e.target.files?.[0];
@@ -231,6 +239,8 @@ export function TrainerBrandingPage() {
         iconUrl?: string | null;
         iconLightUrl?: string | null;
         heroBannerUrl?: string | null;
+        aboutPhotoUrl?: string | null;
+        aboutSignatureUrl?: string | null;
         derivedTokens?: ReturnType<typeof deriveBrandTokens>;
         error?: string;
       };
@@ -240,6 +250,12 @@ export function TrainerBrandingPage() {
       setIconUrl(json.iconUrl ?? null);
       setIconLightUrl(json.iconLightUrl ?? null);
       setHeroBannerUrl(json.heroBannerUrl ?? null);
+      if (slot === "about-photo" && json.aboutPhotoUrl !== undefined) {
+        setAboutPhotoUrl(json.aboutPhotoUrl ?? null);
+      }
+      if (slot === "about-signature" && json.aboutSignatureUrl !== undefined) {
+        setAboutSignatureUrl(json.aboutSignatureUrl ?? null);
+      }
       if (json.derivedTokens) {
         applyBrandTokens(json.derivedTokens, brandName, json.logoUrl ?? null, {
           logoLightUrl: json.logoLightUrl ?? null,
@@ -255,6 +271,8 @@ export function TrainerBrandingPage() {
         icon: "Dark-theme square icon uploaded!",
         "icon-light": "Light-theme square icon uploaded!",
         hero: "Landing page hero banner uploaded!",
+        "about-photo": "Trainer profile picture uploaded!",
+        "about-signature": "Trainer signature image uploaded!",
       };
       setStatusMsg(labels[slot]);
     } catch (err) {
@@ -265,7 +283,9 @@ export function TrainerBrandingPage() {
     }
   }
 
-  async function handleRemoveAsset(slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero") {
+  async function handleRemoveAsset(
+    slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero" | "about-photo" | "about-signature"
+  ) {
     setUploadErr(null);
     const res = await apiFetch<{
       branding: {
@@ -274,6 +294,7 @@ export function TrainerBrandingPage() {
         icon_url: string | null;
         icon_light_url: string | null;
         hero_banner_url: string | null;
+        landing_config?: TrainerLandingConfig | null;
       };
       derivedTokens: ReturnType<typeof deriveBrandTokens>;
     }>(`/api/trainer/branding/logo?slot=${slot}`, { method: "DELETE" });
@@ -282,6 +303,8 @@ export function TrainerBrandingPage() {
     setIconUrl(res.branding.icon_url);
     setIconLightUrl(res.branding.icon_light_url);
     setHeroBannerUrl(res.branding.hero_banner_url);
+    if (slot === "about-photo") setAboutPhotoUrl(null);
+    if (slot === "about-signature") setAboutSignatureUrl(null);
     applyBrandTokens(res.derivedTokens, brandName, res.branding.logo_url, {
       logoLightUrl: res.branding.logo_light_url,
       iconUrl: res.branding.icon_url,
@@ -839,6 +862,91 @@ export function TrainerBrandingPage() {
                     />
                   </label>
 
+                  {/* About / Bio Profile Picture & Signature Image Uploads */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
+                      <div className="w-14 h-14 rounded-2xl bg-surface-card border border-outline-subtle overflow-hidden flex items-center justify-center shrink-0">
+                        {aboutPhotoUrl ? (
+                          <img
+                            src={aboutPhotoUrl}
+                            alt="Trainer portrait"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Icon name="person" size={24} className="text-on-surface-muted" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                        <div className="text-xs font-semibold text-on-surface truncate">
+                          Trainer Profile Picture
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <label className="h-7 px-3 rounded-full bg-surface-card border border-outline text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                            <Icon name="upload" size={13} />
+                            <span>{uploadingSlot === "about-photo" ? "…" : "Upload Photo"}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              onChange={(e) => void handleAssetUpload("about-photo", e)}
+                              disabled={uploadingSlot !== null}
+                              className="sr-only"
+                            />
+                          </label>
+                          {aboutPhotoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveAsset("about-photo")}
+                              className="h-7 px-2.5 rounded-full bg-destructive-tint text-destructive text-[11px] font-semibold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
+                      <div className="w-20 h-14 rounded-xl bg-surface-card border border-outline-subtle overflow-hidden flex items-center justify-center p-1.5 shrink-0">
+                        {aboutSignatureUrl ? (
+                          <img
+                            src={aboutSignatureUrl}
+                            alt="Trainer signature"
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        ) : (
+                          <Icon name="draw" size={22} className="text-on-surface-muted" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                        <div className="text-xs font-semibold text-on-surface truncate">
+                          Signature Image (Optional)
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <label className="h-7 px-3 rounded-full bg-surface-card border border-outline text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                            <Icon name="upload" size={13} />
+                            <span>{uploadingSlot === "about-signature" ? "…" : "Upload Signature"}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                              onChange={(e) => void handleAssetUpload("about-signature", e)}
+                              disabled={uploadingSlot !== null}
+                              className="sr-only"
+                            />
+                          </label>
+                          {aboutSignatureUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveAsset("about-signature")}
+                              className="h-7 px-2.5 rounded-full bg-destructive-tint text-destructive text-[11px] font-semibold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="flex flex-col gap-1">
                       <span className="text-xs text-on-surface-secondary">Instagram URL (optional)</span>
@@ -972,7 +1080,21 @@ export function TrainerBrandingPage() {
                               <Icon name={enabled ? "check" : block.icon} size={16} />
                             </div>
                             <div className="min-w-0">
-                              <div className="text-xs font-semibold truncate">{block.title}</div>
+                              <div className="text-xs font-semibold truncate">
+                                {block.title.includes("↔") ? (
+                                  <>
+                                    {block.title.split("↔")[0]}
+                                    <Icon
+                                      name="sync"
+                                      size={13}
+                                      className="inline-block align-[-2px] text-primary mx-0.5"
+                                    />
+                                    {block.title.split("↔")[1]}
+                                  </>
+                                ) : (
+                                  block.title
+                                )}
+                              </div>
                               <div className="text-[11px] text-on-surface-muted line-clamp-2 leading-snug mt-0.5">
                                 {block.clientDescription}
                               </div>

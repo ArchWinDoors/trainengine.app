@@ -1828,7 +1828,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  // Upload custom studio artwork: slot = 'logo', 'logo-light', 'icon', 'icon-light', or 'hero'
+  // Upload custom studio artwork: slot = 'logo', 'logo-light', 'icon', 'icon-light', 'hero', 'about-photo', or 'about-signature'
   app.post<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const rawSlot = (req.query.slot || "logo").toLowerCase();
@@ -1841,7 +1841,11 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             ? "logo-light"
             : rawSlot === "hero"
               ? "hero"
-              : "logo";
+              : rawSlot === "about-photo"
+                ? "about-photo"
+                : rawSlot === "about-signature"
+                  ? "about-signature"
+                  : "logo";
 
     const file = await req.file();
     if (!file) {
@@ -1880,12 +1884,17 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ? `UPDATE trainer_branding SET logo_light_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
               : slot === "hero"
                 ? `UPDATE trainer_branding SET hero_banner_url = $2, updated_at = now() WHERE trainer_id = $1 RETURNING *`
-                : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+                : slot === "about-photo"
+                  ? `UPDATE trainer_branding SET landing_config = jsonb_set(COALESCE(landing_config, '{}'::jsonb), '{aboutPhotoUrl}', to_jsonb($2::text), true), updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                  : slot === "about-signature"
+                    ? `UPDATE trainer_branding SET landing_config = jsonb_set(COALESCE(landing_config, '{}'::jsonb), '{aboutSignatureUrl}', to_jsonb($2::text), true), updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                    : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
       const res = await db.query(sql, [trainerId, mediaUrl]);
       return res.rows[0];
     });
 
     invalidateTenantCache(trainerId);
+    const lc = (updated.landing_config ?? {}) as Record<string, unknown>;
     return reply.code(201).send({
       slot,
       url: mediaUrl,
@@ -1894,6 +1903,8 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       iconUrl: updated.icon_url,
       iconLightUrl: updated.icon_light_url,
       heroBannerUrl: updated.hero_banner_url,
+      aboutPhotoUrl: typeof lc.aboutPhotoUrl === "string" ? lc.aboutPhotoUrl : null,
+      aboutSignatureUrl: typeof lc.aboutSignatureUrl === "string" ? lc.aboutSignatureUrl : null,
       branding: updated,
       derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
     });
@@ -1911,7 +1922,11 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
             ? "logo-light"
             : rawSlot === "hero"
               ? "hero"
-              : "logo";
+              : rawSlot === "about-photo"
+                ? "about-photo"
+                : rawSlot === "about-signature"
+                  ? "about-signature"
+                  : "logo";
     const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const sql =
         slot === "icon"
@@ -1922,7 +1937,11 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
               ? `UPDATE trainer_branding SET logo_light_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
               : slot === "hero"
                 ? `UPDATE trainer_branding SET hero_banner_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`
-                : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+                : slot === "about-photo"
+                  ? `UPDATE trainer_branding SET landing_config = COALESCE(landing_config, '{}'::jsonb) - 'aboutPhotoUrl', updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                  : slot === "about-signature"
+                    ? `UPDATE trainer_branding SET landing_config = COALESCE(landing_config, '{}'::jsonb) - 'aboutSignatureUrl', updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                    : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
       const res = await db.query(sql, [trainerId]);
       return res.rows[0];
     });

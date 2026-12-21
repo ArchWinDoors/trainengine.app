@@ -328,7 +328,21 @@ export function TrainerLandingPage() {
                             {feat.statusTag ?? feat.badge}
                           </span>
                         </div>
-                        <h3 className="text-base font-bold tracking-tight">{feat.title}</h3>
+                        <h3 className="text-base font-bold tracking-tight">
+                          {feat.title.includes("↔") ? (
+                            <>
+                              {feat.title.split("↔")[0]}
+                              <Icon
+                                name="sync"
+                                size={17}
+                                className="inline-block align-[-3px] text-primary mx-1"
+                              />
+                              {feat.title.split("↔")[1]}
+                            </>
+                          ) : (
+                            feat.title
+                          )}
+                        </h3>
                         <p className="text-sm text-on-surface-secondary leading-relaxed">
                           {feat.clientDescription}
                         </p>
@@ -370,20 +384,45 @@ export function TrainerLandingPage() {
         )}
 
         {/* About & Contact Section */}
-        {(landing.aboutBody || landing.contactEmail || instagramHref || youtubeHref) && (
-          <section id="about" className="border-t border-outline-subtle bg-[#151517]">
+        {(landing.aboutBody ||
+          landing.aboutPhotoUrl ||
+          landing.aboutSignatureUrl ||
+          landing.contactEmail ||
+          instagramHref ||
+          youtubeHref) && (
+          <section id="about" className="border-t border-outline-subtle bg-surface-card/60">
             <div className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-7 flex flex-col gap-3">
-                <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-                  About
-                </span>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                  {landing.aboutTitle || `Coach with ${brandName}`}
-                </h2>
+              <div className="lg:col-span-7 flex flex-col gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  {landing.aboutPhotoUrl && (
+                    <img
+                      src={landing.aboutPhotoUrl}
+                      alt={landing.aboutTitle || brandName}
+                      className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl object-cover border border-outline-subtle shadow-md shrink-0"
+                    />
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold uppercase tracking-widest text-primary">
+                      About
+                    </span>
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                      {landing.aboutTitle || `Coach with ${brandName}`}
+                    </h2>
+                  </div>
+                </div>
                 {landing.aboutBody && (
                   <p className="text-[15px] text-on-surface-secondary leading-relaxed whitespace-pre-line">
                     {landing.aboutBody}
                   </p>
+                )}
+                {landing.aboutSignatureUrl && (
+                  <div className="pt-2">
+                    <img
+                      src={landing.aboutSignatureUrl}
+                      alt={`${brandName} signature`}
+                      className="max-h-16 w-auto max-w-[240px] object-contain object-left"
+                    />
+                  </div>
                 )}
               </div>
 

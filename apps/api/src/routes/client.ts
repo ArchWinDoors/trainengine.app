@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { deriveBrandTokens, HexColorSchema } from "@trainengine/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { isProtectedDemoEmail } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { estimateMealWithGemini, isGeminiConfigured } from "../lib/gemini.js";
@@ -1810,8 +1811,24 @@ export async function registerClientRoutes(app: FastifyInstance) {
     }
   );
 
+  // Lightweight per-user sliding-window rate limit for Gemini AI meal estimation (protects paid API credits)
+  const aiMealHitsByUser = new Map<string, number[]>();
+  const AI_MEAL_WINDOW_MS = 60 * 60 * 1000;
+  const AI_MEAL_MAX_PER_HOUR = 15;
+
   // AI Meal Estimator (text description and/or meal photo via Gemini Flash)
   app.post("/api/client/nutrition/ai-estimate", clientOnly, async (req, reply) => {
+    const uid = req.authUser!.id;
+    const nowMs = Date.now();
+    const recent = (aiMealHitsByUser.get(uid) ?? []).filter((ts) => nowMs - ts < AI_MEAL_WINDOW_MS);
+    if (recent.length >= AI_MEAL_MAX_PER_HOUR) {
+      return reply.code(429).send({
+        error: "You've reached the hourly limit for AI meal estimates. Please try again shortly or log manually.",
+      });
+    }
+    recent.push(nowMs);
+    aiMealHitsByUser.set(uid, recent);
+
     const parsed = z
       .object({
         description: z.string().trim().max(1000).optional(),
@@ -3304,6 +3321,12 @@ export async function registerClientRoutes(app: FastifyInstance) {
   // 8. SELF-SERVICE CLIENT ACCOUNT DELETION (App Store Guideline 5.1.1(v))
   // ============================================================
   app.delete("/api/client/account", clientOnly, async (req, reply) => {
+    if (isProtectedDemoEmail(req.authUser!.email)) {
+      return reply.code(403).send({
+        error: "Self-service account deletion is disabled for this shared demo account.",
+      });
+    }
+
     const parsed = z.object({ confirm: z.literal("DELETE") }).safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Please confirm deletion by typing "DELETE".' });

@@ -224,7 +224,21 @@ export function LandingPage() {
                     </span>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <h3 className="text-base font-bold tracking-tight">{feat.title}</h3>
+                    <h3 className="text-base font-bold tracking-tight">
+                      {feat.title.includes("↔") ? (
+                        <>
+                          {feat.title.split("↔")[0]}
+                          <Icon
+                            name="sync"
+                            size={17}
+                            className="inline-block align-[-3px] text-primary mx-1"
+                          />
+                          {feat.title.split("↔")[1]}
+                        </>
+                      ) : (
+                        feat.title
+                      )}
+                    </h3>
                     <p className="text-sm text-on-surface-secondary leading-relaxed">
                       {feat.description}
                     </p>
