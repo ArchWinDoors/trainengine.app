@@ -90,6 +90,7 @@ export function TrainerBrandingPage() {
   const [contactEmail, setContactEmail] = useState("");
   const [instagramUrl, setInstagramUrl] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [aboutEyebrow, setAboutEyebrow] = useState("");
   const [aboutTitle, setAboutTitle] = useState("");
   const [aboutBody, setAboutBody] = useState("");
   const [aboutPhotoUrl, setAboutPhotoUrl] = useState<string | null>(null);
@@ -136,6 +137,7 @@ export function TrainerBrandingPage() {
     setContactEmail(lc.contactEmail ?? b.support_email ?? "");
     setInstagramUrl(lc.instagramUrl ?? "");
     setYoutubeUrl(lc.youtubeUrl ?? "");
+    setAboutEyebrow(lc.aboutEyebrow ?? "");
     setAboutTitle(lc.aboutTitle ?? "");
     setAboutBody(lc.aboutBody ?? "");
     setAboutPhotoUrl(lc.aboutPhotoUrl ?? null);
@@ -163,6 +165,7 @@ export function TrainerBrandingPage() {
       contactEmail: contactEmail.trim() || undefined,
       instagramUrl: instagramUrl.trim() || undefined,
       youtubeUrl: youtubeUrl.trim() || undefined,
+      aboutEyebrow: aboutEyebrow.trim() || undefined,
       aboutTitle: aboutTitle.trim() || undefined,
       aboutBody: aboutBody.trim() || undefined,
       aboutPhotoUrl: aboutPhotoUrl?.trim() || undefined,
@@ -829,13 +832,22 @@ export function TrainerBrandingPage() {
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs text-on-surface-secondary">About Label (Eyebrow)</span>
+                      <input
+                        value={aboutEyebrow}
+                        onChange={(e) => setAboutEyebrow(e.target.value)}
+                        placeholder="About"
+                        className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
+                      />
+                    </label>
                     <label className="flex flex-col gap-1">
                       <span className="text-xs text-on-surface-secondary">About Section Heading</span>
                       <input
                         value={aboutTitle}
                         onChange={(e) => setAboutTitle(e.target.value)}
-                        placeholder="Meet Your Coach"
+                        placeholder="Meet Your Trainer"
                         className="h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
                       />
                     </label>
@@ -870,7 +882,7 @@ export function TrainerBrandingPage() {
                           <img
                             src={aboutPhotoUrl}
                             alt="Trainer portrait"
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover object-top"
                           />
                         ) : (
                           <Icon name="person" size={24} className="text-on-surface-muted" />

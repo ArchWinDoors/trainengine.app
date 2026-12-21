@@ -100,6 +100,7 @@ export interface TrainerLandingConfig {
   tagline?: string;
   headline?: string;
   subheadline?: string;
+  aboutEyebrow?: string;
   aboutTitle?: string;
   aboutBody?: string;
   aboutPhotoUrl?: string;
@@ -241,6 +242,7 @@ export const TrainerLandingConfigSchema = z.object({
   tagline: z.string().trim().max(120).optional(),
   headline: z.string().trim().max(160).optional(),
   subheadline: z.string().trim().max(500).optional(),
+  aboutEyebrow: z.string().trim().max(60).optional(),
   aboutTitle: z.string().trim().max(120).optional(),
   aboutBody: z.string().trim().max(2000).optional(),
   aboutPhotoUrl: z.string().trim().max(500).optional(),

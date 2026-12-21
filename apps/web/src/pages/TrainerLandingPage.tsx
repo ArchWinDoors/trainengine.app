@@ -158,12 +158,12 @@ export function TrainerLandingPage() {
           </Link>
 
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            {landing.aboutBody && (
+            {(landing.aboutBody || landing.aboutPhotoUrl) && (
               <a
                 href="#about"
                 className="hidden sm:inline text-sm font-medium text-on-surface-secondary hover:text-on-surface"
               >
-                About
+                {landing.aboutEyebrow || "About"}
               </a>
             )}
             <a
@@ -391,55 +391,65 @@ export function TrainerLandingPage() {
           instagramHref ||
           youtubeHref) && (
           <section id="about" className="border-t border-outline-subtle bg-surface-card/60">
-            <div className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-7 flex flex-col gap-4">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+              <div className="lg:col-span-7 flex flex-col gap-5">
+                <div className="flow-root">
                   {landing.aboutPhotoUrl && (
                     <img
                       src={landing.aboutPhotoUrl}
                       alt={landing.aboutTitle || brandName}
-                      className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl object-cover border border-outline-subtle shadow-md shrink-0"
+                      className="w-36 h-44 sm:w-44 sm:h-52 sm:float-left sm:mr-6 mb-4 sm:mb-3 rounded-2xl object-cover object-top border border-outline-subtle shadow-lg"
                     />
                   )}
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-                      About
-                    </span>
-                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                      {landing.aboutTitle || `Coach with ${brandName}`}
-                    </h2>
-                  </div>
+                  <span className="block text-xs font-semibold uppercase tracking-widest text-primary">
+                    {landing.aboutEyebrow || "About"}
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1 mb-3">
+                    {landing.aboutTitle || `Train with ${brandName}`}
+                  </h2>
+                  {landing.aboutBody && (
+                    <p className="text-[15px] text-on-surface-secondary leading-relaxed whitespace-pre-line">
+                      {landing.aboutBody}
+                    </p>
+                  )}
                 </div>
-                {landing.aboutBody && (
-                  <p className="text-[15px] text-on-surface-secondary leading-relaxed whitespace-pre-line">
-                    {landing.aboutBody}
-                  </p>
-                )}
+
                 {landing.aboutSignatureUrl && (
-                  <div className="pt-2">
+                  <div className="pt-3 border-t border-outline-subtle/70">
                     <img
                       src={landing.aboutSignatureUrl}
                       alt={`${brandName} signature`}
-                      className="max-h-16 w-auto max-w-[240px] object-contain object-left"
+                      className="max-h-20 w-auto max-w-[260px] object-contain object-left"
                     />
                   </div>
                 )}
               </div>
 
-              <div className="lg:col-span-5 bg-surface-card border border-outline-subtle rounded-[24px] p-6 flex flex-col gap-4">
-                <h3 className="text-base font-bold">Get in Touch</h3>
-                <p className="text-sm text-on-surface-secondary">
-                  Already a client? Sign in to access your workouts, habits, and check-ins. Looking to
-                  start training? Reach out below.
-                </p>
+              <div className="lg:col-span-5 bg-surface-card border border-outline-subtle rounded-[24px] p-6 sm:p-7 shadow-lg flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-widest text-primary">
+                    Start Training
+                  </span>
+                  <h3 className="text-lg font-bold tracking-tight">Get in Touch</h3>
+                  <p className="text-sm text-on-surface-secondary leading-relaxed">
+                    Already a client? Sign in to access your workouts, habits, and check-ins. Looking to
+                    start training? Reach out below.
+                  </p>
+                </div>
 
                 <div className="flex flex-col gap-2.5">
+                  {landing.location && (
+                    <div className="h-11 px-4 rounded-xl bg-surface-card-elevated/70 border border-outline-subtle text-sm text-on-surface-secondary flex items-center gap-2.5">
+                      <Icon name="location_on" size={18} className="text-primary shrink-0" />
+                      <span className="truncate">{landing.location}</span>
+                    </div>
+                  )}
                   {landing.contactEmail && (
                     <a
                       href={`mailto:${landing.contactEmail}`}
                       className="h-11 px-4 rounded-xl bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm flex items-center gap-2.5 transition-colors"
                     >
-                      <Icon name="mail" size={18} className="text-primary" />
+                      <Icon name="mail" size={18} className="text-primary shrink-0" />
                       <span className="truncate">{landing.contactEmail}</span>
                     </a>
                   )}
@@ -450,7 +460,7 @@ export function TrainerLandingPage() {
                       rel="noreferrer"
                       className="h-11 px-4 rounded-xl bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm flex items-center gap-2.5 transition-colors"
                     >
-                      <Icon name="photo_camera" size={18} className="text-primary" />
+                      <Icon name="photo_camera" size={18} className="text-primary shrink-0" />
                       <span>Instagram</span>
                     </a>
                   )}
@@ -461,7 +471,7 @@ export function TrainerLandingPage() {
                       rel="noreferrer"
                       className="h-11 px-4 rounded-xl bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm flex items-center gap-2.5 transition-colors"
                     >
-                      <Icon name="smart_display" size={18} className="text-primary" />
+                      <Icon name="smart_display" size={18} className="text-primary shrink-0" />
                       <span>YouTube</span>
                     </a>
                   )}
@@ -469,7 +479,7 @@ export function TrainerLandingPage() {
 
                 <Link
                   to={primaryHref}
-                  className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold flex items-center justify-center gap-1.5 mt-1"
+                  className="h-11 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold flex items-center justify-center gap-1.5 mt-1 transition-colors"
                 >
                   <span>{ctaLabel}</span>
                   <Icon name="arrow_forward" size={16} />
