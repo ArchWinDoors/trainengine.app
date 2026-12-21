@@ -1,3 +1,4 @@
+import { TRAINER_LANDING_FEATURE_BLOCKS } from "@trainengine/shared";
 import React from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
@@ -29,6 +30,18 @@ export function LandingPage() {
           </a>
 
           <nav aria-label="Site navigation" className="hidden md:flex items-center gap-6">
+            <a
+              href="#features"
+              className="text-[15px] font-semibold text-on-surface-secondary hover:text-on-surface transition-colors"
+            >
+              Features
+            </a>
+            <a
+              href="#apps"
+              className="text-[15px] font-semibold text-on-surface-secondary hover:text-on-surface transition-colors"
+            >
+              Mobile Apps
+            </a>
             <a
               href="#platform"
               className="text-[15px] font-semibold text-on-surface-secondary hover:text-on-surface transition-colors"
@@ -69,7 +82,7 @@ export function LandingPage() {
           <div className="lg:col-span-7 flex flex-col gap-5">
             <span className="inline-flex items-center self-start gap-1.5 px-3 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-medium">
               <Icon name="bolt" size={16} filled />
-              White-Label Coaching SaaS
+              White-Label Coaching SaaS · Web, iOS &amp; Android
             </span>
 
             <h1 className="text-4xl lg:text-5xl font-bold tracking-tight text-on-surface leading-[1.1] text-balance">
@@ -77,9 +90,9 @@ export function LandingPage() {
             </h1>
 
             <p className="text-[15px] lg:text-base text-on-surface-secondary max-w-prose leading-relaxed text-pretty">
-              Give every client a custom-branded workout, habit, and nutrition app on your own
-              domain—while you build workout plans, attach YouTube technique cues, and review check-ins
-              from one calm console.
+              Give every client a custom-branded workout, nutrition, habit, and health-sync app on
+              your own domain—complete with touch-signed onboarding waivers, AI-assisted workout
+              plans, barcode &amp; photo nutrition logging, and real-time trainer feedback.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -90,26 +103,30 @@ export function LandingPage() {
                 <span>Get Started</span>
                 <Icon name="arrow_forward" size={18} />
               </Link>
-              <Link
-                to="/login"
+              <a
+                href="#features"
                 className="inline-flex items-center justify-center gap-2 h-[52px] px-6 rounded-full bg-surface-card hover:bg-surface-card-elevated text-on-surface border border-outline-subtle text-[15px] font-semibold transition-colors"
               >
-                <span>Admin Sign In</span>
-              </Link>
+                <span>Explore Features</span>
+              </a>
             </div>
 
-            <div className="grid grid-cols-3 gap-4 pt-5 border-t border-outline-subtle max-w-lg">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-5 border-t border-outline-subtle max-w-2xl">
               <div className="flex flex-col gap-1">
-                <span className="text-lg font-semibold text-on-surface tabular-nums">48+</span>
-                <span className="text-sm text-on-surface-secondary">Anatomical loops</span>
+                <span className="text-lg font-semibold text-on-surface tabular-nums">250+</span>
+                <span className="text-xs text-on-surface-secondary">Exercises &amp; Demos</span>
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-lg font-semibold text-on-surface tabular-nums">1,000+</span>
+                <span className="text-xs text-on-surface-secondary">Curated Foods + AI</span>
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-lg font-semibold text-primary">iOS &amp; Android</span>
+                <span className="text-xs text-on-surface-secondary">Native Health Sync</span>
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-lg font-semibold text-on-surface">Custom SSL</span>
-                <span className="text-sm text-on-surface-secondary">Your domain</span>
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-lg font-semibold text-primary tabular-nums">92%</span>
-                <span className="text-sm text-on-surface-secondary">Avg adherence</span>
+                <span className="text-xs text-on-surface-secondary">Your own domain</span>
               </div>
             </div>
           </div>
@@ -151,17 +168,159 @@ export function LandingPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-1">
-                  <span className="text-xs font-medium text-on-surface-secondary">Client Streak</span>
-                  <span className="text-lg font-semibold tabular-nums">88 Days</span>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">AI Plan</span>
+                  <span className="text-sm font-semibold text-primary">Ready</span>
                 </div>
-                <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3.5 flex flex-col gap-1">
-                  <span className="text-xs font-medium text-on-surface-secondary">Last Check-In</span>
-                  <span className="text-lg font-semibold text-primary tabular-nums">Energy 4/5</span>
+                <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">Health Sync</span>
+                  <span className="text-sm font-semibold tabular-nums">9,420 steps</span>
+                </div>
+                <div className="bg-surface-card-elevated border border-outline-subtle rounded-2xl p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-medium text-on-surface-secondary">Macros</span>
+                  <span className="text-sm font-semibold tabular-nums">152g P</span>
                 </div>
               </div>
             </article>
+          </div>
+        </section>
+
+        {/* Core Coaching & Client Features Grid */}
+        <section
+          id="features"
+          aria-labelledby="features-heading"
+          className="border-t border-outline-subtle bg-surface-card"
+        >
+          <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-14 lg:py-20 flex flex-col gap-8">
+            <div className="flex flex-col gap-2 max-w-2xl">
+              <span className="text-xs font-semibold uppercase tracking-widest text-primary">
+                Everything Modern Coaches Need
+              </span>
+              <h2 id="features-heading" className="text-2xl sm:text-3xl font-bold tracking-tight">
+                From first inquiry to daily progress — automated
+              </h2>
+              <p className="text-[15px] text-on-surface-secondary leading-relaxed">
+                Every workflow is built to save coaches hours each week while making logging
+                effortless for clients.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {TRAINER_LANDING_FEATURE_BLOCKS.map((feat) => (
+                <article
+                  key={feat.id}
+                  className="bg-surface-card-elevated border border-outline-subtle rounded-[20px] p-6 flex flex-col gap-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border flex items-center justify-center text-primary">
+                      <Icon name={feat.icon} size={20} />
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-card border border-outline-subtle text-[11px] font-semibold text-on-surface-secondary">
+                      {feat.statusTag ?? feat.badge}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <h3 className="text-base font-bold tracking-tight">{feat.title}</h3>
+                    <p className="text-sm text-on-surface-secondary leading-relaxed">
+                      {feat.description}
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Native iOS & Android App Builds + Reciprocal Health Sync */}
+        <section
+          id="apps"
+          aria-labelledby="apps-heading"
+          className="border-t border-outline-subtle"
+        >
+          <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-6 flex flex-col gap-4">
+              <span className="inline-flex items-center self-start gap-1.5 px-3 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold">
+                <Icon name="smartphone" size={15} />
+                Native Mobile Apps · Rolling Out Now
+              </span>
+              <h2 id="apps-heading" className="text-2xl sm:text-3xl font-bold tracking-tight">
+                Native iOS &amp; Android apps with two-way Health Sync
+              </h2>
+              <p className="text-[15px] text-on-surface-secondary leading-relaxed">
+                Clients can train instantly in their browser or install the native TrainEngine
+                mobile companion app—automatically discovering your branded studio by email and
+                syncing natively with Apple Health and Samsung Health / Health Connect.
+              </p>
+              <ul className="space-y-2 text-sm text-on-surface-secondary pt-1">
+                <li className="flex items-start gap-2">
+                  <Icon name="check_circle" size={18} className="text-primary shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-on-surface">Apple Health &amp; Samsung Health Sync:</strong>{" "}
+                    Pull daily steps, body weight, body fat, and workouts automatically.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Icon name="check_circle" size={18} className="text-primary shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-on-surface">Reciprocal Watch Sync (Upcoming):</strong>{" "}
+                    Sync strength &amp; cardio sessions logged on Apple Watch or Galaxy Watch back
+                    into TrainEngine and vice versa.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Icon name="check_circle" size={18} className="text-primary shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-on-surface">Camera Barcode &amp; AI Meal Scan:</strong>{" "}
+                    Native camera access for instant barcode lookup and meal photo macro estimation.
+                  </span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="bg-surface-card border border-outline-subtle rounded-[22px] p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-11 h-11 rounded-2xl bg-primary-tint text-primary flex items-center justify-center">
+                    <Icon name="phone_iphone" size={24} />
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-warning/15 border border-warning/35 text-warning text-[11px] font-semibold">
+                    App Store Review
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold">iOS App + Apple Health</h3>
+                  <p className="text-xs text-on-surface-secondary leading-relaxed">
+                    Native HealthKit permissions, Face ID / Apple Sign-In, haptics, and Studio
+                    Discovery for iPhone.
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono text-on-surface-muted">
+                  iOS 16+ · HealthKit · PWA Ready Today
+                </span>
+              </div>
+
+              <div className="bg-surface-card border border-outline-subtle rounded-[22px] p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-11 h-11 rounded-2xl bg-primary-tint text-primary flex items-center justify-center">
+                    <Icon name="android" size={24} />
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold">
+                    Google Play Testing
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold">Android + Health Connect</h3>
+                  <p className="text-xs text-on-surface-secondary leading-relaxed">
+                    Seamless Samsung Health &amp; Google Health Connect sync, Google Sign-In, and
+                    native barcode camera scanning.
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono text-on-surface-muted">
+                  Android 10+ · Health Connect · PWA Ready Today
+                </span>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -190,12 +349,13 @@ export function LandingPage() {
                   </div>
                   <h3 className="text-lg font-semibold">Distraction-Free Client App</h3>
                   <p className="text-sm text-on-surface-secondary leading-relaxed">
-                    Dark-first gym set logger with rest timers, RIR tracking, daily habits, macro
-                    donuts, and Vault coaching guides—branded with your logo and accent color.
+                    Dark-first gym set logger with rest timers, RIR tracking, muscle heat maps,
+                    barcode &amp; AI nutrition logging, daily habits, and Health Sync—branded with
+                    your logo and accent color.
                   </p>
                 </div>
                 <span className="font-mono text-xs text-primary">
-                  Mobile App · Exercise logging
+                  Mobile App · Workouts · Nutrition · Habits · Health Sync
                 </span>
               </article>
 
@@ -204,14 +364,15 @@ export function LandingPage() {
                   <div className="w-10 h-10 rounded-xl bg-primary-tint flex items-center justify-center text-primary">
                     <Icon name="dashboard_customize" size={20} />
                   </div>
-                  <h3 className="text-lg font-semibold">Trainer Console &amp; Plan Builder</h3>
+                  <h3 className="text-lg font-semibold">Trainer Console &amp; AI Plan Builder</h3>
                   <p className="text-sm text-on-surface-secondary leading-relaxed">
-                    Program multi-section workouts, pair anatomical animations with your own YouTube
-                    technique videos, and triage post-workout check-ins in seconds.
+                    Onboard clients with digital waivers, generate AI Plans from their intake, pair
+                    male &amp; female anatomical demos with your own technique videos, and manage
+                    everyone from Client 360°.
                   </p>
                 </div>
                 <span className="font-mono text-xs text-primary">
-                  Desktop Console · Client 360° &amp; Invite Links
+                  Desktop Console · Onboarding · AI Plan · Client 360°
                 </span>
               </article>
             </div>
@@ -227,11 +388,12 @@ export function LandingPage() {
           <div className="max-w-[1280px] mx-auto px-4 lg:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             <div className="lg:col-span-6 flex flex-col gap-3">
               <h2 id="whitelabel-heading" className="text-2xl font-bold tracking-tight">
-                Your custom domain, live in minutes
+                Your custom domain &amp; studio website, live in minutes
               </h2>
               <p className="text-[15px] text-on-surface-secondary leading-relaxed">
-                Point a single CNAME record to TrainEngine. We automatically provision Nginx routing
-                and Let&apos;s Encrypt SSL so clients log in at your URL, not ours.
+                Point a single CNAME record to TrainEngine. We host your branded light/dark studio
+                landing page, provision SSL automatically, and let clients sign in at your URL, not
+                ours.
               </p>
             </div>
 
@@ -247,8 +409,10 @@ export function LandingPage() {
                 <span className="font-mono text-xs text-primary">→ proxy.trainengine.app</span>
               </div>
               <div className="flex items-center justify-between py-1">
-                <span className="font-mono text-xs text-on-surface">Brand Primary Token</span>
-                <span className="font-mono text-xs text-on-surface-secondary">Athletic Emerald</span>
+                <span className="font-mono text-xs text-on-surface">Hosted Landing Page</span>
+                <span className="font-mono text-xs text-on-surface-secondary">
+                  Dual Light/Dark Logos + Feature Blocks
+                </span>
               </div>
             </div>
           </div>
@@ -288,10 +452,10 @@ export function LandingPage() {
               Admin Login
             </Link>
             <a
-              href="#platform"
+              href="#features"
               className="text-xs font-medium text-on-surface-secondary hover:text-on-surface"
             >
-              Platform
+              Features
             </a>
           </div>
         </div>

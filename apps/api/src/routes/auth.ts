@@ -853,7 +853,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
       await db.query(
         `INSERT INTO oauth_exchange_codes (code, user_id, trainer_id, return_host, expires_at)
-         VALUES ($1, $2, $3, $4, now() + interval '60 seconds')`,
+         VALUES ($1, $2, $3, $4, now() + interval '120 seconds')`,
         [exchangeCode, userId, payload.trainerId, payload.returnHost]
       );
       return { userId, isNewClient, email };
@@ -921,9 +921,15 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
   // Step 3: Trainer custom domain exchanges one-time code for HttpOnly session cookie (or native Bearer deep link)
   app.get<{ Querystring: { code?: string; native?: string } }>("/api/auth/exchange", async (req, reply) => {
+    reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
     const code = req.query.code;
-    if (!code || !req.tenant) {
-      return reply.code(400).send({ error: "Missing exchange code" });
+    if (!req.tenant) {
+      return reply.code(400).send({ error: "Unknown tenant domain" });
+    }
+    if (!code) {
+      if (req.authUser) return reply.redirect("/");
+      const msg = encodeURIComponent("Missing sign-in code. Please try signing in again.");
+      return reply.redirect(`/login?error=${msg}`);
     }
 
     const consumed = await withRlsTx({ role: "auth_system" }, async (db) => {
@@ -941,7 +947,16 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         const msg = encodeURIComponent("Sign-in link expired. Please try again.");
         return reply.redirect(`trainengine://auth/callback?error=${msg}&host=${encodeURIComponent(req.tenant.hostname)}`);
       }
-      return reply.code(400).send({ error: "Invalid or expired exchange code" });
+      // Android PWA / WebAPK handoff often hits /api/auth/exchange twice while sharing cookies:
+      // the first request already created the session cookie, so redirect seamlessly into the app.
+      if (
+        req.authUser &&
+        (req.authUser.role === "platform_admin" || req.authUser.trainerId === req.tenant.trainerId)
+      ) {
+        return reply.redirect("/");
+      }
+      const msg = encodeURIComponent("Your sign-in link expired or was already used. Please sign in again.");
+      return reply.redirect(`/login?error=${msg}`);
     }
 
     const sessionToken = await createSessionForUser(req, reply, {

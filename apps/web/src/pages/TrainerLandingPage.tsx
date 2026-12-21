@@ -1,4 +1,7 @@
-import type { TrainerLandingService } from "@trainengine/shared";
+import {
+  TRAINER_LANDING_FEATURE_BLOCKS,
+  type TrainerLandingService,
+} from "@trainengine/shared";
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
@@ -113,6 +116,9 @@ export function TrainerLandingPage() {
   const secondaryLabel = landing.secondaryCtaLabel || "Book a Consult";
   const services =
     landing.services && landing.services.length > 0 ? landing.services : DEFAULT_SERVICES;
+  const activeFeatureBlocks = TRAINER_LANDING_FEATURE_BLOCKS.filter((b) =>
+    (landing.featureBlocks ?? []).includes(b.id)
+  );
   const instagramHref = safeHref(landing.instagramUrl);
   const youtubeHref = safeHref(landing.youtubeUrl);
 
@@ -289,6 +295,79 @@ export function TrainerLandingPage() {
             ))}
           </div>
         </section>
+
+        {/* Optional App Feature Showcase Blocks */}
+        {(activeFeatureBlocks.length > 0 || landing.showMobileAppBadges) && (
+          <section
+            id="app-features"
+            className="border-t border-outline-subtle bg-surface-card/45"
+          >
+            <div className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 flex flex-col gap-8">
+              {activeFeatureBlocks.length > 0 && (
+                <>
+                  <div className="flex flex-col gap-2 max-w-2xl">
+                    <span className="text-xs font-semibold uppercase tracking-widest text-primary">
+                      Inside Your Client Portal
+                    </span>
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                      Tools built to keep you progressing
+                    </h2>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {activeFeatureBlocks.map((feat) => (
+                      <div
+                        key={feat.id}
+                        className="bg-surface-card border border-outline-subtle rounded-[22px] p-6 flex flex-col gap-3.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="w-10 h-10 rounded-xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center">
+                            <Icon name={feat.icon} size={20} />
+                          </div>
+                          <span className="px-2.5 py-0.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-[11px] font-semibold text-on-surface-secondary">
+                            {feat.statusTag ?? feat.badge}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-bold tracking-tight">{feat.title}</h3>
+                        <p className="text-sm text-on-surface-secondary leading-relaxed">
+                          {feat.clientDescription}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {landing.showMobileAppBadges && (
+                <div className="bg-surface-card border border-outline-subtle rounded-[24px] p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+                  <div className="flex items-start gap-3.5 max-w-xl">
+                    <div className="w-11 h-11 rounded-2xl bg-primary-tint border border-primary-border text-primary flex items-center justify-center shrink-0">
+                      <Icon name="smartphone" size={22} />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold">Train Anywhere — Web, iOS &amp; Android</h3>
+                      <p className="text-sm text-on-surface-secondary mt-1 leading-relaxed">
+                        Access your workouts, nutrition logger, and coaching check-ins straight in
+                        your browser or through the TrainEngine mobile app with Apple Health &amp;
+                        Samsung Health sync.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="h-9 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold inline-flex items-center gap-1.5">
+                      <Icon name="phone_iphone" size={16} className="text-primary" />
+                      <span>iOS · Apple Health</span>
+                    </span>
+                    <span className="h-9 px-3.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-xs font-semibold inline-flex items-center gap-1.5">
+                      <Icon name="android" size={16} className="text-primary" />
+                      <span>Android · Health Connect</span>
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* About & Contact Section */}
         {(landing.aboutBody || landing.contactEmail || instagramHref || youtubeHref) && (

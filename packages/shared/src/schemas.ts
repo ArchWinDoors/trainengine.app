@@ -5,6 +5,91 @@ export type UserRole = "platform_admin" | "trainer" | "client";
 export type HostMode = "platform" | "auth" | "trainer";
 export type WebsiteThemeMode = "dark" | "light" | "system";
 
+export const TRAINER_LANDING_FEATURE_BLOCK_IDS = [
+  "onboarding",
+  "assisted_workouts",
+  "assisted_nutrition",
+  "goals_habits",
+  "client_trainer_feedback",
+  "health_sync",
+] as const;
+
+export type TrainerLandingFeatureBlockId = (typeof TRAINER_LANDING_FEATURE_BLOCK_IDS)[number];
+
+export interface TrainerLandingFeatureBlockMeta {
+  id: TrainerLandingFeatureBlockId;
+  badge: string;
+  title: string;
+  icon: string;
+  description: string;
+  clientDescription: string;
+  statusTag?: string;
+}
+
+export const TRAINER_LANDING_FEATURE_BLOCKS: readonly TrainerLandingFeatureBlockMeta[] = [
+  {
+    id: "onboarding",
+    badge: "Onboarding",
+    title: "New Client Onboarding",
+    icon: "assignment_turned_in",
+    description:
+      "Send branded intake questionnaires, capture injuries and goals, and collect touch-signed digital liability waivers with downloadable PDF copies.",
+    clientDescription:
+      "Start smoothly with a 3-minute mobile intake covering your goals, equipment, injuries, and a digital training agreement signed right on your phone.",
+  },
+  {
+    id: "assisted_workouts",
+    badge: "AI-Assisted",
+    title: "Assisted Workout Plans",
+    icon: "auto_awesome",
+    description:
+      "Turn onboarding responses into tailored multi-session programs grounded in your Exercise Library, paired with male & female anatomical demos.",
+    clientDescription:
+      "Follow structured workouts customized to your schedule, equipment, and injury history — complete with HD anatomical demos, rest timers, and RIR cues.",
+  },
+  {
+    id: "assisted_nutrition",
+    badge: "Nutrition",
+    title: "Assisted Nutrition Logger",
+    icon: "restaurant",
+    description:
+      "Barcode scanning, AI photo & text meal estimation, 1,000+ curated local & global foods, Open Food Facts lookup, saved meals, and daily macro targets.",
+    clientDescription:
+      "Log meals in seconds with barcode scanning, AI photo or text meal estimates, curated local menus, saved favorite meals, and clear daily macro rings.",
+  },
+  {
+    id: "goals_habits",
+    badge: "Consistency",
+    title: "Goals & Habits",
+    icon: "track_changes",
+    description:
+      "Assign starter goal & habit templates in one click and track daily compliance rings, streaks, and non-planned activities.",
+    clientDescription:
+      "Build lasting momentum with daily habit rings, streak calendars, curated goal templates, and quick logging for walks, swims, cycling, and recovery.",
+  },
+  {
+    id: "client_trainer_feedback",
+    badge: "Coaching Loop",
+    title: "Client ↔ Trainer Feedback",
+    icon: "forum",
+    description:
+      "Automated post-workout & weekly check-ins, Needs-Attention triage queue, coach notes, and a unified Client 360° workspace.",
+    clientDescription:
+      "Stay closely connected with quick post-workout check-ins, personalized coach notes on your Home hub, and direct technique cues on every lift.",
+  },
+  {
+    id: "health_sync",
+    badge: "Wearables",
+    title: "Health Sync (Reciprocal)",
+    icon: "monitor_heart",
+    description:
+      "Native Apple Health & Samsung Health / Health Connect integration syncing steps, weigh-ins, and workouts — with reciprocal watch workout sync.",
+    clientDescription:
+      "Automatically sync daily steps, body weight, and active sessions with Apple Health and Samsung Health / Health Connect, plus upcoming two-way watch sync.",
+    statusTag: "iOS & Android",
+  },
+] as const;
+
 export interface TrainerLandingService {
   title: string;
   description: string;
@@ -25,6 +110,8 @@ export interface TrainerLandingConfig {
   instagramUrl?: string;
   youtubeUrl?: string;
   services?: TrainerLandingService[];
+  featureBlocks?: TrainerLandingFeatureBlockId[];
+  showMobileAppBadges?: boolean;
 }
 
 export interface TenantBootstrap {
@@ -162,6 +249,8 @@ export const TrainerLandingConfigSchema = z.object({
   instagramUrl: z.string().trim().max(300).optional(),
   youtubeUrl: z.string().trim().max(300).optional(),
   services: z.array(TrainerLandingServiceSchema).max(6).optional(),
+  featureBlocks: z.array(z.enum(TRAINER_LANDING_FEATURE_BLOCK_IDS)).max(6).optional(),
+  showMobileAppBadges: z.boolean().optional(),
 });
 
 export const UpdateBrandingSchema = z.object({

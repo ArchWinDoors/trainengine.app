@@ -1720,6 +1720,24 @@ describe("TrainEngine Multi-Tenant API & PostgreSQL RLS Isolation", () => {
     });
     assert.equal(nativeExpired.statusCode, 302);
     assert.ok(String(nativeExpired.headers.location).startsWith("trainengine://auth/callback?error="));
+
+    // 5. Web/PWA OAuth exchange redirects cleanly to /login?error=... when unauthenticated,
+    // and seamlessly to / when already signed in (Android PWA WebAPK double-hit)
+    const webExpired = await app.inject({
+      method: "GET",
+      url: "/api/auth/exchange?code=nonexistent",
+      headers: { "x-dev-host": "apex.trainengine.app" },
+    });
+    assert.equal(webExpired.statusCode, 302);
+    assert.ok(String(webExpired.headers.location).startsWith("/login?error="));
+
+    const pwaReplay = await app.inject({
+      method: "GET",
+      url: "/api/auth/exchange?code=already-consumed",
+      headers: { "x-dev-host": "apex.trainengine.app", cookie: trainerCookie },
+    });
+    assert.equal(pwaReplay.statusCode, 302);
+    assert.equal(pwaReplay.headers.location, "/");
   });
 
   it("allows a client to permanently delete their own account (App Store Guideline 5.1.1(v))", async () => {

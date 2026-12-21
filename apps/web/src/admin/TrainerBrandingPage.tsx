@@ -1,6 +1,8 @@
 import {
   deriveBrandTokens,
+  TRAINER_LANDING_FEATURE_BLOCKS,
   type TrainerLandingConfig,
+  type TrainerLandingFeatureBlockId,
   type TrainerLandingService,
   type WebsiteThemeMode,
 } from "@trainengine/shared";
@@ -91,6 +93,8 @@ export function TrainerBrandingPage() {
   const [aboutTitle, setAboutTitle] = useState("");
   const [aboutBody, setAboutBody] = useState("");
   const [services, setServices] = useState<TrainerLandingService[]>(DEFAULT_SERVICES);
+  const [featureBlocks, setFeatureBlocks] = useState<TrainerLandingFeatureBlockId[]>([]);
+  const [showMobileAppBadges, setShowMobileAppBadges] = useState(false);
 
   const [newDomain, setNewDomain] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -131,7 +135,13 @@ export function TrainerBrandingPage() {
     setAboutTitle(lc.aboutTitle ?? "");
     setAboutBody(lc.aboutBody ?? "");
     setServices(lc.services && lc.services.length > 0 ? lc.services : DEFAULT_SERVICES);
+    setFeatureBlocks(lc.featureBlocks ?? []);
+    setShowMobileAppBadges(Boolean(lc.showMobileAppBadges));
   }, [data]);
+
+  function toggleFeatureBlock(id: TrainerLandingFeatureBlockId) {
+    setFeatureBlocks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
 
   const previewTokens = deriveBrandTokens(primaryHex);
 
@@ -156,6 +166,8 @@ export function TrainerBrandingPage() {
           description: s.description.trim(),
         }))
         .filter((s) => s.title && s.description),
+      featureBlocks,
+      showMobileAppBadges,
     };
   }
 
@@ -909,6 +921,82 @@ export function TrainerBrandingPage() {
                         />
                       </div>
                     ))}
+                  </div>
+
+                  {/* Optional App Feature Blocks */}
+                  <div className="flex flex-col gap-2.5 pt-3 border-t border-outline-subtle">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-semibold text-on-surface">
+                          Optional App Feature Blocks ({featureBlocks.length}/
+                          {TRAINER_LANDING_FEATURE_BLOCKS.length} shown)
+                        </span>
+                        <p className="text-[11px] text-on-surface-muted">
+                          Toggle which client portal capabilities to showcase on your studio website.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFeatureBlocks(
+                            featureBlocks.length === TRAINER_LANDING_FEATURE_BLOCKS.length
+                              ? []
+                              : TRAINER_LANDING_FEATURE_BLOCKS.map((b) => b.id)
+                          )
+                        }
+                        className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                      >
+                        {featureBlocks.length === TRAINER_LANDING_FEATURE_BLOCKS.length
+                          ? "Clear All"
+                          : "Enable All"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {TRAINER_LANDING_FEATURE_BLOCKS.map((block) => {
+                        const enabled = featureBlocks.includes(block.id);
+                        return (
+                          <button
+                            key={block.id}
+                            type="button"
+                            onClick={() => toggleFeatureBlock(block.id)}
+                            className={`p-3 rounded-xl border text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
+                              enabled
+                                ? "bg-primary-tint/50 border-primary text-on-surface"
+                                : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                            }`}
+                          >
+                            <div
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                enabled
+                                  ? "bg-primary text-on-primary"
+                                  : "bg-surface-card border border-outline-subtle text-on-surface-muted"
+                              }`}
+                            >
+                              <Icon name={enabled ? "check" : block.icon} size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">{block.title}</div>
+                              <div className="text-[11px] text-on-surface-muted line-clamp-2 leading-snug mt-0.5">
+                                {block.clientDescription}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <label className="flex items-center gap-2.5 pt-1 text-xs text-on-surface-secondary cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showMobileAppBadges}
+                        onChange={(e) => setShowMobileAppBadges(e.target.checked)}
+                        className="w-4 h-4 rounded accent-[var(--brand-primary)]"
+                      />
+                      <span>
+                        Show &ldquo;Train on Web, iOS &amp; Android (Apple Health &amp; Samsung Health)&rdquo; strip
+                      </span>
+                    </label>
                   </div>
                 </div>
               )}

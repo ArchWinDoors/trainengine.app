@@ -1,15 +1,16 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
+import { TrainerWalkthroughTour } from "./TrainerWalkthroughTour";
 
 const ADMIN_NAV = [
-  { to: "/admin", end: true, icon: "dashboard", label: "Overview" },
-  { to: "/admin/clients", icon: "group", label: "Clients" },
-  { to: "/admin/schemas", icon: "assignment", label: "Workout Plans" },
-  { to: "/admin/checkins", icon: "fact_check", label: "Check-Ins" },
-  { to: "/admin/exercises", icon: "fitness_center", label: "Exercise Library" },
-  { to: "/admin/branding", icon: "palette", label: "Brand & Domain" },
+  { to: "/admin", end: true, icon: "dashboard", label: "Overview", tourId: "nav-overview" },
+  { to: "/admin/clients", icon: "group", label: "Clients", tourId: "nav-clients" },
+  { to: "/admin/schemas", icon: "assignment", label: "Workout Plans", tourId: "nav-schemas" },
+  { to: "/admin/checkins", icon: "fact_check", label: "Check-Ins", tourId: "nav-checkins" },
+  { to: "/admin/exercises", icon: "fitness_center", label: "Exercise Library", tourId: "nav-exercises" },
+  { to: "/admin/branding", icon: "palette", label: "Brand & Domain", tourId: "nav-branding" },
 ];
 
 export function AdminLayout() {
@@ -24,6 +25,35 @@ export function AdminLayout() {
     }
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+
+  const tourStorageKey = user?.id ? `te_trainer_tour_done_${user.id}` : "te_trainer_tour_done";
+
+  // Automatically launch the interactive walkthrough once for new trainers
+  useEffect(() => {
+    if (!user || user.role !== "trainer") return;
+    try {
+      if (localStorage.getItem(tourStorageKey) === "1") return;
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => setTourOpen(true), 450);
+    return () => window.clearTimeout(timer);
+  }, [user?.id, user?.role, tourStorageKey]);
+
+  function closeTour() {
+    setTourOpen(false);
+    try {
+      localStorage.setItem(tourStorageKey, "1");
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function startTour() {
+    setDrawerOpen(false);
+    setTourOpen(true);
+  }
 
   function toggleCollapsed() {
     setCollapsed((prev) => {
@@ -113,6 +143,7 @@ export function AdminLayout() {
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                data-tour={item.tourId}
                 title={collapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   `h-11 rounded-xl flex items-center text-sm font-medium transition-colors ${
@@ -136,6 +167,18 @@ export function AdminLayout() {
         </div>
 
         <div className="border-t border-outline-subtle pt-4 flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={startTour}
+            title="Start interactive Studio Walkthrough"
+            className={`h-9 rounded-xl bg-primary-tint/60 hover:bg-primary-tint border border-primary-border text-primary text-xs font-semibold flex items-center cursor-pointer transition-colors ${
+              collapsed ? "justify-center px-0" : "gap-2 px-3"
+            }`}
+          >
+            <Icon name="explore" size={17} />
+            {!collapsed && <span>Studio Walkthrough</span>}
+          </button>
+
           <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between gap-2 px-1"}`}>
             {!collapsed && (
               <div className="min-w-0">
@@ -230,19 +273,30 @@ export function AdminLayout() {
             </nav>
           </div>
 
-          <div className="border-t border-outline-subtle pt-4 flex items-center justify-between gap-2 px-1">
-            <div className="min-w-0">
-              <div className="text-sm font-semibold truncate">{user?.fullName}</div>
-              <div className="text-xs text-on-surface-muted truncate">{user?.email}</div>
-            </div>
+          <div className="border-t border-outline-subtle pt-4 flex flex-col gap-3">
             <button
               type="button"
-              onClick={() => void handleLogout()}
-              aria-label="Sign out"
-              className="w-9 h-9 rounded-full bg-surface-card hover:bg-destructive-tint hover:text-destructive flex items-center justify-center text-on-surface-secondary cursor-pointer shrink-0"
+              onClick={startTour}
+              className="h-10 px-3 rounded-xl bg-primary-tint/60 hover:bg-primary-tint border border-primary-border text-primary text-xs font-semibold flex items-center gap-2 cursor-pointer"
             >
-              <Icon name="logout" size={18} />
+              <Icon name="explore" size={18} />
+              <span>Studio Walkthrough</span>
             </button>
+
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold truncate">{user?.fullName}</div>
+                <div className="text-xs text-on-surface-muted truncate">{user?.email}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                aria-label="Sign out"
+                className="w-9 h-9 rounded-full bg-surface-card hover:bg-destructive-tint hover:text-destructive flex items-center justify-center text-on-surface-secondary cursor-pointer shrink-0"
+              >
+                <Icon name="logout" size={18} />
+              </button>
+            </div>
           </div>
         </aside>
       </div>
@@ -263,21 +317,39 @@ export function AdminLayout() {
               </button>
               <span className="font-bold text-sm truncate">{tenant?.brandName ?? "Studio Admin"}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              aria-label="Sign out"
-              className="w-8 h-8 rounded-full bg-surface-card text-on-surface-secondary hover:text-destructive flex items-center justify-center cursor-pointer shrink-0"
-            >
-              <Icon name="logout" size={16} />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={startTour}
+                title="Studio Walkthrough"
+                aria-label="Studio Walkthrough"
+                className="h-8 px-2.5 rounded-full bg-primary-tint border border-primary-border text-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Icon name="explore" size={15} />
+                <span>Tour</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                aria-label="Sign out"
+                className="w-8 h-8 rounded-full bg-surface-card text-on-surface-secondary hover:text-destructive flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <Icon name="logout" size={16} />
+              </button>
+            </div>
           </div>
         </header>
 
-        <main className="w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6 flex-1">
+        <main data-tour="main-workspace" className="w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6 flex-1">
           <Outlet />
         </main>
       </div>
+
+      <TrainerWalkthroughTour
+        open={tourOpen}
+        brandName={tenant?.brandName ?? "TrainEngine"}
+        onClose={closeTour}
+      />
     </div>
   );
 }
