@@ -1,6 +1,9 @@
 import { TRAINER_LANDING_FEATURE_BLOCKS } from "@trainengine/shared";
 import React from "react";
 import { Link } from "react-router-dom";
+import activeLoggerImg from "../assets/showcase/active-logger.jpg";
+import muscleHeatmapImg from "../assets/showcase/muscle-heatmap.jpg";
+import workoutPlanImg from "../assets/showcase/workout-plan.jpg";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
 
@@ -348,21 +351,21 @@ export function LandingPage() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {[
                 {
-                  img: "/showcase/workout-plan.jpg",
+                  img: workoutPlanImg,
                   alt: "TrainEngine structured workout plan preview showing Day 1 exercises and sets",
                   badge: "Workout Plans",
                   title: "Clear Daily Sessions",
                   desc: "Clients open their scheduled workout and see every exercise, demo thumbnail, prescribed sets, and rep targets at a glance.",
                 },
                 {
-                  img: "/showcase/active-logger.jpg",
+                  img: activeLoggerImg,
                   alt: "TrainEngine active workout logger with DB Bench Press coach cue, set inputs, and rest timer",
                   badge: "Live Set Logger",
                   title: "Coach Cues & Rest Timers",
                   desc: "Fast thumb-friendly reps & weight logging with automatic rest countdowns, section notes, and your bespoke coaching cues.",
                 },
                 {
-                  img: "/showcase/muscle-heatmap.jpg",
+                  img: muscleHeatmapImg,
                   alt: "TrainEngine anatomical muscle distribution heat map showing back, shoulders, and triceps volume",
                   badge: "Progress Analytics",
                   title: "Muscle Distribution Heat Map",
