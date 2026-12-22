@@ -2271,21 +2271,6 @@ export function ClientWorkoutsPage() {
                 </div>
               </div>
 
-              {(selectedDayFilter !== null || (hasWeekSchedules && effectiveWeek !== "all")) && (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedDayFilter(null);
-                          setSelectedWeekFilter("all");
-                        }}
-                        className="h-8 px-3 rounded-full bg-surface-card border border-outline-subtle text-xs font-semibold text-on-surface-secondary hover:text-on-surface cursor-pointer"
-                      >
-                        Show All Plans
-                      </button>
-                    </div>
-                  )}
-
               {/* Multi-Week Schedule Bar (Week 1, Week 2, Week 3, ...) */}
               {hasWeekSchedules && (
                 <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-3.5 flex flex-col gap-2">

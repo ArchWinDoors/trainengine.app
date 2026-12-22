@@ -84,14 +84,26 @@ declare global {
 }
 
 function updateMetaThemeColor(colorHex: string) {
-  let meta = document.querySelector('meta[name="theme-color"]');
-  if (!meta) {
-    meta = document.createElement("meta");
+  // Replace meta[name="theme-color"] so Android Chrome / Samsung One UI PWAs repaint system bars reliably
+  const existing = document.querySelectorAll('meta[name="theme-color"]');
+  if (existing.length === 1 && existing[0].getAttribute("content") === colorHex) {
+    // Already up to date
+  } else {
+    existing.forEach((el) => el.remove());
+    const meta = document.createElement("meta");
     meta.setAttribute("name", "theme-color");
+    meta.setAttribute("content", colorHex);
     document.head.appendChild(meta);
   }
-  if (meta.getAttribute("content") !== colorHex) {
-    meta.setAttribute("content", colorHex);
+
+  // Keep the PWA manifest link in sync with the client's active theme color (with credentials)
+  const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+  if (manifestLink && !isNativeApp()) {
+    const nextHref = `/api/public/manifest.webmanifest?t=${encodeURIComponent(colorHex)}`;
+    if (manifestLink.getAttribute("href") !== nextHref) {
+      manifestLink.setAttribute("href", nextHref);
+      manifestLink.setAttribute("crossorigin", "use-credentials");
+    }
   }
 }
 

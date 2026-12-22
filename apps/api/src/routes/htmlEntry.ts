@@ -20,7 +20,7 @@ function buildTenantHeadInjection(tenant: TenantBootstrap, effectiveTokens: Deri
   const safeJson = JSON.stringify(tenant).replace(/</g, "\\u003c");
   return `
   <title>${escapeHtml(tenant.brandName)}</title>
-  <link rel="manifest" href="/api/public/manifest.webmanifest" />
+  <link rel="manifest" href="/api/public/manifest.webmanifest?t=${encodeURIComponent(tokens.primary)}" crossorigin="use-credentials" />
   ${(tenant.faviconUrl || tenant.iconUrl || tenant.logoUrl) ? `<link rel="icon" href="${escapeHtml((tenant.faviconUrl || tenant.iconUrl || tenant.logoUrl)!)}" />` : ""}
   <meta name="theme-color" content="${escapeHtml(tokens.primary)}" />
   <meta name="apple-mobile-web-app-capable" content="yes" />

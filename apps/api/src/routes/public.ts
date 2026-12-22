@@ -271,7 +271,7 @@ export async function registerPublicRoutes(app: FastifyInstance) {
   });
 
   // Dynamic per-tenant (and per-client theme) PWA manifest so "Add to Home Screen" matches active theme color
-  app.get("/api/public/manifest.webmanifest", async (req, reply) => {
+  app.get<{ Querystring: { t?: string } }>("/api/public/manifest.webmanifest", async (req, reply) => {
     const tenant = req.tenant;
     if (!tenant) {
       return reply.code(404).send({ error: "Unknown domain" });
@@ -280,7 +280,11 @@ export async function registerPublicRoutes(app: FastifyInstance) {
       req.authUser?.role === "client" && req.authUser.themeColorHex
         ? normalizeHex(req.authUser.themeColorHex, tenant.tokens.primary)
         : null;
-    const themeColor = clientHex ?? tenant.tokens.primary;
+    const queryHex =
+      req.query.t && /^#?[0-9a-fA-F]{6}$/.test(req.query.t.trim())
+        ? normalizeHex(req.query.t.trim(), tenant.tokens.primary)
+        : null;
+    const themeColor = clientHex ?? queryHex ?? tenant.tokens.primary;
     const manifest = {
       name: tenant.brandName,
       short_name: tenant.brandName.slice(0, 16),
@@ -297,7 +301,7 @@ export async function registerPublicRoutes(app: FastifyInstance) {
     };
     return reply
       .header("Content-Type", "application/manifest+json; charset=utf-8")
-      .header("Cache-Control", clientHex ? "private, no-cache" : "public, max-age=300")
+      .header("Cache-Control", "private, no-store")
       .send(manifest);
   });
 
