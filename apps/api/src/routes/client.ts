@@ -182,6 +182,7 @@ export async function registerClientRoutes(app: FastifyInstance) {
 
       const workoutsToday = await db.query(
         `SELECT a.id AS assignment_id, ws.id AS schema_id, ws.title, a.schedule_days, a.schedule_weeks,
+                (a.schedule_days IS NULL OR cardinality(a.schedule_days) = 0) AS is_any_day,
                 EXISTS (
                   SELECT 1 FROM workout_sessions s
                   WHERE s.client_id = $1 AND s.schema_id = ws.id
@@ -192,13 +193,17 @@ export async function registerClientRoutes(app: FastifyInstance) {
          JOIN workout_schemas ws ON ws.id = a.schema_id
          WHERE a.client_id = $1
            AND a.is_active = TRUE
-           AND EXTRACT(ISODOW FROM CURRENT_DATE)::smallint = ANY(COALESCE(a.schedule_days, ARRAY[]::smallint[]))
+           AND (
+             a.schedule_days IS NULL
+             OR cardinality(a.schedule_days) = 0
+             OR EXTRACT(ISODOW FROM CURRENT_DATE)::smallint = ANY(a.schedule_days)
+           )
            AND (
              a.schedule_weeks IS NULL
              OR cardinality(a.schedule_weeks) = 0
              OR $2::smallint = ANY(a.schedule_weeks)
            )
-         ORDER BY a.sort_order ASC`,
+         ORDER BY (a.schedule_days IS NULL OR cardinality(a.schedule_days) = 0) ASC, a.sort_order ASC`,
         [clientId, currentWeek]
       );
 

@@ -282,12 +282,20 @@ export function TrainerClient360Page() {
     saveAssignments.mutate(next);
   }
 
-  function toggleAssignmentDay(schemaId: string, dayNum: number) {
+  function toggleAssignmentDay(schemaId: string, dayNum: number | "any") {
     const current = activeAssignments();
     const next = current.map((a, idx) => {
       const days = [...(a.schedule_days ?? [])];
       const weeks = [...(a.schedule_weeks ?? [])];
       if (a.schema_id === schemaId) {
+        if (dayNum === "any") {
+          return {
+            schemaId: a.schema_id,
+            scheduleDays: undefined,
+            scheduleWeeks: weeks.length ? weeks : undefined,
+            sortOrder: idx,
+          };
+        }
         const has = days.includes(dayNum);
         const updated = has ? days.filter((d) => d !== dayNum) : [...days, dayNum].sort((x, y) => x - y);
         return {
@@ -966,7 +974,20 @@ export function TrainerClient360Page() {
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <span className="text-sm font-semibold truncate">{a.title}</span>
                             <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <button
+                                  type="button"
+                                  disabled={saveAssignments.isPending}
+                                  onClick={() => toggleAssignmentDay(a.schema_id, "any")}
+                                  title="Any day — let the client choose which day to do this workout"
+                                  className={`h-7 px-2.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                                    (a.schedule_days ?? []).length === 0
+                                      ? "bg-primary text-on-primary"
+                                      : "bg-surface-card border border-outline-subtle text-on-surface-muted hover:border-primary hover:text-on-surface"
+                                  }`}
+                                >
+                                  Any
+                                </button>
                                 {WEEK_DAYS.map((day) => {
                                   const scheduled = (a.schedule_days ?? []).includes(day.num);
                                   return (
@@ -1091,7 +1112,19 @@ export function TrainerClient360Page() {
                     {selectedSchemaId && (
                       <div className="flex flex-col gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] text-on-surface-muted mr-1">Schedule days (optional):</span>
+                          <span className="text-[11px] text-on-surface-muted mr-1">Schedule days:</span>
+                          <button
+                            type="button"
+                            onClick={() => setNewAssignDays([])}
+                            title="Wildcard — client can choose their preferred day"
+                            className={`h-7 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              newAssignDays.length === 0
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface-input border border-outline-subtle text-on-surface-secondary"
+                            }`}
+                          >
+                            Any Day
+                          </button>
                           {WEEK_DAYS.map((day) => {
                             const active = newAssignDays.includes(day.num);
                             return (

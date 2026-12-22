@@ -11,6 +11,7 @@ interface HomeResponse {
     assignment_id: string;
     schema_id: string;
     title: string;
+    is_any_day?: boolean;
     completed_today: boolean;
   }>;
   checkins: Array<{
@@ -233,7 +234,9 @@ export function ClientHomePage() {
                         <div className="min-w-0">
                           <div className="text-[15px] font-semibold truncate">{w.title}</div>
                           <div className="text-xs text-primary font-medium">
-                            Trainer suggested today · Tap to start
+                            {w.is_any_day
+                              ? "Any day · Tap to start"
+                              : "Trainer suggested today · Tap to start"}
                           </div>
                         </div>
                       </Link>

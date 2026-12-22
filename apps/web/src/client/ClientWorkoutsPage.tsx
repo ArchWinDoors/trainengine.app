@@ -2154,7 +2154,11 @@ export function ClientWorkoutsPage() {
             : weekFilteredWorkouts;
 
           const suggestedWorkouts = activeDayPool.filter((w) => (w.schedule_days ?? []).includes(activeDayNum));
-          const otherWorkouts = activeDayPool.filter((w) => !(w.schedule_days ?? []).includes(activeDayNum));
+          const anyDayWorkouts = activeDayPool.filter((w) => (w.schedule_days ?? []).length === 0);
+          const otherWorkouts = activeDayPool.filter(
+            (w) => (w.schedule_days ?? []).length > 0 && !(w.schedule_days ?? []).includes(activeDayNum)
+          );
+          const combinedOtherWorkouts = [...anyDayWorkouts, ...otherWorkouts];
 
           function renderWorkoutCard(w: AssignedWorkout, badgeMode: "suggested" | "other" | "completed") {
             const days = w.schedule_days ?? [];
@@ -2195,9 +2199,13 @@ export function ClientWorkoutsPage() {
                           {weekTag}
                         </span>
                       )}
-                      {days.length > 0 && (
+                      {days.length > 0 ? (
                         <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-outline-subtle text-on-surface-secondary text-[11px] font-medium">
                           {days.map((d) => WEEK_DAYS.find((x) => x.num === d)?.label).filter(Boolean).join(" · ")}
+                        </span>
+                      ) : (
+                        <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-primary-border/60 text-primary text-[11px] font-semibold">
+                          Any Day
                         </span>
                       )}
                     </div>
@@ -2421,7 +2429,7 @@ export function ClientWorkoutsPage() {
               )}
 
               {/* All Other Program Workouts — Client Can Freely Choose Any Workout */}
-              {otherWorkouts.length > 0 && (
+              {combinedOtherWorkouts.length > 0 && (
                 <div className="flex flex-col gap-2.5">
                   {suggestedWorkouts.length > 0 && (
                     <div className="flex items-center justify-between px-1 pt-2">
@@ -2429,11 +2437,11 @@ export function ClientWorkoutsPage() {
                         Or Choose Any Workout
                       </span>
                       <span className="text-[11px] text-on-surface-muted">
-                        {otherWorkouts.length} available
+                        {combinedOtherWorkouts.length} available
                       </span>
                     </div>
                   )}
-                  {otherWorkouts.map((w) => renderWorkoutCard(w, "other"))}
+                  {combinedOtherWorkouts.map((w) => renderWorkoutCard(w, "other"))}
                 </div>
               )}
 
