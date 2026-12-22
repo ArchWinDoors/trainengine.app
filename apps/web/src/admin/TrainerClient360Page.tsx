@@ -372,6 +372,23 @@ export function TrainerClient360Page() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["trainer-client-360", clientId] }),
   });
 
+  const [checkinRemindMsg, setCheckinRemindMsg] = useState<string | null>(null);
+  const sendCheckinReminder = useMutation({
+    mutationFn: (assignmentId: string) =>
+      apiFetch<{ ok: boolean; emailed: boolean; error?: string | null }>(
+        `/api/trainer/clients/${clientId}/checkins/${assignmentId}/remind`,
+        { method: "POST" }
+      ),
+    onSuccess: (res) => {
+      setCheckinRemindMsg(
+        res.emailed
+          ? "Check-in reminder email sent to client!"
+          : `Reminder recorded (${res.error || "email delivery not configured"}).`
+      );
+      setTimeout(() => setCheckinRemindMsg(null), 4000);
+    },
+  });
+
   const navigate = useNavigate();
   const [deleteClientOpen, setDeleteClientOpen] = useState(false);
   const [resetLinkResult, setResetLinkResult] = useState<{
@@ -1157,6 +1174,16 @@ export function TrainerClient360Page() {
                   <span className="text-[10px] uppercase text-primary font-mono">{a.cadence.replace("_", " ")}</span>
                   <button
                     type="button"
+                    disabled={sendCheckinReminder.isPending}
+                    onClick={() => sendCheckinReminder.mutate(a.id)}
+                    title={`Send check-in reminder to ${data.client.full_name}`}
+                    className="text-on-surface-secondary hover:text-primary inline-flex items-center gap-0.5 text-[11px] cursor-pointer"
+                  >
+                    <Icon name="notifications_active" size={14} />
+                    <span>Remind</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => removeCheckinAssignment.mutate(a.id)}
                     aria-label={`Unassign ${a.title}`}
                     className="text-on-surface-muted hover:text-destructive cursor-pointer"
@@ -1165,6 +1192,9 @@ export function TrainerClient360Page() {
                   </button>
                 </span>
               ))}
+              {checkinRemindMsg && (
+                <div className="w-full text-xs text-primary font-medium">{checkinRemindMsg}</div>
+              )}
               {(data.checkinAssignments?.length ?? 0) === 0 && (
                 <span className="text-xs text-on-surface-muted">
                   Uses your default Post Workout Check In automatically after finished workouts.
@@ -1174,7 +1204,16 @@ export function TrainerClient360Page() {
             <div className="flex flex-wrap gap-2">
               <select
                 value={selectedCheckinId}
-                onChange={(e) => setSelectedCheckinId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedCheckinId(nextId);
+                  const tpl = (checkinTemplatesData?.templates ?? []).find((t) => t.id === nextId) as
+                    | { id: string; title: string; trigger_mode?: "post_workout" | "daily" | "weekly" }
+                    | undefined;
+                  if (tpl?.trigger_mode) {
+                    setCheckinCadence(tpl.trigger_mode);
+                  }
+                }}
                 className="flex-1 min-w-[180px] h-10 rounded-xl bg-surface-input border border-outline-subtle px-3 text-sm"
               >
                 <option value="">Assign a check-in form…</option>

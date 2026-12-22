@@ -129,7 +129,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
         [clientId]
       );
       const checkins = await db.query(
-        `SELECT a.id AS assignment_id, ct.id AS template_id, ct.title, ct.banner_image_url,
+        `SELECT a.id AS assignment_id, a.cadence, ct.id AS template_id, ct.title, ct.banner_image_url,
+                ct.trigger_mode, ct.reminder_enabled, ct.reminder_time,
                 jsonb_array_length(ct.questions) AS question_count,
                 a.next_due_date,
                 EXISTS (
@@ -138,7 +139,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
                 ) AS completed_today
          FROM client_checkin_assignments a
          JOIN checkin_templates ct ON ct.id = a.template_id
-         WHERE a.client_id = $1 AND a.is_active = TRUE`,
+         WHERE a.client_id = $1 AND a.is_active = TRUE
+         ORDER BY (a.cadence = 'daily') DESC, (a.cadence = 'weekly') DESC, ct.created_at ASC`,
         [clientId]
       );
       const resources = await db.query<{ bucket: string; count: number }>(
@@ -183,7 +185,8 @@ export async function registerClientRoutes(app: FastifyInstance) {
                 EXISTS (
                   SELECT 1 FROM workout_sessions s
                   WHERE s.client_id = $1 AND s.schema_id = ws.id
-                    AND s.status = 'completed' AND s.started_at::date = CURRENT_DATE
+                    AND s.status = 'completed'
+                    AND (s.started_at::date = CURRENT_DATE OR s.completed_at::date = CURRENT_DATE)
                 ) AS completed_today
          FROM client_workout_assignments a
          JOIN workout_schemas ws ON ws.id = a.schema_id
@@ -271,7 +274,16 @@ export async function registerClientRoutes(app: FastifyInstance) {
                 ws.hero_image_url, ws.workout_notes,
                 (SELECT COUNT(*)::int FROM workout_schema_exercises wse
                  JOIN workout_schema_sections wss ON wss.id = wse.section_id
-                 WHERE wss.schema_id = ws.id) AS exercise_count
+                 WHERE wss.schema_id = ws.id) AS exercise_count,
+                EXISTS (
+                  SELECT 1 FROM workout_sessions s
+                  WHERE s.client_id = $1 AND s.schema_id = ws.id
+                    AND s.status = 'completed'
+                    AND (s.started_at::date = CURRENT_DATE OR s.completed_at::date = CURRENT_DATE)
+                ) AS completed_today,
+                (SELECT MAX(COALESCE(s.completed_at, s.started_at))
+                 FROM workout_sessions s
+                 WHERE s.client_id = $1 AND s.schema_id = ws.id AND s.status = 'completed') AS last_completed_at
          FROM client_workout_assignments a
          JOIN workout_schemas ws ON ws.id = a.schema_id
          WHERE a.client_id = $1 AND a.is_active = TRUE
@@ -1381,36 +1393,54 @@ export async function registerClientRoutes(app: FastifyInstance) {
         if (!session) return null;
 
         let postWorkoutTemplateId: string | null = null;
+        let hasAnyAssignedCheckin = false;
         if (!parsed.data.discard) {
-          const assignedRes = await db.query<{ template_id: string }>(
-            `SELECT a.template_id
+          const allAssignedRes = await db.query<{ template_id: string; cadence: string; trigger_mode: string }>(
+            `SELECT a.template_id, a.cadence, ct.trigger_mode
              FROM client_checkin_assignments a
+             JOIN checkin_templates ct ON ct.id = a.template_id
              WHERE a.client_id = $1 AND a.is_active = TRUE
-             ORDER BY (a.cadence = 'post_workout') DESC
-             LIMIT 1`,
+             ORDER BY ct.created_at ASC`,
             [clientId]
           );
-          if (assignedRes.rowCount && assignedRes.rows[0]) {
-            postWorkoutTemplateId = assignedRes.rows[0].template_id;
-          } else {
+          hasAnyAssignedCheckin = allAssignedRes.rows.length > 0;
+          // Only trigger a post-workout popup if the client has an active Post-Workout check-in.
+          // Daily & Weekly check-ins stay in Home -> Tasks and never interrupt between workouts.
+          const postWorkoutAssigned = allAssignedRes.rows.find(
+            (r) => r.cadence === "post_workout"
+          );
+          if (postWorkoutAssigned) {
+            postWorkoutTemplateId = postWorkoutAssigned.template_id;
+          } else if (!hasAnyAssignedCheckin) {
             const fallbackRes = await db.query<{ id: string }>(
-              `SELECT id FROM checkin_templates WHERE trainer_id = $1 ORDER BY created_at ASC LIMIT 1`,
+              `SELECT id FROM checkin_templates
+               WHERE trainer_id = $1 AND trigger_mode = 'post_workout'
+               ORDER BY created_at ASC LIMIT 1`,
               [trainerId]
             );
             postWorkoutTemplateId = fallbackRes.rows[0]?.id ?? null;
           }
         }
-        return { session, postWorkoutTemplateId };
+        return { session, postWorkoutTemplateId, hasAnyAssignedCheckin };
       });
       if (!result) return reply.code(404).send({ error: "Session not found" });
 
       // Ensure legacy trainers with zero check-in templates still provide a post-workout check-in
-      if (!parsed.data.discard && !result.postWorkoutTemplateId) {
-        result.postWorkoutTemplateId = await withRlsTx({ role: "platform_admin" }, (db) =>
-          ensureDefaultCheckinTemplate(db, trainerId)
-        );
+      if (!parsed.data.discard && !result.postWorkoutTemplateId && !result.hasAnyAssignedCheckin) {
+        const hasAnyTrainerTemplate = await withRlsTx({ role: "platform_admin" }, async (db) => {
+          const c = await db.query<{ cnt: number }>(
+            `SELECT COUNT(*)::int AS cnt FROM checkin_templates WHERE trainer_id = $1`,
+            [trainerId]
+          );
+          return (c.rows[0]?.cnt ?? 0) > 0;
+        });
+        if (!hasAnyTrainerTemplate) {
+          result.postWorkoutTemplateId = await withRlsTx({ role: "platform_admin" }, (db) =>
+            ensureDefaultCheckinTemplate(db, trainerId)
+          );
+        }
       }
-      return reply.send(result);
+      return reply.send({ session: result.session, postWorkoutTemplateId: result.postWorkoutTemplateId });
     }
   );
 
@@ -1532,40 +1562,39 @@ export async function registerClientRoutes(app: FastifyInstance) {
     const trainerId = req.authUser!.trainerId!;
     const clientId = req.authUser!.id;
     let data = await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
-      const [assignedRes, templatesRes, submissions] = await Promise.all([
-        db.query(
-          `SELECT a.id AS assignment_id, a.cadence, a.next_due_date,
-                  ct.id AS template_id, ct.title, ct.banner_image_url, ct.questions
-           FROM client_checkin_assignments a
-           JOIN checkin_templates ct ON ct.id = a.template_id
-           WHERE a.client_id = $1 AND a.is_active = TRUE
-           ORDER BY (a.cadence = 'post_workout') DESC, ct.created_at ASC`,
-          [clientId]
-        ),
-        db.query(
-          `SELECT id AS template_id, title, banner_image_url, questions
-           FROM checkin_templates
-           WHERE trainer_id = $1
-           ORDER BY created_at ASC`,
-          [trainerId]
-        ),
-        db.query(
-          `SELECT cs.id, cs.template_id, ct.title, to_char(cs.submitted_date, 'YYYY-MM-DD') AS submitted_date,
-                  cs.needs_attention, cs.reviewed_at, cs.trainer_feedback, cs.created_at
-           FROM checkin_submissions cs
-           JOIN checkin_templates ct ON ct.id = cs.template_id
-           WHERE cs.client_id = $1
-           ORDER BY cs.created_at DESC LIMIT 10`,
-          [clientId]
-        ),
-      ]);
+      const assignedRes = await db.query(
+        `SELECT a.id AS assignment_id, a.cadence, a.next_due_date,
+                ct.id AS template_id, ct.title, ct.banner_image_url, ct.trigger_mode,
+                ct.reminder_enabled, ct.reminder_time, ct.questions
+         FROM client_checkin_assignments a
+         JOIN checkin_templates ct ON ct.id = a.template_id
+         WHERE a.client_id = $1 AND a.is_active = TRUE
+         ORDER BY (a.cadence = 'daily') DESC, (a.cadence = 'post_workout') DESC, ct.created_at ASC`,
+        [clientId]
+      );
+      const templatesRes = await db.query(
+        `SELECT id AS template_id, title, banner_image_url, trigger_mode, reminder_enabled, reminder_time, questions
+         FROM checkin_templates
+         WHERE trainer_id = $1
+         ORDER BY created_at ASC`,
+        [trainerId]
+      );
+      const submissions = await db.query(
+        `SELECT cs.id, cs.template_id, ct.title, to_char(cs.submitted_date, 'YYYY-MM-DD') AS submitted_date,
+                cs.needs_attention, cs.reviewed_at, cs.trainer_feedback, cs.created_at
+         FROM checkin_submissions cs
+         JOIN checkin_templates ct ON ct.id = cs.template_id
+         WHERE cs.client_id = $1
+         ORDER BY cs.created_at DESC LIMIT 10`,
+        [clientId]
+      );
 
       const assigned =
         assignedRes.rows.length > 0
           ? assignedRes.rows
           : templatesRes.rows.map((t) => ({
             assignment_id: `default-${t.template_id}`,
-            cadence: "post_workout",
+            cadence: t.trigger_mode || "post_workout",
             next_due_date: null,
             ...t,
           }));

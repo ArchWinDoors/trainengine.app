@@ -105,6 +105,7 @@ export interface TrainerLandingConfig {
   aboutBody?: string;
   aboutPhotoUrl?: string;
   aboutSignatureUrl?: string;
+  aboutSignatureLightUrl?: string;
   ctaLabel?: string;
   secondaryCtaLabel?: string;
   secondaryCtaHref?: string;
@@ -247,6 +248,7 @@ export const TrainerLandingConfigSchema = z.object({
   aboutBody: z.string().trim().max(2000).optional(),
   aboutPhotoUrl: z.string().trim().max(500).optional(),
   aboutSignatureUrl: z.string().trim().max(500).optional(),
+  aboutSignatureLightUrl: z.string().trim().max(500).optional(),
   ctaLabel: z.string().trim().max(60).optional(),
   secondaryCtaLabel: z.string().trim().max(60).optional(),
   secondaryCtaHref: z.string().trim().max(300).optional(),
@@ -467,9 +469,20 @@ export const CheckInQuestionSchema = z.object({
     .optional(),
 });
 
+export const CheckInTriggerModeSchema = z.enum(["post_workout", "daily", "weekly"]);
+export type CheckInTriggerMode = z.infer<typeof CheckInTriggerModeSchema>;
+
 export const CreateCheckInTemplateSchema = z.object({
   title: z.string().trim().min(2).max(140),
   bannerImageUrl: z.string().trim().max(500).nullable().optional(),
+  triggerMode: CheckInTriggerModeSchema.default("post_workout"),
+  reminderEnabled: z.boolean().default(false),
+  reminderTime: z
+    .string()
+    .trim()
+    .regex(/^\d{2}:\d{2}$/, "Must be HH:MM (24-hour)")
+    .nullable()
+    .optional(),
   questions: z.array(CheckInQuestionSchema).min(1),
 });
 

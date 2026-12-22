@@ -95,6 +95,7 @@ export function TrainerBrandingPage() {
   const [aboutBody, setAboutBody] = useState("");
   const [aboutPhotoUrl, setAboutPhotoUrl] = useState<string | null>(null);
   const [aboutSignatureUrl, setAboutSignatureUrl] = useState<string | null>(null);
+  const [aboutSignatureLightUrl, setAboutSignatureLightUrl] = useState<string | null>(null);
   const [services, setServices] = useState<TrainerLandingService[]>(DEFAULT_SERVICES);
   const [featureBlocks, setFeatureBlocks] = useState<TrainerLandingFeatureBlockId[]>([]);
   const [showMobileAppBadges, setShowMobileAppBadges] = useState(false);
@@ -102,7 +103,15 @@ export function TrainerBrandingPage() {
   const [newDomain, setNewDomain] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<
-    "logo" | "logo-light" | "icon" | "icon-light" | "hero" | "about-photo" | "about-signature" | null
+    | "logo"
+    | "logo-light"
+    | "icon"
+    | "icon-light"
+    | "hero"
+    | "about-photo"
+    | "about-signature"
+    | "about-signature-light"
+    | null
   >(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
 
@@ -142,6 +151,7 @@ export function TrainerBrandingPage() {
     setAboutBody(lc.aboutBody ?? "");
     setAboutPhotoUrl(lc.aboutPhotoUrl ?? null);
     setAboutSignatureUrl(lc.aboutSignatureUrl ?? null);
+    setAboutSignatureLightUrl(lc.aboutSignatureLightUrl ?? null);
     setServices(lc.services && lc.services.length > 0 ? lc.services : DEFAULT_SERVICES);
     setFeatureBlocks(lc.featureBlocks ?? []);
     setShowMobileAppBadges(Boolean(lc.showMobileAppBadges));
@@ -170,6 +180,7 @@ export function TrainerBrandingPage() {
       aboutBody: aboutBody.trim() || undefined,
       aboutPhotoUrl: aboutPhotoUrl?.trim() || undefined,
       aboutSignatureUrl: aboutSignatureUrl?.trim() || undefined,
+      aboutSignatureLightUrl: aboutSignatureLightUrl?.trim() || undefined,
       services: services
         .map((s) => ({
           badge: s.badge?.trim() || undefined,
@@ -221,7 +232,15 @@ export function TrainerBrandingPage() {
   });
 
   async function handleAssetUpload(
-    slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero" | "about-photo" | "about-signature",
+    slot:
+      | "logo"
+      | "logo-light"
+      | "icon"
+      | "icon-light"
+      | "hero"
+      | "about-photo"
+      | "about-signature"
+      | "about-signature-light",
     e: React.ChangeEvent<HTMLInputElement>
   ) {
     const file = e.target.files?.[0];
@@ -244,6 +263,7 @@ export function TrainerBrandingPage() {
         heroBannerUrl?: string | null;
         aboutPhotoUrl?: string | null;
         aboutSignatureUrl?: string | null;
+        aboutSignatureLightUrl?: string | null;
         derivedTokens?: ReturnType<typeof deriveBrandTokens>;
         error?: string;
       };
@@ -258,6 +278,9 @@ export function TrainerBrandingPage() {
       }
       if (slot === "about-signature" && json.aboutSignatureUrl !== undefined) {
         setAboutSignatureUrl(json.aboutSignatureUrl ?? null);
+      }
+      if (slot === "about-signature-light" && json.aboutSignatureLightUrl !== undefined) {
+        setAboutSignatureLightUrl(json.aboutSignatureLightUrl ?? null);
       }
       if (json.derivedTokens) {
         applyBrandTokens(json.derivedTokens, brandName, json.logoUrl ?? null, {
@@ -275,7 +298,8 @@ export function TrainerBrandingPage() {
         "icon-light": "Light-theme square icon uploaded!",
         hero: "Landing page hero banner uploaded!",
         "about-photo": "Trainer profile picture uploaded!",
-        "about-signature": "Trainer signature image uploaded!",
+        "about-signature": "Dark-theme signature image uploaded!",
+        "about-signature-light": "Light-theme signature image uploaded!",
       };
       setStatusMsg(labels[slot]);
     } catch (err) {
@@ -287,7 +311,15 @@ export function TrainerBrandingPage() {
   }
 
   async function handleRemoveAsset(
-    slot: "logo" | "logo-light" | "icon" | "icon-light" | "hero" | "about-photo" | "about-signature"
+    slot:
+      | "logo"
+      | "logo-light"
+      | "icon"
+      | "icon-light"
+      | "hero"
+      | "about-photo"
+      | "about-signature"
+      | "about-signature-light"
   ) {
     setUploadErr(null);
     const res = await apiFetch<{
@@ -308,6 +340,7 @@ export function TrainerBrandingPage() {
     setHeroBannerUrl(res.branding.hero_banner_url);
     if (slot === "about-photo") setAboutPhotoUrl(null);
     if (slot === "about-signature") setAboutSignatureUrl(null);
+    if (slot === "about-signature-light") setAboutSignatureLightUrl(null);
     applyBrandTokens(res.derivedTokens, brandName, res.branding.logo_url, {
       logoLightUrl: res.branding.logo_light_url,
       iconUrl: res.branding.icon_url,
@@ -874,10 +907,10 @@ export function TrainerBrandingPage() {
                     />
                   </label>
 
-                  {/* About / Bio Profile Picture & Signature Image Uploads */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* About / Bio Profile Picture & Dual Light/Dark Signature Image Uploads */}
+                  <div className="flex flex-col gap-3">
                     <div className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
-                      <div className="w-14 h-14 rounded-2xl bg-surface-card border border-outline-subtle overflow-hidden flex items-center justify-center shrink-0">
+                      <div className="w-14 h-16 rounded-2xl bg-surface-card border border-outline-subtle overflow-hidden flex items-center justify-center shrink-0">
                         {aboutPhotoUrl ? (
                           <img
                             src={aboutPhotoUrl}
@@ -917,43 +950,86 @@ export function TrainerBrandingPage() {
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
-                      <div className="w-20 h-14 rounded-xl bg-surface-card border border-outline-subtle overflow-hidden flex items-center justify-center p-1.5 shrink-0">
-                        {aboutSignatureUrl ? (
-                          <img
-                            src={aboutSignatureUrl}
-                            alt="Trainer signature"
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        ) : (
-                          <Icon name="draw" size={22} className="text-on-surface-muted" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-                        <div className="text-xs font-semibold text-on-surface truncate">
-                          Signature Image (Optional)
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <label className="h-7 px-3 rounded-full bg-surface-card border border-outline text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
-                            <Icon name="upload" size={13} />
-                            <span>{uploadingSlot === "about-signature" ? "…" : "Upload Signature"}</span>
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                              onChange={(e) => void handleAssetUpload("about-signature", e)}
-                              disabled={uploadingSlot !== null}
-                              className="sr-only"
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
+                        <div className="w-20 h-14 rounded-xl bg-[#111112] border border-outline-subtle overflow-hidden flex items-center justify-center p-1.5 shrink-0">
+                          {aboutSignatureUrl ? (
+                            <img
+                              src={aboutSignatureUrl}
+                              alt="Dark-theme trainer signature"
+                              className="max-h-full max-w-full object-contain"
                             />
-                          </label>
-                          {aboutSignatureUrl && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveAsset("about-signature")}
-                              className="h-7 px-2.5 rounded-full bg-destructive-tint text-destructive text-[11px] font-semibold cursor-pointer"
-                            >
-                              Remove
-                            </button>
+                          ) : (
+                            <Icon name="draw" size={22} className="text-on-surface-muted" />
                           )}
+                        </div>
+                        <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                          <div className="text-xs font-semibold text-on-surface truncate">
+                            Signature (Dark Theme)
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label className="h-7 px-3 rounded-full bg-surface-card border border-outline text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                              <Icon name="upload" size={13} />
+                              <span>{uploadingSlot === "about-signature" ? "…" : "Upload Dark"}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                onChange={(e) => void handleAssetUpload("about-signature", e)}
+                                disabled={uploadingSlot !== null}
+                                className="sr-only"
+                              />
+                            </label>
+                            {aboutSignatureUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveAsset("about-signature")}
+                                className="h-7 px-2.5 rounded-full bg-destructive-tint text-destructive text-[11px] font-semibold cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-surface-card-elevated border border-outline-subtle flex items-center gap-3">
+                        <div className="w-20 h-14 rounded-xl bg-[#F4F4F5] border border-outline-subtle overflow-hidden flex items-center justify-center p-1.5 shrink-0">
+                          {aboutSignatureLightUrl ? (
+                            <img
+                              src={aboutSignatureLightUrl}
+                              alt="Light-theme trainer signature"
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          ) : (
+                            <Icon name="draw" size={22} className="text-neutral-500" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                          <div className="text-xs font-semibold text-on-surface truncate">
+                            Signature (Light Theme)
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label className="h-7 px-3 rounded-full bg-surface-card border border-outline text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                              <Icon name="upload" size={13} />
+                              <span>{uploadingSlot === "about-signature-light" ? "…" : "Upload Light"}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                onChange={(e) => void handleAssetUpload("about-signature-light", e)}
+                                disabled={uploadingSlot !== null}
+                                className="sr-only"
+                              />
+                            </label>
+                            {aboutSignatureLightUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveAsset("about-signature-light")}
+                                className="h-7 px-2.5 rounded-full bg-destructive-tint text-destructive text-[11px] font-semibold cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>

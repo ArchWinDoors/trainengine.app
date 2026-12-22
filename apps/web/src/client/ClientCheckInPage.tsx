@@ -38,7 +38,7 @@ export function ClientCheckInPage() {
   const [searchParams] = useSearchParams();
 
   const sessionId = searchParams.get("sessionId");
-  const requestedTemplateId = searchParams.get("templateId");
+  const requestedTemplateId = searchParams.get("templateId") || searchParams.get("template");
   const routineTitle = searchParams.get("routine");
   const durationParam = searchParams.get("duration");
 

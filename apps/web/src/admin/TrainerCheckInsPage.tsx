@@ -20,6 +20,9 @@ interface CheckInQuestion {
 interface CheckInTemplateRow {
   id: string;
   title: string;
+  trigger_mode?: "post_workout" | "daily" | "weekly";
+  reminder_enabled?: boolean;
+  reminder_time?: string | null;
   questions: CheckInQuestion[];
   assigned_clients?: number;
   submission_count?: number;
@@ -29,6 +32,9 @@ export function TrainerCheckInsPage() {
   const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | "new" | null>(null);
   const [title, setTitle] = useState("");
+  const [triggerMode, setTriggerMode] = useState<"post_workout" | "daily" | "weekly">("post_workout");
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderTime, setReminderTime] = useState("18:00");
   const [questions, setQuestions] = useState<CheckInQuestion[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +55,9 @@ export function TrainerCheckInsPage() {
   function loadTemplate(tpl: CheckInTemplateRow) {
     setSelectedId(tpl.id);
     setTitle(tpl.title);
+    setTriggerMode(tpl.trigger_mode ?? "post_workout");
+    setReminderEnabled(Boolean(tpl.reminder_enabled));
+    setReminderTime(tpl.reminder_time || "18:00");
     setQuestions(
       (tpl.questions ?? []).map((q, idx) => ({
         ...q,
@@ -61,7 +70,10 @@ export function TrainerCheckInsPage() {
 
   function startNewTemplate() {
     setSelectedId("new");
-    setTitle("Weekly Progress Check In");
+    setTitle("Daily Check-In");
+    setTriggerMode("daily");
+    setReminderEnabled(true);
+    setReminderTime("18:00");
     setQuestions([
       {
         id: `q_${Date.now()}`,
@@ -138,7 +150,13 @@ export function TrainerCheckInsPage() {
             : undefined,
         flagAttentionOn: q.flagAttentionOn,
       }));
-      const payload = { title: title.trim(), questions: cleaned };
+      const payload = {
+        title: title.trim(),
+        triggerMode,
+        reminderEnabled: triggerMode === "daily" ? reminderEnabled : false,
+        reminderTime: triggerMode === "daily" && reminderEnabled ? reminderTime : null,
+        questions: cleaned,
+      };
       if (selectedId && selectedId !== "new") {
         return apiFetch<{ template: CheckInTemplateRow }>(`/api/trainer/checkin-templates/${selectedId}`, {
           method: "PUT",
@@ -216,9 +234,19 @@ export function TrainerCheckInsPage() {
                     : "bg-surface-card-elevated border-outline-subtle hover:border-outline-strong"
                 }`}
               >
-                <div className="font-semibold text-sm">{tpl.title}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-sm truncate">{tpl.title}</div>
+                  <span className="px-2 py-0.5 rounded-full bg-surface-card border border-outline-subtle text-[10px] font-semibold uppercase tracking-wide text-primary shrink-0">
+                    {(tpl.trigger_mode ?? "post_workout") === "post_workout"
+                      ? "Post Workout"
+                      : (tpl.trigger_mode ?? "post_workout") === "daily"
+                        ? "Daily · Tasks"
+                        : "Weekly · Tasks"}
+                  </span>
+                </div>
                 <div className="text-xs text-on-surface-muted mt-1 tabular-nums">
                   {tpl.questions.length} questions · {tpl.submission_count ?? 0} submissions
+                  {tpl.reminder_enabled && tpl.trigger_mode === "daily" ? ` · Reminder ${tpl.reminder_time || "18:00"}` : ""}
                 </div>
               </button>
             ))}
@@ -250,6 +278,80 @@ export function TrainerCheckInsPage() {
                 className="h-11 rounded-xl bg-surface-input border border-outline-subtle px-3.5 text-base font-semibold"
               />
             </label>
+
+            {/* Trigger / Delivery Mode + Daily Reminder */}
+            <div className="rounded-2xl bg-surface-card-elevated border border-outline-subtle p-4 flex flex-col gap-3">
+              <div className="text-xs font-semibold text-on-surface">When should clients complete this check-in?</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: "post_workout",
+                      label: "Post Workout",
+                      desc: "Opens automatically when a workout finishes",
+                      icon: "fitness_center",
+                    },
+                    {
+                      id: "daily",
+                      label: "Daily Check-In",
+                      desc: "Shows in Home Tasks only — never interrupts workouts",
+                      icon: "today",
+                    },
+                    {
+                      id: "weekly",
+                      label: "Weekly Check-In",
+                      desc: "Shows in Home Tasks — never interrupts workouts",
+                      icon: "calendar_month",
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = triggerMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTriggerMode(opt.id)}
+                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer flex flex-col gap-1 ${
+                        active
+                          ? "bg-primary-tint/50 border-primary text-on-surface"
+                          : "bg-surface-card border-outline-subtle text-on-surface-secondary hover:border-outline-strong"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-bold">
+                        <Icon name={opt.icon} size={15} className={active ? "text-primary" : "text-on-surface-muted"} />
+                        <span>{opt.label}</span>
+                      </div>
+                      <span className="text-[11px] text-on-surface-muted leading-snug">{opt.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {triggerMode === "daily" && (
+                <div className="pt-2 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={reminderEnabled}
+                      onChange={(e) => setReminderEnabled(e.target.checked)}
+                      className="w-4 h-4 rounded"
+                    />
+                    <span>Send daily notification &amp; email reminder if not completed</span>
+                  </label>
+                  {reminderEnabled && (
+                    <label className="inline-flex items-center gap-2 text-xs text-on-surface-secondary">
+                      <span>Reminder time</span>
+                      <input
+                        type="time"
+                        value={reminderTime}
+                        onChange={(e) => setReminderTime(e.target.value)}
+                        className="h-8 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs font-mono text-on-surface"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div className="flex flex-col gap-3">
               {questions.map((q, idx) => (

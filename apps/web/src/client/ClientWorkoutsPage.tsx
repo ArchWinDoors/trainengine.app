@@ -33,6 +33,8 @@ interface AssignedWorkout {
   schedule_weeks?: number[] | null;
   workout_notes: string | null;
   exercise_count: number;
+  completed_today?: boolean;
+  last_completed_at?: string | null;
 }
 
 interface ProgramScheduleInfo {
@@ -50,7 +52,7 @@ function formatWeeksLabel(weeks: number[]): string {
   return sorted.map((w) => `W${w}`).join(" · ");
 }
 
-const QUICK_WEIGHTS_KG = [0, 2.5, 5, 7.5, 10, 12.5, 15, 20, 25, 30, 40, 50];
+const QUICK_WEIGHTS_KG = [0, 2, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
 
 interface RoutineExercise {
   id: string;
@@ -276,6 +278,7 @@ export function ClientWorkoutsPage() {
   const [selectedSchemaId, setSelectedSchemaId] = useState<string | null>(() => searchParams.get("schema"));
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | null>(null);
   const [selectedWeekFilter, setSelectedWeekFilter] = useState<number | "all" | null>(null);
+  const [showCompletedToday, setShowCompletedToday] = useState(false);
   const todayIsoDow = getTodayIsoDow();
   const [swapTarget, setSwapTarget] = useState<{
     sectionId: string;
@@ -1252,13 +1255,30 @@ export function ClientWorkoutsPage() {
                 );
               })}
 
-              <button
-                type="button"
-                onClick={() => void finishWorkout(false)}
-                className="w-full h-[52px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer mt-1"
-              >
-                Finish Workout
-              </button>
+              <div className="flex flex-col gap-2.5 mt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExerciseSearch("");
+                    setNewSectionTitle("");
+                    setNewSectionType("regular");
+                    setNewSectionSelectedIds([]);
+                    setAddSectionOpen(true);
+                  }}
+                  className="w-full h-11 rounded-full bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle hover:border-primary text-sm font-semibold text-on-surface inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Icon name="library_add" size={18} className="text-primary" />
+                  <span>Add Section</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void finishWorkout(false)}
+                  className="w-full h-[52px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-semibold text-[15px] cursor-pointer"
+                >
+                  Finish Workout
+                </button>
+              </div>
             </>
           ) : (
             /* ACTIVE SECTION SET LOGGER */
@@ -1500,9 +1520,15 @@ export function ClientWorkoutsPage() {
                     {/* Dynamic Logging Grid (#242528) */}
                     {!isCollapsed && (
                     <div className="p-2.5 sm:p-3.5 flex flex-col gap-2">
+                      {(() => {
+                        const gridColsTemplate = `24px ${cols
+                          .map((c) => (c === "weight" ? "minmax(0, 1.55fr)" : "minmax(0, 1fr)"))
+                          .join(" ")} 34px`;
+                        return (
+                          <>
                       <div
                         className="grid items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted text-center"
-                        style={{ gridTemplateColumns: `24px repeat(${cols.length}, minmax(0, 1fr)) 32px` }}
+                        style={{ gridTemplateColumns: gridColsTemplate }}
                       >
                         <span>Set</span>
                         {cols.map((c) => (
@@ -1527,7 +1553,7 @@ export function ClientWorkoutsPage() {
                           <div
                             key={row.setNumber}
                             className="grid items-center gap-1 sm:gap-1.5"
-                            style={{ gridTemplateColumns: `24px repeat(${cols.length}, minmax(0, 1fr)) 32px` }}
+                            style={{ gridTemplateColumns: gridColsTemplate }}
                           >
                             <span className="h-7 rounded-md bg-surface-card-header text-xs font-semibold flex items-center justify-center tabular-nums">
                               {row.setNumber}
@@ -1591,9 +1617,65 @@ export function ClientWorkoutsPage() {
                                   </div>
                                 );
                               }
-                              if (c === "reps" || c === "weight") {
-                                const step = c === "weight" ? 2.5 : 1;
-                                const stepField = c === "weight" ? "weightKg" : "reps";
+                              if (c === "weight") {
+                                const valStr = String(row[field] ?? "");
+                                const hasClearable = valStr.length > 0 && valStr !== "0";
+                                return (
+                                  <div key={c} className="flex items-center gap-1 min-w-0">
+                                    <div className="relative flex items-center flex-1 min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden">
+                                      <input
+                                        type="text"
+                                        inputMode="decimal"
+                                        value={valStr}
+                                        placeholder="0"
+                                        onFocus={placeCursorStart}
+                                        onChange={(e) =>
+                                          updateCell(
+                                            ex.exerciseId,
+                                            row.setNumber,
+                                            field,
+                                            e.target.value.replace(/[^0-9.]/g, "")
+                                          )
+                                        }
+                                        className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none ${
+                                          hasClearable ? "pl-1.5 pr-6" : "px-1.5"
+                                        } ${row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"}`}
+                                      />
+                                      {hasClearable && (
+                                        <button
+                                          type="button"
+                                          onClick={() => updateCell(ex.exerciseId, row.setNumber, field, "")}
+                                          aria-label={`Clear weight for set ${row.setNumber}`}
+                                          title="Clear weight"
+                                          className="absolute right-1 w-5 h-5 rounded-full bg-surface-card-header/90 hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer transition-colors"
+                                        >
+                                          <Icon name="close" size={12} />
+                                        </button>
+                                      )}
+                                    </div>
+                                    {/* Horizontal (+ | -) pill to the right of weight, 1 kg increments */}
+                                    <div className="inline-flex items-center h-9 sm:h-10 rounded-full bg-surface-card-header border border-outline-subtle divide-x divide-outline-subtle overflow-hidden shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "weightKg", 1)}
+                                        aria-label={`Increase weight by 1 kg for set ${row.setNumber}`}
+                                        className="w-7 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
+                                      >
+                                        <Icon name="add" size={14} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "weightKg", -1)}
+                                        aria-label={`Decrease weight by 1 kg for set ${row.setNumber}`}
+                                        className="w-7 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
+                                      >
+                                        <Icon name="remove" size={14} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              }
+                              if (c === "reps") {
                                 const stepBtnWidth = cols.length >= 3 ? "w-5 sm:w-7" : "w-6 sm:w-7";
                                 return (
                                   <div
@@ -1602,15 +1684,15 @@ export function ClientWorkoutsPage() {
                                   >
                                     <button
                                       type="button"
-                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, stepField, -step)}
-                                      aria-label={`Decrease ${c} for set ${row.setNumber}`}
+                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "reps", -1)}
+                                      aria-label={`Decrease reps for set ${row.setNumber}`}
                                       className={`${stepBtnWidth} h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0`}
                                     >
                                       <Icon name="remove" size={13} />
                                     </button>
                                     <input
                                       type="text"
-                                      inputMode={c === "reps" ? "numeric" : "decimal"}
+                                      inputMode="numeric"
                                       value={String(row[field])}
                                       onFocus={placeCursorStart}
                                       onChange={(e) =>
@@ -1618,9 +1700,7 @@ export function ClientWorkoutsPage() {
                                           ex.exerciseId,
                                           row.setNumber,
                                           field,
-                                          c === "reps"
-                                            ? e.target.value.replace(/[^0-9]/g, "")
-                                            : e.target.value.replace(/[^0-9.]/g, "")
+                                          e.target.value.replace(/[^0-9]/g, "")
                                         )
                                       }
                                       className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none px-0.5 ${
@@ -1629,8 +1709,8 @@ export function ClientWorkoutsPage() {
                                     />
                                     <button
                                       type="button"
-                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, stepField, step)}
-                                      aria-label={`Increase ${c} for set ${row.setNumber}`}
+                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "reps", 1)}
+                                      aria-label={`Increase reps for set ${row.setNumber}`}
                                       className={`${stepBtnWidth} h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0`}
                                     >
                                       <Icon name="add" size={13} />
@@ -1675,6 +1755,9 @@ export function ClientWorkoutsPage() {
                           </div>
                         );
                       })}
+                          </>
+                        );
+                      })()}
 
                       <div className="flex items-center gap-1.5 sm:gap-2 pt-2">
                         {/* Add Set (+ / -) Pill */}
@@ -1768,17 +1851,17 @@ export function ClientWorkoutsPage() {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => nudgeQuickWeight(ex.exerciseId, -2.5, weightPickerScope)}
+                                onClick={() => nudgeQuickWeight(ex.exerciseId, -1, weightPickerScope)}
                                 className="h-7 px-2.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
                               >
-                                -2.5 kg
+                                -1 kg
                               </button>
                               <button
                                 type="button"
-                                onClick={() => nudgeQuickWeight(ex.exerciseId, 2.5, weightPickerScope)}
+                                onClick={() => nudgeQuickWeight(ex.exerciseId, 1, weightPickerScope)}
                                 className="h-7 px-2.5 rounded-full bg-surface-card-elevated border border-outline-subtle text-[11px] font-semibold hover:border-primary cursor-pointer tabular-nums"
                               >
-                                +2.5 kg
+                                +1 kg
                               </button>
                             </div>
                           </div>
@@ -2061,9 +2144,81 @@ export function ClientWorkoutsPage() {
             return wks.length === 0 || wks.includes(effectiveWeek);
           });
 
-          const visibleWorkouts = weekFilteredWorkouts.filter((w) =>
-            selectedDayFilter === null ? true : (w.schedule_days ?? []).includes(selectedDayFilter)
-          );
+          const activeDayNum = selectedDayFilter ?? todayIsoDow;
+          const activeDayLabel = WEEK_DAYS.find((d) => d.num === activeDayNum)?.label ?? "Today";
+          const isViewingToday = selectedDayFilter === null || selectedDayFilter === todayIsoDow;
+
+          const completedTodayWorkouts = weekFilteredWorkouts.filter((w) => Boolean(w.completed_today));
+          const activeDayPool = isViewingToday
+            ? weekFilteredWorkouts.filter((w) => !w.completed_today)
+            : weekFilteredWorkouts;
+
+          const suggestedWorkouts = activeDayPool.filter((w) => (w.schedule_days ?? []).includes(activeDayNum));
+          const otherWorkouts = activeDayPool.filter((w) => !(w.schedule_days ?? []).includes(activeDayNum));
+
+          function renderWorkoutCard(w: AssignedWorkout, badgeMode: "suggested" | "other" | "completed") {
+            const days = w.schedule_days ?? [];
+            const weeks = w.schedule_weeks ?? [];
+            const weekTag = formatWeeksLabel(weeks);
+            return (
+              <button
+                key={w.assignment_id}
+                type="button"
+                onClick={() => setSelectedSchemaId(w.schema_id)}
+                className={`text-left rounded-3xl overflow-hidden bg-surface-card border transition-colors cursor-pointer ${
+                  badgeMode === "suggested"
+                    ? "border-primary-border hover:border-primary"
+                    : badgeMode === "completed"
+                      ? "border-success/30 hover:border-success/60 opacity-85"
+                      : "border-outline-subtle hover:border-primary-border"
+                }`}
+              >
+                <div className="bg-gradient-to-r from-primary-tint to-surface-card-elevated p-5 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                      <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold uppercase tracking-wider">
+                        {w.exercise_count} EXERCISES
+                      </span>
+                      {badgeMode === "suggested" && (
+                        <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary text-on-primary text-[11px] font-bold uppercase tracking-wider">
+                          {isViewingToday ? "Suggested Today" : `Suggested · ${activeDayLabel}`}
+                        </span>
+                      )}
+                      {badgeMode === "completed" && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-success-tint border border-success/30 text-success text-[11px] font-bold uppercase tracking-wider">
+                          <Icon name="check" size={12} />
+                          <span>Completed Today</span>
+                        </span>
+                      )}
+                      {weekTag && (
+                        <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-primary-border/60 text-primary text-[11px] font-semibold">
+                          {weekTag}
+                        </span>
+                      )}
+                      {days.length > 0 && (
+                        <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-outline-subtle text-on-surface-secondary text-[11px] font-medium">
+                          {days.map((d) => WEEK_DAYS.find((x) => x.num === d)?.label).filter(Boolean).join(" · ")}
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="text-lg font-bold">{w.title}</h2>
+                    {w.workout_notes && (
+                      <p className="text-xs text-on-surface-secondary mt-1 line-clamp-2">{w.workout_notes}</p>
+                    )}
+                  </div>
+                  <span
+                    className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
+                      badgeMode === "completed"
+                        ? "bg-success-tint text-success border border-success/30"
+                        : "bg-primary text-on-primary"
+                    }`}
+                  >
+                    <Icon name={badgeMode === "completed" ? "check" : "play_arrow"} size={24} filled={badgeMode !== "completed"} />
+                  </span>
+                </div>
+              </button>
+            );
+          }
 
           if (workoutsTab === "history") {
             return (
@@ -2225,71 +2380,68 @@ export function ClientWorkoutsPage() {
                 </section>
               )}
 
-              <div className="flex flex-col gap-3">
-                {visibleWorkouts.map((w) => {
-                  const days = w.schedule_days ?? [];
-                  const weeks = w.schedule_weeks ?? [];
-                  const appliesToCurrentWeek = weeks.length === 0 || weeks.includes(currentWeek);
-                  const isScheduledToday = days.includes(todayIsoDow) && appliesToCurrentWeek;
-                  const weekTag = formatWeeksLabel(weeks);
-                  return (
+              {/* Completed Today Collapsible Summary (completed workouts disappear from active day list) */}
+              {isViewingToday && completedTodayWorkouts.length > 0 && (
+                <section className="rounded-2xl bg-success-tint/60 border border-success/30 px-4 py-3 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Icon name="check_circle" size={18} className="text-success shrink-0" />
+                      <span className="text-xs sm:text-sm font-semibold text-success truncate">
+                        Completed today ({completedTodayWorkouts.length}):{" "}
+                        {completedTodayWorkouts.map((w) => w.title).join(", ")}
+                      </span>
+                    </div>
                     <button
-                      key={w.assignment_id}
                       type="button"
-                      onClick={() => setSelectedSchemaId(w.schema_id)}
-                      className={`text-left rounded-3xl overflow-hidden bg-surface-card border transition-colors cursor-pointer ${
-                        isScheduledToday
-                          ? "border-primary-border hover:border-primary"
-                          : "border-outline-subtle hover:border-primary-border"
-                      }`}
+                      onClick={() => setShowCompletedToday((v) => !v)}
+                      className="text-[11px] font-semibold text-success hover:underline shrink-0 cursor-pointer"
                     >
-                      <div className="bg-gradient-to-r from-primary-tint to-surface-card-elevated p-5 flex items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                            <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary-tint border border-primary-border text-primary text-[11px] font-semibold uppercase tracking-wider">
-                              {w.exercise_count} EXERCISES
-                            </span>
-                            {isScheduledToday && (
-                              <span className="inline-block px-2.5 py-0.5 rounded-md bg-primary text-on-primary text-[11px] font-bold uppercase tracking-wider">
-                                Today
-                              </span>
-                            )}
-                            {weekTag && (
-                              <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-primary-border/60 text-primary text-[11px] font-semibold">
-                                {weekTag}
-                              </span>
-                            )}
-                            {days.length > 0 && (
-                              <span className="inline-block px-2.5 py-0.5 rounded-md bg-surface-card/80 border border-outline-subtle text-on-surface-secondary text-[11px] font-medium">
-                                {days.map((d) => WEEK_DAYS.find((x) => x.num === d)?.label).filter(Boolean).join(" · ")}
-                              </span>
-                            )}
-                          </div>
-                          <h2 className="text-lg font-bold">{w.title}</h2>
-                          {w.workout_notes && (
-                            <p className="text-xs text-on-surface-secondary mt-1 line-clamp-2">{w.workout_notes}</p>
-                          )}
-                        </div>
-                        <span className="w-11 h-11 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
-                          <Icon name="play_arrow" size={24} filled />
-                        </span>
-                      </div>
+                      {showCompletedToday ? "Hide" : "Show"}
                     </button>
-                  );
-                })}
-                {selectedDayFilter !== null && visibleWorkouts.length === 0 && (
-                  <div className="bg-surface-card border border-outline-subtle rounded-2xl p-6 text-center text-sm text-on-surface-muted">
-                    Rest day! No workouts scheduled on{" "}
-                    <strong>{WEEK_DAYS.find((d) => d.num === selectedDayFilter)?.label}</strong>
-                    {typeof effectiveWeek === "number" ? ` in Week ${effectiveWeek}` : ""}.
                   </div>
-                )}
-                {allWorkouts.length === 0 && (
-                  <div className="bg-surface-card border border-outline-subtle rounded-2xl p-8 text-center text-sm text-on-surface-muted">
-                    No workouts assigned yet. Your coach will publish your program here shortly.
+                  {showCompletedToday && (
+                    <div className="flex flex-col gap-2.5 pt-1">
+                      {completedTodayWorkouts.map((w) => renderWorkoutCard(w, "completed"))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Trainer Suggested Workouts for Today / Selected Day */}
+              {suggestedWorkouts.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                      {isViewingToday ? "Trainer Suggested for Today" : `Trainer Suggested · ${activeDayLabel}`}
+                    </span>
+                    <span className="text-[11px] text-on-surface-muted">Tap to start</span>
                   </div>
-                )}
-              </div>
+                  {suggestedWorkouts.map((w) => renderWorkoutCard(w, "suggested"))}
+                </div>
+              )}
+
+              {/* All Other Program Workouts — Client Can Freely Choose Any Workout */}
+              {otherWorkouts.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  {suggestedWorkouts.length > 0 && (
+                    <div className="flex items-center justify-between px-1 pt-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                        Or Choose Any Workout
+                      </span>
+                      <span className="text-[11px] text-on-surface-muted">
+                        {otherWorkouts.length} available
+                      </span>
+                    </div>
+                  )}
+                  {otherWorkouts.map((w) => renderWorkoutCard(w, "other"))}
+                </div>
+              )}
+
+              {allWorkouts.length === 0 && (
+                <div className="bg-surface-card border border-outline-subtle rounded-2xl p-8 text-center text-sm text-on-surface-muted">
+                  No workouts assigned yet. Your coach will publish your program here shortly.
+                </div>
+              )}
             </>
           );
         })()
@@ -2394,6 +2546,23 @@ export function ClientWorkoutsPage() {
       {/* Add Section Modal (from ··· overflow menu) */}
       <ModalDialog open={addSectionOpen} onClose={() => setAddSectionOpen(false)} title="Add Section">
         <form onSubmit={handleAddSectionSubmit} className="flex flex-col gap-4">
+          <div className="flex flex-wrap gap-1.5">
+            {["Warmup", "Main Workout", "Finisher", "Core", "Cooldown"].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setNewSectionTitle(preset)}
+                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                  newSectionTitle === preset
+                    ? "bg-primary border-primary text-on-primary"
+                    : "bg-surface-card-elevated border-outline-subtle text-on-surface-secondary hover:text-on-surface"
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
           <div className="grid grid-cols-3 gap-2">
             <label className="col-span-2 flex flex-col gap-1 min-w-0">
               <span className="text-xs text-on-surface-secondary">Section Name</span>

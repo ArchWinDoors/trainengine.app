@@ -21,7 +21,12 @@ import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
 import { verifyCustomDomain } from "../lib/domainVerify.js";
-import { sendClientInviteEmail, sendClientOnboardingEmail, sendPasswordResetEmail } from "../lib/email.js";
+import {
+  sendCheckInReminderEmail,
+  sendClientInviteEmail,
+  sendClientOnboardingEmail,
+  sendPasswordResetEmail,
+} from "../lib/email.js";
 import { AiPlanSessionSchema, generateAiPlanFromOnboarding, isGeminiConfigured } from "../lib/gemini.js";
 import { createExerciseMediaUploadUrl, resolveCdnUrl } from "../lib/s3.js";
 import {
@@ -1568,13 +1573,16 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     const trainerId = req.authUser!.trainerId!;
     const template = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const res = await db.query(
-        `INSERT INTO checkin_templates (trainer_id, title, banner_image_url, questions)
-         VALUES ($1, $2, $3, $4::jsonb)
+        `INSERT INTO checkin_templates (trainer_id, title, banner_image_url, trigger_mode, reminder_enabled, reminder_time, questions)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
          RETURNING *`,
         [
           trainerId,
           parsed.data.title,
           parsed.data.bannerImageUrl ?? null,
+          parsed.data.triggerMode,
+          parsed.data.reminderEnabled,
+          parsed.data.reminderTime ?? null,
           JSON.stringify(parsed.data.questions),
         ]
       );
@@ -1594,13 +1602,19 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         `UPDATE checkin_templates
          SET title = $2,
              banner_image_url = $3,
-             questions = $4::jsonb
-         WHERE id = $1 AND trainer_id = $5
+             trigger_mode = $4,
+             reminder_enabled = $5,
+             reminder_time = $6,
+             questions = $7::jsonb
+         WHERE id = $1 AND trainer_id = $8
          RETURNING *`,
         [
           req.params.id,
           parsed.data.title,
           parsed.data.bannerImageUrl ?? null,
+          parsed.data.triggerMode,
+          parsed.data.reminderEnabled,
+          parsed.data.reminderTime ?? null,
           JSON.stringify(parsed.data.questions),
           trainerId,
         ]
@@ -1684,6 +1698,56 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         );
       });
       return reply.send({ ok: true });
+    }
+  );
+
+  // Send a branded reminder email to the client for an assigned Daily/Weekly/Post-Workout check-in
+  app.post<{ Params: { clientId: string; assignmentId: string } }>(
+    "/api/trainer/clients/:clientId/checkins/:assignmentId/remind",
+    trainerOnly,
+    async (req, reply) => {
+      const trainerId = req.authUser!.trainerId!;
+      const info = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        const res = await db.query<{
+          assignment_id: string;
+          template_id: string;
+          title: string;
+          client_email: string;
+          client_name: string;
+        }>(
+          `SELECT a.id AS assignment_id, ct.id AS template_id, ct.title,
+                  u.email AS client_email, u.full_name AS client_name
+           FROM client_checkin_assignments a
+           JOIN checkin_templates ct ON ct.id = a.template_id
+           JOIN users u ON u.id = a.client_id
+           WHERE a.id = $1 AND a.client_id = $2 AND a.trainer_id = $3 AND a.is_active = TRUE
+           LIMIT 1`,
+          [req.params.assignmentId, req.params.clientId, trainerId]
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!info) return reply.code(404).send({ error: "Check-in assignment not found" });
+
+      const host = req.tenant?.hostname || config.PLATFORM_DOMAIN;
+      const proto = config.NODE_ENV === "production" ? "https" : "http";
+      const checkInUrl = `${proto}://${host}/app/check-in?templateId=${encodeURIComponent(info.template_id)}`;
+      const emailRes = await sendCheckInReminderEmail({
+        to: info.client_email,
+        recipientName: info.client_name,
+        brandName: req.tenant?.brandName ?? "TrainEngine",
+        primaryColorHex: req.tenant?.tokens.primary ?? "#34D399",
+        checkInTitle: info.title,
+        checkInUrl,
+      });
+
+      await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+        await db.query(
+          `UPDATE client_checkin_assignments SET last_reminded_date = CURRENT_DATE WHERE id = $1`,
+          [info.assignment_id]
+        );
+      });
+
+      return reply.send({ ok: true, emailed: emailRes.sent, error: emailRes.error ?? null });
     }
   );
 
@@ -1828,7 +1892,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  // Upload custom studio artwork: slot = 'logo', 'logo-light', 'icon', 'icon-light', 'hero', 'about-photo', or 'about-signature'
+  // Upload custom studio artwork: slot = 'logo', 'logo-light', 'icon', 'icon-light', 'hero', 'about-photo', 'about-signature', or 'about-signature-light'
   app.post<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const rawSlot = (req.query.slot || "logo").toLowerCase();
@@ -1845,7 +1909,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
                 ? "about-photo"
                 : rawSlot === "about-signature"
                   ? "about-signature"
-                  : "logo";
+                  : rawSlot === "about-signature-light"
+                    ? "about-signature-light"
+                    : "logo";
 
     const file = await req.file();
     if (!file) {
@@ -1888,7 +1954,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
                   ? `UPDATE trainer_branding SET landing_config = jsonb_set(COALESCE(landing_config, '{}'::jsonb), '{aboutPhotoUrl}', to_jsonb($2::text), true), updated_at = now() WHERE trainer_id = $1 RETURNING *`
                   : slot === "about-signature"
                     ? `UPDATE trainer_branding SET landing_config = jsonb_set(COALESCE(landing_config, '{}'::jsonb), '{aboutSignatureUrl}', to_jsonb($2::text), true), updated_at = now() WHERE trainer_id = $1 RETURNING *`
-                    : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+                    : slot === "about-signature-light"
+                      ? `UPDATE trainer_branding SET landing_config = jsonb_set(COALESCE(landing_config, '{}'::jsonb), '{aboutSignatureLightUrl}', to_jsonb($2::text), true), updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                      : `UPDATE trainer_branding SET logo_url = $2, favicon_url = COALESCE(favicon_url, $2), updated_at = now() WHERE trainer_id = $1 RETURNING *`;
       const res = await db.query(sql, [trainerId, mediaUrl]);
       return res.rows[0];
     });
@@ -1905,6 +1973,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
       heroBannerUrl: updated.hero_banner_url,
       aboutPhotoUrl: typeof lc.aboutPhotoUrl === "string" ? lc.aboutPhotoUrl : null,
       aboutSignatureUrl: typeof lc.aboutSignatureUrl === "string" ? lc.aboutSignatureUrl : null,
+      aboutSignatureLightUrl: typeof lc.aboutSignatureLightUrl === "string" ? lc.aboutSignatureLightUrl : null,
       branding: updated,
       derivedTokens: deriveBrandTokens(updated.primary_color_hex, updated.header_gradient_end_hex),
     });
@@ -1926,7 +1995,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
                 ? "about-photo"
                 : rawSlot === "about-signature"
                   ? "about-signature"
-                  : "logo";
+                  : rawSlot === "about-signature-light"
+                    ? "about-signature-light"
+                    : "logo";
     const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const sql =
         slot === "icon"
@@ -1941,7 +2012,9 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
                   ? `UPDATE trainer_branding SET landing_config = COALESCE(landing_config, '{}'::jsonb) - 'aboutPhotoUrl', updated_at = now() WHERE trainer_id = $1 RETURNING *`
                   : slot === "about-signature"
                     ? `UPDATE trainer_branding SET landing_config = COALESCE(landing_config, '{}'::jsonb) - 'aboutSignatureUrl', updated_at = now() WHERE trainer_id = $1 RETURNING *`
-                    : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
+                    : slot === "about-signature-light"
+                      ? `UPDATE trainer_branding SET landing_config = COALESCE(landing_config, '{}'::jsonb) - 'aboutSignatureLightUrl', updated_at = now() WHERE trainer_id = $1 RETURNING *`
+                      : `UPDATE trainer_branding SET logo_url = NULL, updated_at = now() WHERE trainer_id = $1 RETURNING *`;
       const res = await db.query(sql, [trainerId]);
       return res.rows[0];
     });

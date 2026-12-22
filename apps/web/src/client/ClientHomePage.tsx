@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
@@ -16,6 +16,10 @@ interface HomeResponse {
   checkins: Array<{
     assignment_id: string;
     template_id: string;
+    cadence?: "post_workout" | "daily" | "weekly";
+    trigger_mode?: "post_workout" | "daily" | "weekly";
+    reminder_enabled?: boolean;
+    reminder_time?: string | null;
     title: string;
     question_count: number;
     completed_today: boolean;
@@ -48,6 +52,52 @@ export function ClientHomePage() {
     queryKey: ["client-home"],
     queryFn: () => apiFetch<HomeResponse>("/api/client/home"),
   });
+
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | "unsupported">(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+    return window.Notification.permission;
+  });
+
+  const pendingDailyCheckins = (data?.checkins ?? []).filter(
+    (c) => !c.completed_today && (c.cadence === "daily" || c.trigger_mode === "daily")
+  );
+
+  // Fire a once-per-day browser/PWA notification reminder if the client has an incomplete Daily Check-In
+  // and has granted browser notification permission.
+  useEffect(() => {
+    if (notifPerm !== "granted" || pendingDailyCheckins.length === 0) return;
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const todayKey = new Date().toISOString().slice(0, 10);
+    for (const c of pendingDailyCheckins) {
+      const storageKey = `te_daily_checkin_notified_${c.template_id}_${todayKey}`;
+      if (window.localStorage.getItem(storageKey)) continue;
+      if (c.reminder_time) {
+        const [hh, mm] = c.reminder_time.split(":").map(Number);
+        const now = new Date();
+        if (Number.isFinite(hh) && Number.isFinite(mm)) {
+          if (now.getHours() * 60 + now.getMinutes() < hh * 60 + mm) continue;
+        }
+      }
+      try {
+        new window.Notification(`${tenant?.brandName ?? "TrainEngine"} — ${c.title}`, {
+          body: "Friendly reminder to complete your Daily Check-In today.",
+        });
+        window.localStorage.setItem(storageKey, "1");
+      } catch {
+        // Notification API blocked in embedded WebView
+      }
+    }
+  }, [notifPerm, pendingDailyCheckins.length, tenant?.brandName]);
+
+  async function requestDailyReminders() {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    try {
+      const res = await window.Notification.requestPermission();
+      setNotifPerm(res);
+    } catch {
+      // Ignore permission errors
+    }
+  }
 
   const toggleHabit = useMutation({
     mutationFn: (h: HomeResponse["habits"][number]) =>
@@ -139,89 +189,141 @@ export function ClientHomePage() {
           {isLoading ? (
             <div className="py-6 text-center text-sm text-on-surface-muted">Loading today&apos;s plan…</div>
           ) : (
-            <ul className="divide-y divide-outline-subtle -mx-4">
-              {(data?.todayWorkouts ?? []).map((w) => (
-                <li key={w.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
-                  <Link
-                    to={`/app/workouts?schema=${w.schema_id}`}
-                    className="flex items-center gap-3 min-w-0 flex-1"
-                  >
-                    <div className="w-10 h-10 rounded-full bg-primary-tint border border-primary-border flex items-center justify-center text-primary shrink-0">
-                      <Icon name="fitness_center" size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-semibold truncate">{w.title}</div>
-                      <div className="text-xs text-primary font-medium">
-                        {w.completed_today ? "Completed today" : "Scheduled for today · Tap to start"}
-                      </div>
-                    </div>
-                  </Link>
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                      w.completed_today
-                        ? "bg-primary text-on-primary"
-                        : "border-2 border-primary"
-                    }`}
-                  >
-                    {w.completed_today && <Icon name="check" size={16} />}
-                  </span>
-                </li>
-              ))}
-
-              {data?.checkins.map((c) => (
-                <li key={c.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
-                  <Link to={`/app/check-in?template=${c.template_id}`} className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-primary shrink-0">
-                      <Icon name="assignment" size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-semibold truncate">{c.title}</div>
-                      <div className="text-xs text-on-surface-secondary">
-                        {c.completed_today ? "Completed" : `Not Started · ${c.question_count} questions`}
-                      </div>
-                    </div>
-                  </Link>
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                      c.completed_today
-                        ? "bg-primary text-on-primary"
-                        : "border-2 border-outline-strong"
-                    }`}
-                  >
-                    {c.completed_today && <Icon name="check" size={16} />}
-                  </span>
-                </li>
-              ))}
-
-              {data?.habits.map((h) => (
-                <li key={h.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-primary shrink-0">
-                      <Icon name={h.icon_key || "target"} size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-semibold truncate">{h.title}</div>
-                      <div className="text-xs text-on-surface-secondary tabular-nums">
-                        {Number(h.logged_value)}/{Number(h.target_value)} {h.unit}
-                      </div>
-                    </div>
+            <>
+              {pendingDailyCheckins.length > 0 && (
+                <div className="rounded-2xl bg-primary-tint/50 border border-primary-border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Icon name="notifications_active" size={17} className="text-primary shrink-0" />
+                    <span className="text-on-surface">
+                      <strong>Reminder:</strong> {pendingDailyCheckins[0].title} is ready in your tasks today.
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleHabit.mutate(h)}
-                    aria-pressed={h.completed}
-                    aria-label={`Toggle ${h.title}`}
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                      h.completed
-                        ? "bg-primary text-on-primary"
-                        : "border-2 border-outline-strong hover:border-primary"
-                    }`}
-                  >
-                    {h.completed && <Icon name="check" size={16} />}
-                  </button>
-                </li>
-              ))}
-            </ul>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {notifPerm === "default" && (
+                      <button
+                        type="button"
+                        onClick={() => void requestDailyReminders()}
+                        className="h-7 px-2.5 rounded-full bg-surface-card border border-outline-subtle text-on-surface-secondary hover:text-on-surface text-[11px] font-semibold cursor-pointer"
+                      >
+                        Enable Alerts
+                      </button>
+                    )}
+                    <Link
+                      to={`/app/check-in?templateId=${pendingDailyCheckins[0].template_id}`}
+                      className="h-7 px-3 rounded-full bg-primary text-on-primary text-[11px] font-semibold inline-flex items-center"
+                    >
+                      Open
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              <ul className="divide-y divide-outline-subtle -mx-4">
+                {(data?.todayWorkouts ?? [])
+                  .filter((w) => !w.completed_today)
+                  .map((w) => (
+                    <li key={w.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
+                      <Link
+                        to={`/app/workouts?schema=${w.schema_id}`}
+                        className="flex items-center gap-3 min-w-0 flex-1"
+                      >
+                        <div className="w-10 h-10 rounded-full bg-primary-tint border border-primary-border flex items-center justify-center text-primary shrink-0">
+                          <Icon name="fitness_center" size={20} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[15px] font-semibold truncate">{w.title}</div>
+                          <div className="text-xs text-primary font-medium">
+                            Trainer suggested today · Tap to start
+                          </div>
+                        </div>
+                      </Link>
+                      <span className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 border-2 border-primary" />
+                    </li>
+                  ))}
+
+                {data?.checkins.map((c) => {
+                  const cadenceLabel =
+                    c.cadence === "daily" || c.trigger_mode === "daily"
+                      ? "Daily Check-In"
+                      : c.cadence === "weekly" || c.trigger_mode === "weekly"
+                        ? "Weekly Check-In"
+                        : "Post Workout";
+                  return (
+                    <li key={c.assignment_id} className="px-4 py-3 flex items-center justify-between gap-3">
+                      <Link to={`/app/check-in?templateId=${c.template_id}`} className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-primary shrink-0">
+                          <Icon name="assignment" size={20} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[15px] font-semibold truncate">{c.title}</div>
+                          <div className="text-xs text-on-surface-secondary">
+                            {c.completed_today
+                              ? "Completed today"
+                              : `${cadenceLabel} · Not Started · ${c.question_count} questions`}
+                          </div>
+                        </div>
+                      </Link>
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                          c.completed_today
+                            ? "bg-primary text-on-primary"
+                            : "border-2 border-outline-strong"
+                        }`}
+                      >
+                        {c.completed_today && <Icon name="check" size={16} />}
+                      </span>
+                    </li>
+                  );
+                })}
+
+                {data?.habits.map((h) => (
+                  <li key={h.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-surface-card-elevated border border-outline-subtle flex items-center justify-center text-primary shrink-0">
+                        <Icon name={h.icon_key || "target"} size={20} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-semibold truncate">{h.title}</div>
+                        <div className="text-xs text-on-surface-secondary tabular-nums">
+                          {Number(h.logged_value)}/{Number(h.target_value)} {h.unit}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleHabit.mutate(h)}
+                      aria-pressed={h.completed}
+                      aria-label={`Toggle ${h.title}`}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                        h.completed
+                          ? "bg-primary text-on-primary"
+                          : "border-2 border-outline-strong hover:border-primary"
+                      }`}
+                    >
+                      {h.completed && <Icon name="check" size={16} />}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {(data?.todayWorkouts ?? []).some((w) => w.completed_today) && (
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-success">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Icon name="check_circle" size={16} />
+                    <span>
+                      Workout completed today:{" "}
+                      {(data?.todayWorkouts ?? [])
+                        .filter((w) => w.completed_today)
+                        .map((w) => w.title)
+                        .join(", ")}
+                    </span>
+                  </span>
+                  <Link to="/app/workouts" className="text-primary font-semibold hover:underline">
+                    Choose another
+                  </Link>
+                </div>
+              )}
+            </>
           )}
         </section>
 

@@ -121,6 +121,9 @@ export function TrainerLandingPage() {
   );
   const instagramHref = safeHref(landing.instagramUrl);
   const youtubeHref = safeHref(landing.youtubeUrl);
+  const activeSignatureUrl = isLight
+    ? landing.aboutSignatureLightUrl || landing.aboutSignatureUrl
+    : landing.aboutSignatureUrl || landing.aboutSignatureLightUrl;
 
   useEffect(() => {
     document.title = brandName;
@@ -386,22 +389,27 @@ export function TrainerLandingPage() {
         {/* About & Contact Section */}
         {(landing.aboutBody ||
           landing.aboutPhotoUrl ||
-          landing.aboutSignatureUrl ||
+          activeSignatureUrl ||
           landing.contactEmail ||
           instagramHref ||
           youtubeHref) && (
           <section id="about" className="border-t border-outline-subtle bg-surface-card/60">
             <div className="max-w-[1180px] mx-auto px-5 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
               <div className="lg:col-span-7 flex flex-col gap-5">
-                <div className="flow-root">
+                <div className="flow-root text-center sm:text-left">
+                  {/* Mobile eyebrow sits centered above the profile picture */}
+                  <span className="block sm:hidden text-xs font-semibold uppercase tracking-widest text-primary mb-3">
+                    {landing.aboutEyebrow || "About"}
+                  </span>
                   {landing.aboutPhotoUrl && (
                     <img
                       src={landing.aboutPhotoUrl}
                       alt={landing.aboutTitle || brandName}
-                      className="w-36 h-44 sm:w-44 sm:h-52 sm:float-left sm:mr-6 mb-4 sm:mb-3 rounded-2xl object-cover object-top border border-outline-subtle shadow-lg"
+                      className="w-40 h-48 mx-auto sm:mx-0 sm:w-44 sm:h-52 sm:float-left sm:mr-6 mb-4 sm:mb-3 rounded-2xl object-cover object-top border border-outline-subtle shadow-lg"
                     />
                   )}
-                  <span className="block text-xs font-semibold uppercase tracking-widest text-primary">
+                  {/* Desktop eyebrow sits beside the floated portrait */}
+                  <span className="hidden sm:block text-xs font-semibold uppercase tracking-widest text-primary">
                     {landing.aboutEyebrow || "About"}
                   </span>
                   <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1 mb-3">
@@ -414,12 +422,12 @@ export function TrainerLandingPage() {
                   )}
                 </div>
 
-                {landing.aboutSignatureUrl && (
-                  <div className="pt-3 border-t border-outline-subtle/70">
+                {activeSignatureUrl && (
+                  <div className="pt-3 border-t border-outline-subtle/70 flex justify-center sm:justify-start">
                     <img
-                      src={landing.aboutSignatureUrl}
+                      src={activeSignatureUrl}
                       alt={`${brandName} signature`}
-                      className="max-h-20 w-auto max-w-[260px] object-contain object-left"
+                      className="max-h-20 w-auto max-w-[260px] object-contain object-center sm:object-left"
                     />
                   </div>
                 )}
