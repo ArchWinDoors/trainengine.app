@@ -135,12 +135,29 @@ export async function initNativeShell(): Promise<void> {
 }
 
 export function triggerHaptic(kind: "light" | "medium" | "success" = "light"): void {
-  if (!isNativeApp()) return;
-  if (kind === "success") {
-    void Haptics.notification({ type: NotificationType.Success }).catch(() => undefined);
-  } else if (kind === "medium") {
-    void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => undefined);
-  } else {
-    void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
+  if (isNativeApp()) {
+    if (kind === "success") {
+      void Haptics.notification({ type: NotificationType.Success }).catch(() => undefined);
+    } else if (kind === "medium") {
+      void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => undefined);
+    } else {
+      void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
+    }
+    return;
+  }
+
+  // Web / Android PWA fallback via Vibration API (must run synchronously inside user gesture)
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      if (kind === "success") {
+        navigator.vibrate([22, 45, 36]);
+      } else if (kind === "medium") {
+        navigator.vibrate(24);
+      } else {
+        navigator.vibrate(12);
+      }
+    }
+  } catch {
+    // Vibration API unavailable or blocked
   }
 }

@@ -205,6 +205,186 @@ interface SetRowState {
   isCompleted: boolean;
 }
 
+function SwipeableSetRow({
+  isCompleted,
+  onSwipeComplete,
+  onSwipeRemove,
+  children,
+}: {
+  isCompleted: boolean;
+  onSwipeComplete: () => void;
+  onSwipeRemove: () => void;
+  children: React.ReactNode;
+}) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [justCompleted, setJustCompleted] = useState(false);
+
+  const gestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    locked: "horizontal" | "vertical" | null;
+  } | null>(null);
+
+  const THRESHOLD = 74;
+  const MAX_PULL = 116;
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (removing) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    gestureRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      locked: null,
+    };
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId || removing) return;
+
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+
+    if (!g.locked) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+        g.locked = "vertical";
+        return;
+      }
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        g.locked = "horizontal";
+        setIsDragging(true);
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic events
+        }
+      } else {
+        return;
+      }
+    }
+
+    if (g.locked === "horizontal") {
+      // Soft resistance past threshold
+      const clamped = Math.max(-MAX_PULL, Math.min(MAX_PULL, dx));
+      setOffsetX(clamped);
+    }
+  }
+
+  function finishGesture(e: React.PointerEvent<HTMLDivElement>) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const wasHorizontal = g.locked === "horizontal";
+    gestureRef.current = null;
+    if (!wasHorizontal) return;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    setIsDragging(false);
+
+    if (offsetX <= -THRESHOLD) {
+      triggerHaptic("medium");
+      setRemoving(true);
+      setOffsetX(-220);
+      window.setTimeout(() => {
+        onSwipeRemove();
+        setRemoving(false);
+        setOffsetX(0);
+      }, 210);
+      return;
+    }
+
+    if (offsetX >= THRESHOLD) {
+      triggerHaptic("medium");
+      setOffsetX(0);
+      if (!isCompleted) {
+        setJustCompleted(true);
+        onSwipeComplete();
+        window.setTimeout(() => setJustCompleted(false), 450);
+      }
+      return;
+    }
+
+    setOffsetX(0);
+  }
+
+  const swipeRatio = Math.min(1, Math.abs(offsetX) / THRESHOLD);
+  const isLeft = offsetX < -4;
+  const isRight = offsetX > 4;
+
+  return (
+    <div
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finishGesture}
+      onPointerCancel={finishGesture}
+      style={{
+        touchAction: "pan-y",
+        transition: removing ? "max-height 210ms ease-out, opacity 200ms ease-out, margin 200ms ease-out" : undefined,
+        maxHeight: removing ? "0px" : "80px",
+        opacity: removing ? 0 : 1,
+      }}
+      className="relative overflow-hidden rounded-xl"
+    >
+      {/* Underlay swipe feedback: Emerald fade right (Complete) | Red fade left (Remove) */}
+      {(isLeft || isRight || removing || justCompleted) && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none rounded-xl flex items-center justify-between px-3.5"
+          style={{
+            background:
+              isLeft || removing
+                ? `linear-gradient(270deg, rgba(239, 68, 68, ${Math.max(0.18, swipeRatio * 0.55)}), rgba(239, 68, 68, ${Math.max(0.06, swipeRatio * 0.16)}))`
+                : `linear-gradient(90deg, rgba(16, 185, 129, ${Math.max(0.18, (justCompleted ? 0.7 : swipeRatio) * 0.52)}), rgba(16, 185, 129, ${Math.max(0.06, (justCompleted ? 0.4 : swipeRatio) * 0.14)}))`,
+            border:
+              isLeft || removing
+                ? `1px solid rgba(239, 68, 68, ${Math.max(0.25, swipeRatio * 0.65)})`
+                : `1px solid rgba(16, 185, 129, ${Math.max(0.25, (justCompleted ? 0.7 : swipeRatio) * 0.65)})`,
+          }}
+        >
+          <span
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 transition-opacity"
+            style={{ opacity: isRight || justCompleted ? Math.max(0.35, justCompleted ? 1 : swipeRatio) : 0 }}
+          >
+            <Icon name="check_circle" size={18} />
+            <span>{isCompleted ? "Done" : "Complete"}</span>
+          </span>
+          <span
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-red-400 transition-opacity"
+            style={{ opacity: isLeft || removing ? Math.max(0.35, removing ? 1 : swipeRatio) : 0 }}
+          >
+            <span>Remove</span>
+            <Icon name="delete_outline" size={18} />
+          </span>
+        </div>
+      )}
+
+      {/* Foreground interactive set row */}
+      <div
+        className="relative rounded-xl bg-surface-card-body"
+        style={{
+          transform: `translateX(${offsetX}px)`,
+          transition: isDragging ? "none" : "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)",
+          boxShadow: justCompleted ? "inset 0 0 0 1px rgba(16, 185, 129, 0.55)" : undefined,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 interface ActiveExerciseTimer {
   exercise: RoutineExercise | null;
   setNumber: number | null;
@@ -706,6 +886,7 @@ export function ClientWorkoutsPage() {
     const incomplete = rows.filter((r) => !r.isCompleted);
     if (incomplete.length === 0) return;
 
+    triggerHaptic("success");
     setSetsByEx((prev) => ({
       ...prev,
       [ex.exerciseId]: (prev[ex.exerciseId] ?? []).map((r) => ({ ...r, isCompleted: true })),
@@ -823,6 +1004,34 @@ export function ClientWorkoutsPage() {
     });
   }
 
+  function removeSetAt(ex: RoutineExercise, setNumber: number) {
+    if (activeSessionId) {
+      void apiFetch(`/api/client/workouts/sessions/${activeSessionId}/sets`, {
+        method: "DELETE",
+        body: JSON.stringify({ exerciseId: ex.exerciseId, setNumber }),
+      }).catch(() => undefined);
+    }
+    setSetsByEx((prev) => {
+      const list = prev[ex.exerciseId] ?? [];
+      if (list.length <= 1) {
+        return {
+          ...prev,
+          [ex.exerciseId]: list.map((r) => ({
+            ...r,
+            reps: "",
+            weightKg: "",
+            timeSeconds: "",
+            isCompleted: false,
+          })),
+        };
+      }
+      const remaining = list
+        .filter((r) => r.setNumber !== setNumber)
+        .map((r, i) => ({ ...r, setNumber: i + 1 }));
+      return { ...prev, [ex.exerciseId]: remaining };
+    });
+  }
+
   function removeLastSet(exerciseId: string) {
     setSetsByEx((prev) => {
       const list = prev[exerciseId] ?? [];
@@ -845,6 +1054,7 @@ export function ClientWorkoutsPage() {
 
   async function finishWorkout(discard = false) {
     if (!activeSessionId) return;
+    if (!discard) triggerHaptic("success");
     const currentSessionId = activeSessionId;
     const currentRoutineTitle = routine?.title ?? "Workout";
     const res = await apiFetch<{ session: { id: string }; postWorkoutTemplateId?: string | null }>(
@@ -854,7 +1064,6 @@ export function ClientWorkoutsPage() {
         body: JSON.stringify({ durationSeconds: elapsedSec, discard }),
       }
     );
-    if (!discard) triggerHaptic("success");
     qc.invalidateQueries({ queryKey: ["client-workouts-history"] });
     qc.invalidateQueries({ queryKey: ["client-statistics"] });
     qc.invalidateQueries({ queryKey: ["client-home"] });
@@ -1521,9 +1730,9 @@ export function ClientWorkoutsPage() {
                     {!isCollapsed && (
                     <div className="p-2.5 sm:p-3.5 flex flex-col gap-2">
                       {(() => {
-                        const gridColsTemplate = `24px ${cols
-                          .map((c) => (c === "weight" ? "minmax(0, 1.55fr)" : "minmax(0, 1fr)"))
-                          .join(" ")} 34px`;
+                        const gridColsTemplate = `22px ${cols
+                          .map((c) => (c === "weight" ? "minmax(0, 1.18fr)" : "minmax(0, 1fr)"))
+                          .join(" ")} 32px`;
                         return (
                           <>
                       <div
@@ -1531,17 +1740,27 @@ export function ClientWorkoutsPage() {
                         style={{ gridTemplateColumns: gridColsTemplate }}
                       >
                         <span>Set</span>
-                        {cols.map((c) => (
-                          <span key={c} className="truncate">
-                            {c === "time"
-                              ? "Time (s)"
-                              : c === "weight"
-                                ? cols.length >= 3
-                                  ? "Wt (kg)"
-                                  : "Weight (kg)"
-                                : c}
-                          </span>
-                        ))}
+                        {cols.map((c, colIdx) => {
+                          const prevCol = colIdx > 0 ? cols[colIdx - 1] : null;
+                          const hasRepsWeightDivider =
+                            (prevCol === "reps" && c === "weight") || (prevCol === "weight" && c === "reps");
+                          return (
+                            <span
+                              key={c}
+                              className={`truncate ${
+                                hasRepsWeightDivider ? "border-l border-outline-subtle/70 pl-1.5 sm:pl-2" : ""
+                              }`}
+                            >
+                              {c === "time"
+                                ? "Time (s)"
+                                : c === "weight"
+                                  ? cols.length >= 3
+                                    ? "Wt (kg)"
+                                    : "Weight (kg)"
+                                  : c}
+                            </span>
+                          );
+                        })}
                         <span />
                       </div>
 
@@ -1550,149 +1769,194 @@ export function ClientWorkoutsPage() {
                           exTimer?.exercise?.exerciseId === ex.exerciseId &&
                           exTimer.setNumber === row.setNumber;
                         return (
-                          <div
-                            key={row.setNumber}
-                            className="grid items-center gap-1 sm:gap-1.5"
-                            style={{ gridTemplateColumns: gridColsTemplate }}
+                          <SwipeableSetRow
+                            key={`${ex.exerciseId}-set-${row.setNumber}`}
+                            isCompleted={row.isCompleted}
+                            onSwipeComplete={() => {
+                              if (!row.isCompleted) void toggleSet(ex, row);
+                            }}
+                            onSwipeRemove={() => removeSetAt(ex, row.setNumber)}
                           >
-                            <span className="h-7 rounded-md bg-surface-card-header text-xs font-semibold flex items-center justify-center tabular-nums">
-                              {row.setNumber}
-                            </span>
-                            {cols.map((c) => {
-                              const field: keyof SetRowState =
-                                c === "weight"
-                                  ? "weightKg"
-                                  : c === "time"
-                                    ? "timeSeconds"
-                                    : c === "rir"
-                                      ? "rir"
-                                      : "reps";
-                              if (c === "time") {
-                                return (
-                                  <div key={c} className="relative flex items-center min-w-0">
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      pattern="[0-9]*"
-                                      value={String(row[field])}
-                                      onFocus={placeCursorStart}
-                                      onChange={(e) =>
-                                        updateCell(
-                                          ex.exerciseId,
-                                          row.setNumber,
-                                          field,
-                                          e.target.value.replace(/[^0-9]/g, "")
-                                        )
-                                      }
-                                      className={`w-full min-w-0 h-10 pl-1.5 pr-8 sm:pl-2 sm:pr-9 rounded-xl bg-surface-input border text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
-                                        isTimingThisRow
-                                          ? "border-primary text-primary"
-                                          : "border-outline-subtle " +
-                                            (row.isCompleted ? "text-on-surface" : "text-on-surface-secondary")
-                                      }`}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        isTimingThisRow
-                                          ? setExTimer((p) => (p ? { ...p, paused: !p.paused } : null))
-                                          : startExerciseSetTimer(ex, row)
-                                      }
-                                      aria-label={
-                                        isTimingThisRow
-                                          ? `Pause set ${row.setNumber} timer`
-                                          : `Start ${row.timeSeconds}s timer for set ${row.setNumber}`
-                                      }
-                                      className={`absolute right-1 sm:right-1.5 w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                                        isTimingThisRow
-                                          ? "bg-primary text-on-primary"
-                                          : "bg-surface-card-header hover:bg-primary hover:text-on-primary text-primary"
-                                      }`}
-                                    >
-                                      <Icon
-                                        name={isTimingThisRow && !exTimer.paused ? "pause" : "play_arrow"}
-                                        size={16}
-                                      />
-                                    </button>
-                                  </div>
-                                );
-                              }
-                              if (c === "weight") {
-                                const valStr = String(row[field] ?? "");
-                                const hasClearable = valStr.length > 0 && valStr !== "0";
-                                return (
-                                  <div key={c} className="flex items-center gap-1 min-w-0">
-                                    <div className="relative flex items-center flex-1 min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden">
+                            <div
+                              className="grid items-center gap-1 sm:gap-1.5 py-0.5"
+                              style={{ gridTemplateColumns: gridColsTemplate }}
+                            >
+                              <span className="h-7 rounded-md bg-surface-card-header text-xs font-semibold flex items-center justify-center tabular-nums">
+                                {row.setNumber}
+                              </span>
+                              {cols.map((c, colIdx) => {
+                                const prevCol = colIdx > 0 ? cols[colIdx - 1] : null;
+                                const hasRepsWeightDivider =
+                                  (prevCol === "reps" && c === "weight") || (prevCol === "weight" && c === "reps");
+                                const dividerCls = hasRepsWeightDivider
+                                  ? "border-l border-outline-subtle/70 pl-1.5 sm:pl-2"
+                                  : "";
+                                const field: keyof SetRowState =
+                                  c === "weight"
+                                    ? "weightKg"
+                                    : c === "time"
+                                      ? "timeSeconds"
+                                      : c === "rir"
+                                        ? "rir"
+                                        : "reps";
+                                if (c === "time") {
+                                  return (
+                                    <div key={c} className={`relative flex items-center min-w-0 ${dividerCls}`}>
                                       <input
                                         type="text"
-                                        inputMode="decimal"
-                                        value={valStr}
-                                        placeholder="0"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        value={String(row[field])}
                                         onFocus={placeCursorStart}
                                         onChange={(e) =>
                                           updateCell(
                                             ex.exerciseId,
                                             row.setNumber,
                                             field,
-                                            e.target.value.replace(/[^0-9.]/g, "")
+                                            e.target.value.replace(/[^0-9]/g, "")
                                           )
                                         }
-                                        className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none ${
-                                          hasClearable ? "pl-1.5 pr-6" : "px-1.5"
-                                        } ${row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"}`}
+                                        className={`w-full min-w-0 h-10 pl-1.5 pr-8 sm:pl-2 sm:pr-9 rounded-xl bg-surface-input border text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
+                                          isTimingThisRow
+                                            ? "border-primary text-primary"
+                                            : "border-outline-subtle " +
+                                              (row.isCompleted ? "text-on-surface" : "text-on-surface-secondary")
+                                        }`}
                                       />
-                                      {hasClearable && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          isTimingThisRow
+                                            ? setExTimer((p) => (p ? { ...p, paused: !p.paused } : null))
+                                            : startExerciseSetTimer(ex, row)
+                                        }
+                                        aria-label={
+                                          isTimingThisRow
+                                            ? `Pause set ${row.setNumber} timer`
+                                            : `Start ${row.timeSeconds}s timer for set ${row.setNumber}`
+                                        }
+                                        className={`absolute right-1 sm:right-1.5 w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                                          isTimingThisRow
+                                            ? "bg-primary text-on-primary"
+                                            : "bg-surface-card-header hover:bg-primary hover:text-on-primary text-primary"
+                                        }`}
+                                      >
+                                        <Icon
+                                          name={isTimingThisRow && !exTimer.paused ? "pause" : "play_arrow"}
+                                          size={16}
+                                        />
+                                      </button>
+                                    </div>
+                                  );
+                                }
+                                if (c === "weight") {
+                                  const valStr = String(row[field] ?? "");
+                                  const hasClearable = valStr.length > 0 && valStr !== "0";
+                                  return (
+                                    <div key={c} className={`flex items-center gap-1 min-w-0 ${dividerCls}`}>
+                                      <div className="relative flex items-center flex-1 min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden">
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          value={valStr}
+                                          placeholder="0"
+                                          onFocus={placeCursorStart}
+                                          onChange={(e) =>
+                                            updateCell(
+                                              ex.exerciseId,
+                                              row.setNumber,
+                                              field,
+                                              e.target.value.replace(/[^0-9.]/g, "")
+                                            )
+                                          }
+                                          className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none ${
+                                            hasClearable ? "pl-1 pr-5 sm:pl-1.5 sm:pr-6" : "px-1"
+                                          } ${row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"}`}
+                                        />
+                                        {hasClearable && (
+                                          <button
+                                            type="button"
+                                            onClick={() => updateCell(ex.exerciseId, row.setNumber, field, "")}
+                                            aria-label={`Clear weight for set ${row.setNumber}`}
+                                            title="Clear weight"
+                                            className="absolute right-0.5 sm:right-1 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-surface-card-header/90 hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer transition-colors"
+                                          >
+                                            <Icon name="close" size={11} />
+                                          </button>
+                                        )}
+                                      </div>
+                                      {/* Horizontal (+ | -) pill to the right of weight, 1 kg increments */}
+                                      <div className="inline-flex items-center h-9 sm:h-10 rounded-full bg-surface-card-header border border-outline-subtle divide-x divide-outline-subtle overflow-hidden shrink-0">
                                         <button
                                           type="button"
-                                          onClick={() => updateCell(ex.exerciseId, row.setNumber, field, "")}
-                                          aria-label={`Clear weight for set ${row.setNumber}`}
-                                          title="Clear weight"
-                                          className="absolute right-1 w-5 h-5 rounded-full bg-surface-card-header/90 hover:bg-destructive-tint text-on-surface-muted hover:text-destructive flex items-center justify-center cursor-pointer transition-colors"
+                                          onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "weightKg", 1)}
+                                          aria-label={`Increase weight by 1 kg for set ${row.setNumber}`}
+                                          className="w-6 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
                                         >
-                                          <Icon name="close" size={12} />
+                                          <Icon name="add" size={13} />
                                         </button>
-                                      )}
+                                        <button
+                                          type="button"
+                                          onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "weightKg", -1)}
+                                          aria-label={`Decrease weight by 1 kg for set ${row.setNumber}`}
+                                          className="w-6 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
+                                        >
+                                          <Icon name="remove" size={13} />
+                                        </button>
+                                      </div>
                                     </div>
-                                    {/* Horizontal (+ | -) pill to the right of weight, 1 kg increments */}
-                                    <div className="inline-flex items-center h-9 sm:h-10 rounded-full bg-surface-card-header border border-outline-subtle divide-x divide-outline-subtle overflow-hidden shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "weightKg", 1)}
-                                        aria-label={`Increase weight by 1 kg for set ${row.setNumber}`}
-                                        className="w-7 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
-                                      >
-                                        <Icon name="add" size={14} />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "weightKg", -1)}
-                                        aria-label={`Decrease weight by 1 kg for set ${row.setNumber}`}
-                                        className="w-7 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
-                                      >
-                                        <Icon name="remove" size={14} />
-                                      </button>
+                                  );
+                                }
+                                if (c === "reps") {
+                                  return (
+                                    <div key={c} className={`flex items-center gap-1 min-w-0 ${dividerCls}`}>
+                                      <div className="flex items-center flex-1 min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden">
+                                        <input
+                                          type="text"
+                                          inputMode="numeric"
+                                          value={String(row[field])}
+                                          placeholder="0"
+                                          onFocus={placeCursorStart}
+                                          onChange={(e) =>
+                                            updateCell(
+                                              ex.exerciseId,
+                                              row.setNumber,
+                                              field,
+                                              e.target.value.replace(/[^0-9]/g, "")
+                                            )
+                                          }
+                                          className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none px-1 ${
+                                            row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
+                                          }`}
+                                        />
+                                      </div>
+                                      {/* Horizontal (+ | -) pill to the right of reps */}
+                                      <div className="inline-flex items-center h-9 sm:h-10 rounded-full bg-surface-card-header border border-outline-subtle divide-x divide-outline-subtle overflow-hidden shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "reps", 1)}
+                                          aria-label={`Increase reps for set ${row.setNumber}`}
+                                          className="w-6 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
+                                        >
+                                          <Icon name="add" size={13} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "reps", -1)}
+                                          aria-label={`Decrease reps for set ${row.setNumber}`}
+                                          className="w-6 sm:w-8 h-full flex items-center justify-center text-on-surface-secondary hover:text-on-surface hover:bg-surface-card-elevated active:bg-primary active:text-on-primary transition-colors cursor-pointer"
+                                        >
+                                          <Icon name="remove" size={13} />
+                                        </button>
+                                      </div>
                                     </div>
-                                  </div>
-                                );
-                              }
-                              if (c === "reps") {
-                                const stepBtnWidth = cols.length >= 3 ? "w-5 sm:w-7" : "w-6 sm:w-7";
+                                  );
+                                }
                                 return (
-                                  <div
-                                    key={c}
-                                    className="flex items-center min-w-0 h-10 rounded-xl bg-surface-input border border-outline-subtle focus-within:border-primary overflow-hidden"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "reps", -1)}
-                                      aria-label={`Decrease reps for set ${row.setNumber}`}
-                                      className={`${stepBtnWidth} h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0`}
-                                    >
-                                      <Icon name="remove" size={13} />
-                                    </button>
+                                  <div key={c} className={`min-w-0 ${dividerCls}`}>
                                     <input
                                       type="text"
-                                      inputMode="numeric"
+                                      inputMode="decimal"
                                       value={String(row[field])}
                                       onFocus={placeCursorStart}
                                       onChange={(e) =>
@@ -1700,59 +1964,31 @@ export function ClientWorkoutsPage() {
                                           ex.exerciseId,
                                           row.setNumber,
                                           field,
-                                          e.target.value.replace(/[^0-9]/g, "")
+                                          e.target.value.replace(/[^0-9.]/g, "")
                                         )
                                       }
-                                      className={`min-w-0 flex-1 w-full h-full bg-transparent text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none px-0.5 ${
+                                      className={`w-full min-w-0 h-10 px-1 rounded-xl bg-surface-input border border-outline-subtle text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
                                         row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
                                       }`}
                                     />
-                                    <button
-                                      type="button"
-                                      onClick={() => stepCellValue(ex.exerciseId, row.setNumber, "reps", 1)}
-                                      aria-label={`Increase reps for set ${row.setNumber}`}
-                                      className={`${stepBtnWidth} h-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-card-header active:bg-primary active:text-on-primary transition-colors cursor-pointer shrink-0`}
-                                    >
-                                      <Icon name="add" size={13} />
-                                    </button>
                                   </div>
                                 );
-                              }
-                              return (
-                                <input
-                                  key={c}
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={String(row[field])}
-                                  onFocus={placeCursorStart}
-                                  onChange={(e) =>
-                                    updateCell(
-                                      ex.exerciseId,
-                                      row.setNumber,
-                                      field,
-                                      e.target.value.replace(/[^0-9.]/g, "")
-                                    )
-                                  }
-                                  className={`w-full min-w-0 h-10 px-1 rounded-xl bg-surface-input border border-outline-subtle text-center text-sm sm:text-base font-semibold tabular-nums focus:outline-none focus:border-primary ${
-                                    row.isCompleted ? "text-on-surface" : "text-on-surface-secondary"
-                                  }`}
-                                />
-                              );
-                            })}
-                            <button
-                              type="button"
-                              onClick={() => void toggleSet(ex, row)}
-                              aria-pressed={row.isCompleted}
-                              aria-label={`Complete set ${row.setNumber}`}
-                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center mx-auto transition-colors cursor-pointer ${
-                                row.isCompleted
-                                  ? "bg-primary text-on-primary"
-                                  : "bg-surface-card-header border border-outline-strong text-on-surface-muted hover:border-primary"
-                              }`}
-                            >
-                              <Icon name="check" size={17} />
-                            </button>
-                          </div>
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => void toggleSet(ex, row)}
+                                aria-pressed={row.isCompleted}
+                                aria-label={`Complete set ${row.setNumber}`}
+                                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center mx-auto transition-colors cursor-pointer ${
+                                  row.isCompleted
+                                    ? "bg-primary text-on-primary"
+                                    : "bg-surface-card-header border border-outline-strong text-on-surface-muted hover:border-primary"
+                                }`}
+                              >
+                                <Icon name="check" size={17} />
+                              </button>
+                            </div>
+                          </SwipeableSetRow>
                         );
                       })}
                           </>

@@ -1360,6 +1360,33 @@ export async function registerClientRoutes(app: FastifyInstance) {
     }
   );
 
+  // Remove a logged set row during an active workout (e.g. swipe-left to delete set)
+  app.delete<{ Params: { sessionId: string } }>(
+    "/api/client/workouts/sessions/:sessionId/sets",
+    clientOnly,
+    async (req, reply) => {
+      const parsed = z
+        .object({
+          exerciseId: z.string().uuid(),
+          setNumber: z.number().int().min(1).max(50),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid set delete payload" });
+      }
+      const trainerId = req.authUser!.trainerId!;
+      const clientId = req.authUser!.id;
+      await withRlsTx({ role: "client", trainerId, userId: clientId }, async (db) => {
+        await db.query(
+          `DELETE FROM workout_set_logs
+           WHERE session_id = $1 AND client_id = $2 AND exercise_id = $3 AND set_number = $4`,
+          [req.params.sessionId, clientId, parsed.data.exerciseId, parsed.data.setNumber]
+        );
+      });
+      return reply.send({ ok: true });
+    }
+  );
+
   // Finish or discard an active workout session
   app.post<{ Params: { sessionId: string } }>(
     "/api/client/workouts/sessions/:sessionId/finish",
