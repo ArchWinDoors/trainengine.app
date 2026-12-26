@@ -216,12 +216,20 @@ export function LoginPage() {
         if (res.sessionToken) setNativeAuthToken(res.sessionToken);
         role = res.user.role;
       } else {
-        const res = await apiFetch<{ user: { role: string }; sessionToken?: string }>("/api/auth/login", {
+        const res = await apiFetch<{
+          user?: { role: string };
+          sessionToken?: string;
+          redirectUrl?: string;
+        }>("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({ email, password }),
         });
+        if (res.redirectUrl) {
+          window.location.href = res.redirectUrl;
+          return;
+        }
         if (res.sessionToken) setNativeAuthToken(res.sessionToken);
-        role = res.user.role;
+        role = res.user!.role;
       }
       await refreshSession();
       if (role === "platform_admin") navigate("/platform", { replace: true });
@@ -456,7 +464,7 @@ export function LoginPage() {
                 : inviteToken
                   ? "Accept your invitation"
                   : isPlatform
-                    ? "Management Console Sign In"
+                    ? "Sign In to TrainEngine"
                     : "Welcome back"}
             </h2>
             <p className="text-sm text-on-surface-secondary">
@@ -465,7 +473,7 @@ export function LoginPage() {
                 : inviteToken && inviteMeta
                   ? `Activate your client account for ${inviteMeta.email}.`
                   : isPlatform
-                    ? "Manage personal trainers, domains, and platform maintenance."
+                    ? "Sign in with your trainer, client, or platform email — we'll route you straight to your studio."
                     : "Sign in to view your training plan, workouts, and daily habits."}
             </p>
           </div>

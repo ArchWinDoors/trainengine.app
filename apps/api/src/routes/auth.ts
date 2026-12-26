@@ -141,9 +141,75 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     });
 
     if (!userRow || !(await verifyPassword(parsed.data.password, userRow.password_hash))) {
-      // Zero-leak wrong-studio helper: if the user entered a valid email + matching password
-      // for a *different* active studio, tell them which studio their account belongs to
-      // (only triggers when password verifies, so no email enumeration is possible).
+      // 1. Platform root domain (trainengine.app/login): seamlessly authenticate & cross-domain
+      //    route valid Trainer (or Client) accounts straight into their studio via one-time exchange code.
+      if (req.tenant.mode === "platform") {
+        const candidates = await withRlsTx({ role: "auth_system" }, async (db) => {
+          const res = await db.query<{
+            id: string;
+            trainer_id: string;
+            role: "trainer" | "client";
+            slug: string;
+            brand_name: string;
+            password_hash: string | null;
+            hostname: string | null;
+          }>(
+            `SELECT u.id,
+                    u.trainer_id,
+                    u.role,
+                    t.slug,
+                    b.brand_name,
+                    u.password_hash,
+                    (
+                      SELECT d.hostname
+                      FROM trainer_domains d
+                      WHERE d.trainer_id = t.id
+                      ORDER BY (d.verification_status = 'ssl_active') DESC,
+                               d.is_primary DESC,
+                               (d.domain_type = 'subdomain') DESC,
+                               d.created_at ASC
+                      LIMIT 1
+                    ) AS hostname
+             FROM users u
+             JOIN trainers t ON t.id = u.trainer_id
+             JOIN trainer_branding b ON b.trainer_id = t.id
+             WHERE u.trainer_id IS NOT NULL
+               AND LOWER(u.email) = $1
+               AND u.is_active = TRUE
+               AND t.status = 'active'
+             ORDER BY (u.role = 'trainer') DESC, u.created_at DESC
+             LIMIT 5`,
+            [email]
+          );
+          return res.rows;
+        });
+
+        for (const cand of candidates) {
+          if (await verifyPassword(parsed.data.password, cand.password_hash)) {
+            const targetHost = cand.hostname || `${cand.slug}.${config.PLATFORM_DOMAIN}`;
+            const exchangeCode = generateOpaqueToken(24);
+            await withRlsTx({ role: "auth_system" }, async (db) => {
+              await db.query(
+                `INSERT INTO oauth_exchange_codes (code, user_id, trainer_id, return_host, expires_at)
+                 VALUES ($1, $2, $3, $4, now() + interval '120 seconds')`,
+                [exchangeCode, cand.id, cand.trainer_id, targetHost]
+              );
+            });
+            const proto = getPublicProtocol(req);
+            return reply.send({
+              redirectUrl: `${proto}://${targetHost}/api/auth/exchange?code=${exchangeCode}`,
+              studio: {
+                hostname: targetHost,
+                brandName: cand.brand_name,
+              },
+            });
+          }
+        }
+      }
+
+      // 2. Trainer domain zero-leak wrong-studio helper: if the user entered a valid email + matching
+      //    password for a *different* active studio, tell them which studio their account belongs to
+      //    (only triggers when password verifies, so no email enumeration is possible).
       if (req.tenant.mode === "trainer" && req.tenant.trainerId) {
         const otherAccounts = await withRlsTx({ role: "auth_system" }, async (db) => {
           const res = await db.query<{
