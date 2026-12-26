@@ -72,8 +72,12 @@ const EnvSchema = z.object({
   SEED_PLATFORM_ADMIN_EMAIL: z.string().email().default("admin@trainengine.app"),
   SEED_PLATFORM_ADMIN_PASSWORD: z.string().min(8).default("ChangeMe123!"),
 
-  // Comma-separated emails of shared demo/review accounts that cannot self-delete
-  PROTECTED_DEMO_EMAILS: z.string().default("janedoe5002@gmail.com"),
+  // Comma-separated emails of shared demo/review client accounts that cannot self-delete
+  PROTECTED_DEMO_EMAILS: z
+    .string()
+    .default("janedoe5002@gmail.com,alex.demo@trainengine.app,samira.demo@trainengine.app"),
+  // Comma-separated emails of public Demo Trainer accounts locked to sandbox mode
+  DEMO_TRAINER_EMAILS: z.string().default("demo-trainer@trainengine.app"),
 });
 
 export const config = EnvSchema.parse(process.env);
@@ -85,7 +89,18 @@ const protectedDemoEmailSet = new Set(
     .filter(Boolean)
 );
 
+const demoTrainerEmailSet = new Set(
+  config.DEMO_TRAINER_EMAILS.split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
 export function isProtectedDemoEmail(email: string | null | undefined): boolean {
   if (!email) return false;
   return protectedDemoEmailSet.has(email.trim().toLowerCase());
+}
+
+export function isDemoTrainerEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return demoTrainerEmailSet.has(email.trim().toLowerCase());
 }

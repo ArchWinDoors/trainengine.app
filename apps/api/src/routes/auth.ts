@@ -6,7 +6,7 @@ import {
   ResetPasswordSchema,
 } from "@trainengine/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { config, isProtectedDemoEmail } from "../config.js";
+import { config, isDemoTrainerEmail, isProtectedDemoEmail } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import {
   createAppleClientSecret,
@@ -155,6 +155,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         avatarUrl: userRow.avatar_url,
         themeColorHex: userRow.theme_color_hex,
         deletionProtected: isProtectedDemoEmail(userRow.email),
+        isDemoTrainer: userRow.role === "trainer" && isDemoTrainerEmail(userRow.email),
       },
       ...(isNativeClientRequest(req) ? { sessionToken } : {}),
     });

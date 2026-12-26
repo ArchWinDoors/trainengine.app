@@ -331,6 +331,29 @@ export function AdminLayout() {
         </header>
 
         <main data-tour="main-workspace" className="w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6 flex-1">
+          {user?.isDemoTrainer && (
+            <div className="mb-5 rounded-2xl bg-primary-tint/50 border border-primary-border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-7 h-7 rounded-xl bg-primary text-on-primary flex items-center justify-center shrink-0">
+                  <Icon name="science" size={16} />
+                </span>
+                <div className="min-w-0">
+                  <span className="font-bold text-primary">Interactive Demo Sandbox</span>
+                  <span className="text-on-surface-secondary ml-1.5">
+                    Build &amp; assign workout plans, add trainer notes, and review check-ins freely. Outbound emails, uploads, branding/domain changes, and client deletions are locked.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={startTour}
+                className="h-7 px-3 rounded-full bg-primary text-on-primary text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Icon name="explore" size={14} />
+                <span>Guided Tour</span>
+              </button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

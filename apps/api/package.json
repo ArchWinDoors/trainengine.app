@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
+    "db:seed-demo": "tsx src/db/seedDemoStudio.ts",
     "db:seed-foods": "tsx src/db/seedFoods.ts",
     "db:import-ivy": "tsx src/db/importIvyProgram.ts",
     "db:import-catalog": "tsx src/db/importExerciseCatalog.ts",

@@ -35,6 +35,7 @@ export interface SessionUser {
   themeColorHex?: string | null;
   sex?: "female" | "male" | null;
   deletionProtected?: boolean;
+  isDemoTrainer?: boolean;
 }
 
 export interface MaintenanceInfo {

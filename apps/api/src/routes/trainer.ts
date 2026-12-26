@@ -14,9 +14,9 @@ import {
 } from "@trainengine/shared";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { config } from "../config.js";
+import { config, isDemoTrainerEmail } from "../config.js";
 import { withRlsTx } from "../db/pool.js";
 import { generateOpaqueToken, sha256Hex } from "../lib/crypto.js";
 import { ensureDefaultCheckinTemplate } from "../lib/defaultCheckin.js";
@@ -38,8 +38,37 @@ import {
 import { requireRole } from "../middleware/auth.js";
 import { invalidateTenantCache } from "../middleware/tenant.js";
 
+const DEMO_AI_PLAN_WINDOW_MS = 60 * 60 * 1000;
+const DEMO_AI_PLAN_MAX_PER_HOUR = 3;
+const demoAiPlanHits = new Map<string, number[]>();
+
+function checkDemoAiPlanRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const recent = (demoAiPlanHits.get(userId) ?? []).filter((ts) => now - ts < DEMO_AI_PLAN_WINDOW_MS);
+  if (recent.length >= DEMO_AI_PLAN_MAX_PER_HOUR) {
+    demoAiPlanHits.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  demoAiPlanHits.set(userId, recent);
+  return true;
+}
+
 export async function registerTrainerRoutes(app: FastifyInstance) {
   const trainerOnly = { preHandler: [requireRole("trainer")] };
+  const trainerNonDemo = (actionLabel: string) => ({
+    preHandler: [
+      requireRole("trainer"),
+      async (req: FastifyRequest, reply: FastifyReply) => {
+        if (req.authUser && isDemoTrainerEmail(req.authUser.email)) {
+          return reply.code(403).send({
+            error: `${actionLabel} is disabled in Demo Sandbox mode.`,
+            demoSandboxBlocked: true,
+          });
+        }
+      },
+    ],
+  });
 
   // ============================================================
   // 1. OVERVIEW DASHBOARD KPIs & ATTENTION QUEUE
@@ -127,7 +156,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send(rows);
   });
 
-  app.post("/api/trainer/clients/invite", trainerOnly, async (req, reply) => {
+  app.post("/api/trainer/clients/invite", trainerNonDemo("Inviting clients by email"), async (req, reply) => {
     const parsed = CreateClientInviteSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid invite payload", details: parsed.error.flatten() });
@@ -282,7 +311,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   // Deactivate or reactivate a client account (revokes active sessions when deactivating)
   app.patch<{ Params: { clientId: string } }>(
     "/api/trainer/clients/:clientId/status",
-    trainerOnly,
+    trainerNonDemo("Changing client account status"),
     async (req, reply) => {
       const parsed = z.object({ isActive: z.boolean() }).safeParse(req.body);
       if (!parsed.success) {
@@ -316,7 +345,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   // Generate (and email via Resend if configured) a 60-minute password reset/setup link for a client
   app.post<{ Params: { clientId: string } }>(
     "/api/trainer/clients/:clientId/password-reset-link",
-    trainerOnly,
+    trainerNonDemo("Sending client password reset links"),
     async (req, reply) => {
       if (!req.tenant) {
         return reply.code(404).send({ error: "Unknown domain" });
@@ -427,7 +456,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   // Permanently delete a client and all associated client records within this trainer's studio
   app.delete<{ Params: { clientId: string } }>(
     "/api/trainer/clients/:clientId",
-    trainerOnly,
+    trainerNonDemo("Deleting clients"),
     async (req, reply) => {
       const trainerId = req.authUser!.trainerId!;
       const { clientId } = req.params;
@@ -660,7 +689,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   // 3. EXERCISE LIBRARY + TRAINER TECHNIQUE VIDEO OVERRIDES (CDN + YOUTUBE)
   // ============================================================
   // Generate Presigned S3 PUT URL for direct Trainer technique video uploads (40 MB max)
-  app.post("/api/trainer/media/technique-upload-url", trainerOnly, async (req, reply) => {
+  app.post("/api/trainer/media/technique-upload-url", trainerNonDemo("Uploading technique videos"), async (req, reply) => {
     const parsed = z
       .object({
         exerciseSlug: z.string().trim().min(1).max(100).optional(),
@@ -783,7 +812,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
         .replace(/^-|-$/g, "")}-${Date.now().toString(36)}`;
 
     const created = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
-      const submitGlobal = Boolean(d.submitForGlobal);
+      const submitGlobal = Boolean(d.submitForGlobal) && !isDemoTrainerEmail(req.authUser!.email);
       const res = await db.query(
         `INSERT INTO exercises (
            trainer_id, slug, name, category, primary_muscles, secondary_muscles,
@@ -817,7 +846,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   // Trainer submits an existing custom exercise to the Global TrainEngine Exercise DB for admin approval
   app.post<{ Params: { exerciseId: string } }>(
     "/api/trainer/exercises/:exerciseId/submit-global",
-    trainerOnly,
+    trainerNonDemo("Submitting exercises to the global library"),
     async (req, reply) => {
       const trainerId = req.authUser!.trainerId!;
       const updated = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
@@ -1192,13 +1221,29 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
 
   app.delete<{ Params: { id: string } }>("/api/trainer/schemas/:id", trainerOnly, async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
+    const isDemo = isDemoTrainerEmail(req.authUser!.email);
     const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
+      if (isDemo) {
+        const chk = await db.query<{ is_starter: boolean }>(
+          `SELECT COALESCE(is_starter, FALSE) AS is_starter FROM workout_schemas WHERE id = $1 AND trainer_id = $2`,
+          [req.params.id, trainerId]
+        );
+        if (chk.rows[0]?.is_starter) {
+          return -1;
+        }
+      }
       const res = await db.query(
         `DELETE FROM workout_schemas WHERE id = $1 AND trainer_id = $2 RETURNING id`,
         [req.params.id, trainerId]
       );
       return res.rowCount ?? 0;
     });
+    if (deleted === -1) {
+      return reply.code(403).send({
+        error: "Starter demo workout plans cannot be deleted in Demo Sandbox mode (you can duplicate or create new plans).",
+        demoSandboxBlocked: true,
+      });
+    }
     if (!deleted) return reply.code(404).send({ error: "Workout plan not found" });
     return reply.send({ ok: true });
   });
@@ -1625,7 +1670,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send({ template });
   });
 
-  app.delete<{ Params: { id: string } }>("/api/trainer/checkin-templates/:id", trainerOnly, async (req, reply) => {
+  app.delete<{ Params: { id: string } }>("/api/trainer/checkin-templates/:id", trainerNonDemo("Deleting check-in templates"), async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     try {
       const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
@@ -1704,7 +1749,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   // Send a branded reminder email to the client for an assigned Daily/Weekly/Post-Workout check-in
   app.post<{ Params: { clientId: string; assignmentId: string } }>(
     "/api/trainer/clients/:clientId/checkins/:assignmentId/remind",
-    trainerOnly,
+    trainerNonDemo("Sending check-in reminder emails"),
     async (req, reply) => {
       const trainerId = req.authUser!.trainerId!;
       const info = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
@@ -1816,7 +1861,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send(result);
   });
 
-  app.put("/api/trainer/branding", trainerOnly, async (req, reply) => {
+  app.put("/api/trainer/branding", trainerNonDemo("Editing studio branding & landing page settings"), async (req, reply) => {
     const parsed = UpdateBrandingSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid branding payload", details: parsed.error.flatten() });
@@ -1893,7 +1938,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   });
 
   // Upload custom studio artwork: slot = 'logo', 'logo-light', 'icon', 'icon-light', 'hero', 'about-photo', 'about-signature', or 'about-signature-light'
-  app.post<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
+  app.post<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerNonDemo("Uploading studio artwork"), async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const rawSlot = (req.query.slot || "logo").toLowerCase();
     const slot =
@@ -1979,7 +2024,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  app.delete<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerOnly, async (req, reply) => {
+  app.delete<{ Querystring: { slot?: string } }>("/api/trainer/branding/logo", trainerNonDemo("Removing studio artwork"), async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const rawSlot = (req.query.slot || "logo").toLowerCase();
     const slot =
@@ -2025,7 +2070,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post("/api/trainer/domains", trainerOnly, async (req, reply) => {
+  app.post("/api/trainer/domains", trainerNonDemo("Adding custom domains"), async (req, reply) => {
     const parsed = z.object({ hostname: HostnameSchema }).safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid domain name", details: parsed.error.flatten() });
@@ -2062,7 +2107,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
   });
 
   // Live DNS CNAME check for a trainer's custom domain
-  app.post<{ Params: { id: string } }>("/api/trainer/domains/:id/verify", trainerOnly, async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/trainer/domains/:id/verify", trainerNonDemo("Verifying custom domains"), async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const expectedTarget = `proxy.${config.PLATFORM_DOMAIN}`;
 
@@ -2176,7 +2221,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     return reply.send({ request: row, aiConfigured: isGeminiConfigured() });
   });
 
-  app.post("/api/trainer/onboarding", trainerOnly, async (req, reply) => {
+  app.post("/api/trainer/onboarding", trainerNonDemo("Sending onboarding forms by email"), async (req, reply) => {
     const parsed = z
       .object({
         email: z.string().trim().email("Please enter a valid email address"),
@@ -2252,7 +2297,7 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
     });
   });
 
-  app.delete<{ Params: { id: string } }>("/api/trainer/onboarding/:id", trainerOnly, async (req, reply) => {
+  app.delete<{ Params: { id: string } }>("/api/trainer/onboarding/:id", trainerNonDemo("Deleting onboarding records"), async (req, reply) => {
     const trainerId = req.authUser!.trainerId!;
     const deleted = await withRlsTx({ role: "trainer", trainerId, userId: req.authUser!.id }, async (db) => {
       const res = await db.query(
@@ -2267,6 +2312,11 @@ export async function registerTrainerRoutes(app: FastifyInstance) {
 
   // Generate an AI Plan grounded strictly in TrainEngine's Exercise DB from a completed onboarding form
   app.post<{ Params: { id: string } }>("/api/trainer/onboarding/:id/ai-plan", trainerOnly, async (req, reply) => {
+    if (isDemoTrainerEmail(req.authUser!.email) && !checkDemoAiPlanRateLimit(req.authUser!.id)) {
+      return reply.code(429).send({
+        error: "Demo Sandbox AI Plan limit reached (3 generations per hour). Try again shortly!",
+      });
+    }
     const parsed = z
       .object({
         trainerNotes: z.string().trim().max(800).optional(),
