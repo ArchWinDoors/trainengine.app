@@ -196,16 +196,16 @@ export function ClientLayout() {
       />
 
       {/* Main Content Canvas */}
-      <div className="flex-1 min-w-0 max-w-full overflow-x-clip pt-safe pb-[calc(env(safe-area-inset-bottom,0px)+7rem)] md:pb-10">
+      <div className="flex-1 min-w-0 max-w-full overflow-x-clip pt-safe pb-[calc(var(--safe-bottom)+8.75rem)] md:pb-10">
         <Outlet />
       </div>
 
-      {/* Mobile Floating 5-Tab Glass Pill Navigation Bar */}
+      {/* Mobile Floating 5-Tab Glass Pill Navigation Bar with Labels */}
       <nav
         aria-label="Primary"
-        className="md:hidden fixed bottom-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] left-0 right-0 z-30 px-3 sm:px-4 pointer-events-none"
+        className="md:hidden fixed bottom-[calc(var(--safe-bottom)+0.75rem)] left-0 right-0 z-30 px-3 sm:px-4 pointer-events-none"
       >
-        <div className="max-w-[398px] mx-auto h-16 rounded-full bg-surface-pill-glass/80 backdrop-blur-[20px] border border-outline px-2 flex items-center justify-between pointer-events-auto shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
+        <div className="max-w-[412px] mx-auto h-[66px] rounded-full bg-surface-pill-glass/85 backdrop-blur-[20px] border border-outline px-1.5 flex items-center justify-between pointer-events-auto shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
@@ -214,26 +214,31 @@ export function ClientLayout() {
               data-tour={item.tourId}
               aria-label={item.label}
               className={({ isActive }) =>
-                `flex-1 h-[52px] rounded-full flex items-center justify-center transition-colors ${
+                `flex-1 h-[54px] rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   isActive
                     ? "bg-surface-pill-active text-primary"
                     : "text-on-surface-secondary hover:text-on-surface"
                 }`
               }
             >
-              {({ isActive }) =>
-                item.icon === "person" ? (
-                  <UserAvatar
-                    avatarUrl={user?.avatarUrl}
-                    fullName={user?.fullName}
-                    sizeClass="w-7 h-7"
-                    textClass="text-[11px]"
-                    className={isActive ? "ring-2 ring-primary" : "ring-1 ring-outline-strong"}
-                  />
-                ) : (
-                  <Icon name={item.icon} size={24} filled={isActive} />
-                )
-              }
+              {({ isActive }) => (
+                <>
+                  {item.icon === "person" ? (
+                    <UserAvatar
+                      avatarUrl={user?.avatarUrl}
+                      fullName={user?.fullName}
+                      sizeClass="w-6 h-6"
+                      textClass="text-[10px]"
+                      className={isActive ? "ring-2 ring-primary" : "ring-1 ring-outline-strong"}
+                    />
+                  ) : (
+                    <Icon name={item.icon} size={22} filled={isActive} />
+                  )}
+                  <span className={`text-[10px] leading-none font-semibold tracking-tight ${isActive ? "text-primary" : "text-on-surface-muted"}`}>
+                    {item.label}
+                  </span>
+                </>
+              )}
             </NavLink>
           ))}
         </div>

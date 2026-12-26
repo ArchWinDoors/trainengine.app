@@ -3,6 +3,7 @@ import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
+import { formatDate } from "../lib/formatDate";
 
 interface HabitTemplateRow {
   id: string;
@@ -74,6 +75,13 @@ const ACTIVITY_PRESETS = [
   { type: "cycling", title: "Cycling", icon: "directions_bike", defaultMins: 40, hasDistance: true },
   { type: "yoga", title: "Yoga / Stretch", icon: "self_improvement", defaultMins: 20, hasDistance: false },
   { type: "custom", title: "Custom Activity", icon: "bolt", defaultMins: 30, hasDistance: false },
+] as const;
+
+const DEFAULT_STARTER_HABITS = [
+  { title: "Drink Water", targetValue: 2.5, unit: "L", iconKey: "water_drop", note: "Stay hydrated throughout the day" },
+  { title: "Daily Steps", targetValue: 8000, unit: "steps", iconKey: "directions_walk", note: "Keep daily movement consistent" },
+  { title: "15 Min Mobility", targetValue: 15, unit: "min", iconKey: "self_improvement", note: "Light stretching or mobility flow" },
+  { title: "Quality Sleep", targetValue: 8, unit: "hrs", iconKey: "bedtime", note: "Aim for steady recovery sleep" },
 ] as const;
 
 const HABIT_ICONS = [
@@ -588,6 +596,25 @@ export function ClientHabitsPage() {
     );
   }
 
+  const quickAddHabitMutation = useMutation({
+    mutationFn: (h: { title: string; targetValue: number; unit: string; iconKey: string; note?: string | null }) =>
+      apiFetch("/api/client/habits", {
+        method: "POST",
+        body: JSON.stringify({
+          title: h.title,
+          targetValue: h.targetValue,
+          unit: h.unit,
+          iconKey: h.iconKey,
+          frequency: "daily",
+          coachNote: h.note || null,
+        }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client-habits"] });
+      qc.invalidateQueries({ queryKey: ["client-home"] });
+    },
+  });
+
   // ============================================================
   // MAIN HABITS & NON-PLANNED ACTIVITIES SCREEN
   // ============================================================
@@ -597,7 +624,7 @@ export function ClientHabitsPage() {
   const pct = habits.length ? Math.round((completedCount / habits.length) * 100) : 0;
 
   return (
-    <div className="w-full max-w-xl mx-auto px-4 pt-5 pb-12 flex flex-col gap-5">
+    <div className="w-full max-w-xl mx-auto px-4 pt-5 pb-16 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight">Habits &amp; Goals</h1>
         <button
@@ -616,7 +643,9 @@ export function ClientHabitsPage() {
           <div className="text-sm text-on-surface-secondary">Today&apos;s Progress</div>
           <div className="text-3xl font-bold tabular-nums mt-1">{pct}%</div>
           <div className="text-xs text-on-surface-muted mt-0.5 tabular-nums">
-            {completedCount} of {habits.length} daily goals complete
+            {habits.length > 0
+              ? `${completedCount} of ${habits.length} daily goals complete`
+              : "Pick a starter habit below to begin your streak"}
           </div>
         </div>
         <svg viewBox="0 0 64 64" className="w-16 h-16 -rotate-90">
@@ -696,9 +725,49 @@ export function ClientHabitsPage() {
             </button>
           ))}
           {habits.length === 0 && (
-            <p className="py-6 text-center text-xs text-on-surface-muted">
-              No daily habits yet. Tap &ldquo;New Habit&rdquo; above to add your own.
-            </p>
+            <div className="py-4 flex flex-col gap-3">
+              <div className="text-center">
+                <div className="text-xs font-semibold text-on-surface">Get started with 1-tap starter habits</div>
+                <p className="text-[11px] text-on-surface-muted mt-0.5">
+                  Tap any habit below to add it to your daily tracker, or create a custom one.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {((habitsData?.habitTemplates?.length ?? 0) > 0
+                  ? habitsData!.habitTemplates!.slice(0, 4).map((t) => ({
+                      title: t.title,
+                      targetValue: Number(t.target_value) || 1,
+                      unit: t.unit,
+                      iconKey: t.icon_key || "check_circle",
+                      note: t.default_coach_cue,
+                    }))
+                  : DEFAULT_STARTER_HABITS.map((s) => ({ ...s }))
+                ).map((s) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    disabled={quickAddHabitMutation.isPending}
+                    onClick={() => quickAddHabitMutation.mutate(s)}
+                    className="p-3 rounded-2xl bg-surface-card-elevated hover:bg-primary-tint/50 border border-outline-subtle hover:border-primary-border flex items-center justify-between gap-2.5 text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                        <Icon name={s.iconKey} size={17} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-on-surface truncate">{s.title}</div>
+                        <div className="text-[11px] text-on-surface-muted tabular-nums">
+                          {s.targetValue} {s.unit} / day
+                        </div>
+                      </div>
+                    </div>
+                    <span className="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+                      <Icon name="add" size={16} />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       </section>
@@ -741,7 +810,7 @@ export function ClientHabitsPage() {
                     <div className="text-xs text-on-surface-secondary tabular-nums">
                       {act.duration_minutes} min
                       {act.distance_km ? ` · ${Number(act.distance_km)} km` : ""} ·{" "}
-                      <span className="capitalize">{act.intensity}</span> · {act.logged_date}
+                      <span className="capitalize">{act.intensity}</span> · {formatDate(act.logged_date)}
                     </div>
                     {act.notes && (
                       <div className="text-[11px] text-on-surface-muted truncate mt-0.5">{act.notes}</div>

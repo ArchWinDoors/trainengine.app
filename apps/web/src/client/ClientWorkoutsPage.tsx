@@ -1152,7 +1152,7 @@ export function ClientWorkoutsPage() {
       {activeSessionId && routine ? (
         <div className="flex flex-col gap-4 pb-28">
           {/* Sticky Glass Top Bar (clears iOS Dynamic Island / safe-area inset) */}
-          <div className="sticky top-[calc(env(safe-area-inset-top,0px)+0.5rem)] z-30 flex items-center justify-between gap-2">
+          <div className="sticky top-[calc(var(--safe-top)+0.5rem)] z-30 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
@@ -2179,7 +2179,7 @@ export function ClientWorkoutsPage() {
 
           {/* Floating Exercise Countdown Timer Dock */}
           {exTimer && (
-            <div className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] md:bottom-4 left-4 right-4 max-w-xl mx-auto z-40 rounded-2xl bg-surface-card/95 backdrop-blur-xl border border-primary-border overflow-hidden shadow-2xl">
+            <div className="fixed bottom-[calc(var(--safe-bottom)+6rem)] md:bottom-4 left-4 right-4 max-w-xl mx-auto z-40 rounded-2xl bg-surface-card/95 backdrop-blur-xl border border-primary-border overflow-hidden shadow-2xl">
               <div
                 className="h-1.5 bg-primary transition-all duration-300"
                 style={{ width: `${Math.min(100, (exTimer.remainingSec / Math.max(1, exTimer.totalSec)) * 100)}%` }}
@@ -2243,7 +2243,7 @@ export function ClientWorkoutsPage() {
 
           {/* Floating Rest Timer Dock */}
           {!exTimer && restSec !== null && (
-            <div className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] md:bottom-4 left-4 right-4 max-w-xl mx-auto z-40 rounded-2xl bg-surface-card/95 backdrop-blur-xl border border-outline overflow-hidden shadow-2xl">
+            <div className="fixed bottom-[calc(var(--safe-bottom)+6rem)] md:bottom-4 left-4 right-4 max-w-xl mx-auto z-40 rounded-2xl bg-surface-card/95 backdrop-blur-xl border border-outline overflow-hidden shadow-2xl">
               <div
                 className="h-1 bg-primary transition-all"
                 style={{ width: `${Math.min(100, (restSec / Math.max(1, restTotalSec)) * 100)}%` }}

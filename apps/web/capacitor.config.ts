@@ -16,10 +16,15 @@ const config: CapacitorConfig = {
     allowsLinkPreview: false,
   },
   plugins: {
+    SystemBars: {
+      insetsHandling: "css",
+      style: "DARK",
+      initialViewportFitValueHint: "cover",
+    },
     StatusBar: {
       style: "DARK",
       backgroundColor: "#111112",
-      overlaysWebView: true,
+      overlaysWebView: false,
     },
   },
 };

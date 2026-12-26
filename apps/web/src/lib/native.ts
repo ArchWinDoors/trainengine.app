@@ -128,7 +128,11 @@ export async function initNativeShell(): Promise<void> {
   if (!isNativeApp()) return;
   try {
     await StatusBar.setStyle({ style: Style.Dark });
-    await StatusBar.setOverlaysWebView({ overlay: true });
+    // On iOS, overlay WebView so our CSS safe-area scrim blends seamlessly with Dynamic Island.
+    // On Android (SDK 35/36 edge-to-edge), let Capacitor 8's SystemBars manage insets cleanly.
+    if (getNativePlatform() === "ios") {
+      await StatusBar.setOverlaysWebView({ overlay: true });
+    }
   } catch {
     // Ignore on platforms where StatusBar API is unavailable
   }

@@ -4,6 +4,7 @@ import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { YouTubeFacade } from "../components/YouTubeFacade";
 import { apiFetch } from "../lib/api";
+import { formatShortDate } from "../lib/formatDate";
 import type { TechniqueVideoInfo } from "../lib/uploadTechniqueVideo";
 
 interface MediaVariant {
@@ -514,10 +515,7 @@ export function ExerciseDetailModal({ exerciseId, initialTab = "how-to", routine
                     <span className="truncate">{s.routine_title}</span>
                   </span>
                   <span className="text-xs font-normal text-on-surface-muted shrink-0 tabular-nums">
-                    {new Date(s.completed_at ?? s.started_at).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "2-digit",
-                    })}
+                    {formatShortDate(s.completed_at ?? s.started_at)}
                   </span>
                 </div>
                 <div

@@ -333,20 +333,22 @@ export function SpotlightTour({
     const top = Math.max(16, Math.min(rect.top, viewport.h - 340));
     cardStyle = { top, left, width: cardWidth };
   } else if (rect && rect.top > viewport.h * 0.55) {
-    // Target is near bottom (e.g. Save button) -> float cleanly near top center
+    // Target is near bottom (e.g. floating nav / Save button) -> float cleanly below status bar
     cardStyle = {
-      top: 20,
+      top: "calc(var(--safe-top, 0px) + 16px)",
       left: "50%",
       transform: "translateX(-50%)",
       width: cardWidth,
+      maxHeight: "calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 110px)",
     };
   } else {
-    // Default centered bottom floating card
+    // Default centered bottom floating card above system navigation bar
     cardStyle = {
-      bottom: 24,
+      bottom: "calc(var(--safe-bottom, 0px) + 20px)",
       left: "50%",
       transform: "translateX(-50%)",
       width: cardWidth,
+      maxHeight: "calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 36px)",
     };
   }
 
@@ -381,7 +383,7 @@ export function SpotlightTour({
       )}
 
       <div
-        className="fixed z-[81] rounded-3xl bg-surface-card border border-primary/50 shadow-[0_24px_70px_rgba(0,0,0,0.65)] p-5 flex flex-col gap-3.5 transition-all duration-200"
+        className="fixed z-[81] rounded-3xl bg-surface-card border border-primary/50 shadow-[0_24px_70px_rgba(0,0,0,0.65)] p-5 flex flex-col gap-3.5 overflow-y-auto transition-all duration-200"
         style={cardStyle}
       >
         <div className="flex items-start justify-between gap-2">

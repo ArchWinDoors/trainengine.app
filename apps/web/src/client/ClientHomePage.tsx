@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { formatDate, formatWeekdayDate } from "../lib/formatDate";
 
 interface HomeResponse {
   tasksSummary: { completed: number; total: number };
@@ -110,9 +111,7 @@ export function ClientHomePage() {
   });
 
   const firstName = user?.fullName?.split(" ")[0] || "Athlete";
-  const todayLabel = new Date()
-    .toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })
-    .toUpperCase();
+  const todayLabel = formatWeekdayDate(new Date(), "long").toUpperCase();
 
   return (
     <div className="w-full max-w-[480px] md:max-w-3xl mx-auto">
@@ -232,8 +231,8 @@ export function ClientHomePage() {
                           <Icon name="fitness_center" size={20} />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[15px] font-semibold truncate">{w.title}</div>
-                          <div className="text-xs text-primary font-medium">
+                          <div className="text-[15px] font-semibold leading-snug line-clamp-2">{w.title}</div>
+                          <div className="text-xs text-primary font-medium mt-0.5">
                             {w.is_any_day
                               ? "Any day · Tap to start"
                               : "Trainer suggested today · Tap to start"}
@@ -399,7 +398,7 @@ export function ClientHomePage() {
                       </span>
                     </div>
                     <span className="text-[11px] text-on-surface-muted tabular-nums shrink-0">
-                      {new Date(note.created_at).toLocaleDateString()}
+                      {formatDate(note.created_at)}
                     </span>
                   </div>
                   <p className="text-sm text-on-surface-secondary leading-relaxed whitespace-pre-line">

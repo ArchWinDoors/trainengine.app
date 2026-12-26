@@ -4,6 +4,7 @@ import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { Icon } from "../components/Icon";
 import { ModalDialog } from "../components/ModalDialog";
 import { apiFetch } from "../lib/api";
+import { formatWeekdayDate } from "../lib/formatDate";
 
 type MealSlot = "breakfast" | "lunch" | "dinner" | "snacks";
 type AddModalTab = "search" | "recent" | "ai" | "custom";
@@ -157,9 +158,7 @@ function formatDisplayDate(iso: string): string {
   if (iso === today) return "Today";
   if (iso === getLocalIsoDate(-1)) return "Yesterday";
   if (iso === getLocalIsoDate(1)) return "Tomorrow";
-  const [y, m, d] = iso.split("-").map(Number);
-  const dt = new Date(y, (m || 1) - 1, d || 1);
-  return dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return formatWeekdayDate(iso, "short");
 }
 
 function defaultMealSlotForNow(): MealSlot {
@@ -701,7 +700,7 @@ export function ClientNutritionPage() {
           className="h-11 rounded-2xl bg-surface-card hover:bg-surface-card-elevated border border-outline-subtle px-2.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-on-surface cursor-pointer transition-colors"
         >
           <Icon name="search" size={17} className="text-primary shrink-0" />
-          <span className="truncate">Search Food</span>
+          <span className="truncate">Search</span>
         </button>
         <button
           type="button"

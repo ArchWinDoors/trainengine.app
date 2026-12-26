@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { apiFetch } from "../lib/api";
+import { formatDate } from "../lib/formatDate";
 
 interface CheckInQuestion {
   id: string;
@@ -107,9 +108,7 @@ export function ClientCheckInPage() {
     submitMutation.mutate();
   }
 
-  const todayFormatted = new Date()
-    .toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
-    .toUpperCase();
+  const todayFormatted = formatDate(new Date()).toUpperCase();
 
   const durationMins = durationParam ? Math.max(1, Math.round(Number(durationParam) / 60)) : null;
 
@@ -340,7 +339,7 @@ export function ClientCheckInPage() {
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-on-surface">{sub.title}</span>
                 <span className="font-mono text-on-surface-muted">
-                  {String(sub.submitted_date).slice(0, 10)}
+                  {formatDate(sub.submitted_date)}
                 </span>
               </div>
               {sub.trainer_feedback ? (

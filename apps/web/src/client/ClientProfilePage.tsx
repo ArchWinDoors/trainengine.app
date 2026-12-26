@@ -6,6 +6,7 @@ import { ModalDialog } from "../components/ModalDialog";
 import { AVATAR_PRESETS, AvatarPresetSvg, UserAvatar, type AvatarCategory } from "../components/UserAvatar";
 import { useApp } from "../context/AppContext";
 import { ApiError, apiFetch } from "../lib/api";
+import { formatDate, formatShortDate } from "../lib/formatDate";
 import { isNativeApp, setNativeAuthToken } from "../lib/native";
 import {
   connectAndSyncNativeHealth,
@@ -653,7 +654,7 @@ export function ClientProfilePage() {
               <li key={entry.id} className="py-2 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold tabular-nums">{entry.weight_kg} kg</span>
-                  <span className="text-on-surface-muted tabular-nums">{entry.logged_date}</span>
+                  <span className="text-on-surface-muted tabular-nums">{formatDate(entry.logged_date)}</span>
                   {entry.source === "health_sync" && (
                     <span className="px-1.5 py-0.5 rounded bg-primary-tint text-primary text-[10px] font-semibold">
                       Synced
@@ -718,8 +719,8 @@ export function ClientProfilePage() {
                 className="w-full rounded-t-lg bg-primary transition-all"
                 style={{ height: `${Math.max(8, Math.round((s.steps / maxSteps) * 100))}%` }}
               />
-              <span className="text-[10px] text-on-surface-muted tabular-nums">
-                {String(s.logged_date).slice(5, 10)}
+              <span className="text-[10px] text-on-surface-muted tabular-nums whitespace-nowrap">
+                {formatShortDate(s.logged_date)}
               </span>
             </div>
           ))}

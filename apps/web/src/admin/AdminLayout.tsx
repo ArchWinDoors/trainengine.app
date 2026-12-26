@@ -207,7 +207,7 @@ export function AdminLayout() {
           onClick={() => setDrawerOpen(false)}
         />
         <aside
-          className={`absolute top-0 left-0 bottom-0 w-[272px] max-w-[82vw] bg-[#151517] border-r border-outline-subtle px-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] flex flex-col justify-between shadow-2xl transition-transform duration-200 ease-out ${
+          className={`absolute top-0 left-0 bottom-0 w-[272px] max-w-[82vw] bg-[#151517] border-r border-outline-subtle px-4 pt-[calc(var(--safe-top)+1rem)] pb-[calc(var(--safe-bottom)+1rem)] flex flex-col justify-between shadow-2xl transition-transform duration-200 ease-out ${
             drawerOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >

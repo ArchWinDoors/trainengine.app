@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { formatShortDate, formatWeekdayDate } from "../lib/formatDate";
 import { MuscleHeatmap, type MuscleGroupKey, type MuscleGroupStat } from "./MuscleHeatmap";
 
 export interface WorkoutHistorySession {
@@ -794,11 +795,7 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
                 {historyData.sessions.map((sess) => {
                   const expanded = Boolean(expandedHistoryIds[sess.id]);
                   const mins = Math.max(1, Math.round((sess.durationSeconds || 0) / 60));
-                  const dateStr = new Date(sess.completedAt ?? sess.startedAt).toLocaleDateString("en-US", {
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
-                  });
+                  const dateStr = formatWeekdayDate(sess.completedAt ?? sess.startedAt, "short");
                   return (
                     <div
                       key={sess.id}
@@ -1067,10 +1064,7 @@ export function TrainingStatisticsPanel({ onBackToPlans, onInspectExercise }: Pr
               </div>
               <div className="bg-surface-card border border-outline-subtle rounded-[22px] overflow-hidden divide-y divide-outline-subtle">
                 {bucket.records.map((rec) => {
-                  const dayLabel = new Date(rec.performedAt).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "2-digit",
-                  });
+                  const dayLabel = formatShortDate(rec.performedAt);
                   return (
                     <button
                       key={rec.id}
