@@ -141,6 +141,57 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     });
 
     if (!userRow || !(await verifyPassword(parsed.data.password, userRow.password_hash))) {
+      // Zero-leak wrong-studio helper: if the user entered a valid email + matching password
+      // for a *different* active studio, tell them which studio their account belongs to
+      // (only triggers when password verifies, so no email enumeration is possible).
+      if (req.tenant.mode === "trainer" && req.tenant.trainerId) {
+        const otherAccounts = await withRlsTx({ role: "auth_system" }, async (db) => {
+          const res = await db.query<{
+            trainer_id: string;
+            slug: string;
+            brand_name: string;
+            password_hash: string | null;
+            hostname: string | null;
+          }>(
+            `SELECT u.trainer_id,
+                    t.slug,
+                    b.brand_name,
+                    u.password_hash,
+                    (
+                      SELECT d.hostname
+                      FROM trainer_domains d
+                      WHERE d.trainer_id = t.id
+                      ORDER BY d.is_primary DESC, (d.domain_type = 'subdomain') DESC, d.created_at ASC
+                      LIMIT 1
+                    ) AS hostname
+             FROM users u
+             JOIN trainers t ON t.id = u.trainer_id
+             JOIN trainer_branding b ON b.trainer_id = t.id
+             WHERE u.trainer_id IS NOT NULL
+               AND u.trainer_id <> $1
+               AND LOWER(u.email) = $2
+               AND u.is_active = TRUE
+               AND t.status = 'active'
+             ORDER BY u.created_at DESC
+             LIMIT 5`,
+            [req.tenant!.trainerId, email]
+          );
+          return res.rows;
+        });
+
+        for (const cand of otherAccounts) {
+          if (await verifyPassword(parsed.data.password, cand.password_hash)) {
+            const targetHost = cand.hostname || `${cand.slug}.${config.PLATFORM_DOMAIN}`;
+            return reply.code(409).send({
+              error: `This account belongs to ${cand.brand_name}, not ${req.tenant.brandName}. Tap "Switch Studio" above to switch to ${cand.brand_name}.`,
+              wrongStudio: {
+                hostname: targetHost,
+                brandName: cand.brand_name,
+              },
+            });
+          }
+        }
+      }
       return reply.code(401).send({ error: "Invalid email or password" });
     }
 
@@ -326,7 +377,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
       const rows: StudioRow[] = [];
       if (email && email.includes("@")) {
-        const res = await db.query<StudioRow>(
+        const res = await db.query<StudioRow & { has_active_user: boolean }>(
           `SELECT DISTINCT ON (t.id)
                   t.id AS trainer_id,
                   t.slug,
@@ -341,7 +392,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
                   b.logo_url,
                   b.logo_light_url,
                   b.icon_url,
-                  b.primary_color_hex
+                  b.primary_color_hex,
+                  EXISTS (
+                    SELECT 1 FROM users u
+                    WHERE u.trainer_id = t.id AND LOWER(u.email) = $1 AND u.is_active = TRUE
+                  ) AS has_active_user
            FROM trainers t
            JOIN trainer_branding b ON b.trainer_id = t.id
            WHERE t.status = 'active'
@@ -359,10 +414,15 @@ export async function registerAuthRoutes(app: FastifyInstance) {
            ORDER BY t.id`,
           [email]
         );
+        // Prioritize studios where the user already has an active account over pending invites
+        res.rows.sort((a, b) => Number(b.has_active_user) - Number(a.has_active_user));
         rows.push(...res.rows);
       } else {
         const cleanHost = query.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim();
         const slugLike = cleanHost.split(".")[0] || cleanHost;
+        // Require at least 3 chars for substring brand matching so 1-2 letter queries
+        // only match exact studio slugs (e.g. "jb") instead of random partial letters.
+        const allowBrandSubstring = query.length >= 3;
         const res = await db.query<StudioRow>(
           `SELECT DISTINCT ON (t.id)
                   t.id AS trainer_id,
@@ -386,11 +446,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
              AND (
                LOWER(t.slug) = $1
                OR LOWER(td.hostname) = $2
-               OR LOWER(b.brand_name) LIKE $3
+               OR ($4::boolean AND LOWER(b.brand_name) LIKE $3)
              )
            ORDER BY t.id
            LIMIT 10`,
-          [slugLike, cleanHost, `%${query}%`]
+          [slugLike, cleanHost, `%${query}%`, allowBrandSubstring]
         );
         rows.push(...res.rows);
       }

@@ -28,6 +28,7 @@ export function LoginPage() {
   const [fullName, setFullName] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(() => searchParams.get("error"));
+  const [wrongStudio, setWrongStudio] = useState<{ hostname: string; brandName: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Forgot Password mode state
@@ -200,6 +201,7 @@ export function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setWrongStudio(null);
     setSubmitting(true);
     try {
       let role: string;
@@ -226,7 +228,15 @@ export function LoginPage() {
       else if (role === "trainer") navigate("/admin", { replace: true });
       else navigate("/app", { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Unable to sign in");
+      if (err instanceof ApiError) {
+        setError(err.message);
+        const ws = (err.data as { wrongStudio?: { hostname: string; brandName: string } } | null)?.wrongStudio;
+        if (ws?.hostname && ws?.brandName) {
+          setWrongStudio(ws);
+        }
+      } else {
+        setError("Unable to sign in");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -521,9 +531,28 @@ export function LoginPage() {
               {error && (
                 <div
                   role="alert"
-                  className="px-3.5 py-2.5 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm"
+                  className="px-3.5 py-2.5 rounded-xl bg-destructive-tint border border-destructive/30 text-destructive text-sm flex flex-col gap-2.5"
                 >
-                  {error}
+                  <span>{error}</span>
+                  {wrongStudio && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const target = wrongStudio;
+                        setError(null);
+                        setWrongStudio(null);
+                        if (inNativeApp) {
+                          await selectNativeStudio(target.hostname);
+                        } else {
+                          window.location.href = `https://${target.hostname}/login`;
+                        }
+                      }}
+                      className="self-start h-9 px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Icon name="swap_horiz" size={16} />
+                      <span>Switch to {wrongStudio.brandName}</span>
+                    </button>
+                  )}
                 </div>
               )}
 
