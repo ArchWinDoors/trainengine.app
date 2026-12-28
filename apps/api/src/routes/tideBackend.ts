@@ -805,6 +805,8 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
       service: "tide-calendar-on-trainengine",
       mcpTools: MCP_TOOLS.length,
       googleOAuthConfigured: Boolean(config.TIDE_GOOGLE_CLIENT_ID && config.TIDE_GOOGLE_CLIENT_SECRET),
+      geminiConfigured: Boolean(config.GEMINI_API_KEY),
+      geminiDefaultModel: config.GEMINI_TEXT_MODEL || "gemini-flash-latest",
     })
   );
 
@@ -1082,6 +1084,66 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
       }
     );
     return reply.send({ ok: true });
+  });
+
+  // =========================================================================
+  // 2B. SERVER-SIDE GEMINI PROXY (uses GEMINI_API_KEY from trainengine .env)
+  // =========================================================================
+  app.get("/api/tide/gemini/models", async (req, reply) => {
+    const principal = await requirePrincipal(req, reply);
+    if (!principal) return;
+    const key = (config.GEMINI_API_KEY || "").trim();
+    if (!key) {
+      return reply.code(503).send({ error: "GEMINI_API_KEY is not configured in TrainEngine .env" });
+    }
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      return reply.code(res.status).send({ error: `Gemini models error: ${text.slice(0, 300)}` });
+    }
+    reply.header("Content-Type", "application/json; charset=utf-8");
+    return reply.send(text);
+  });
+
+  app.post("/api/tide/gemini/generate", async (req, reply) => {
+    const principal = await requirePrincipal(req, reply);
+    if (!principal) return;
+    const key = (config.GEMINI_API_KEY || "").trim();
+    if (!key) {
+      return reply.code(503).send({ error: "GEMINI_API_KEY is not configured in TrainEngine .env" });
+    }
+    const body = (req.body ?? {}) as {
+      model?: string;
+      system_instruction?: unknown;
+      contents?: unknown;
+      generationConfig?: unknown;
+    };
+    const rawModel = String(body.model || config.GEMINI_TEXT_MODEL || "gemini-flash-latest").trim();
+    const safeModel = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : "gemini-flash-latest";
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(body.system_instruction ? { system_instruction: body.system_instruction } : {}),
+          contents: body.contents ?? [],
+          generationConfig: body.generationConfig ?? {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+          },
+        }),
+      }
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      return reply.code(res.status).send({ error: `Gemini API error: ${text.slice(0, 300)}` });
+    }
+    reply.header("Content-Type", "application/json; charset=utf-8");
+    return reply.send(text);
   });
 
   // =========================================================================
