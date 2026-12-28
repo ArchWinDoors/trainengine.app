@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS client_api_tokens (
     client_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE UNIQUE,
     token_hash   TEXT NOT NULL UNIQUE,
     token_prefix TEXT NOT NULL,
-    label        TEXT NOT NULL DEFAULT 'Personal REST API (TideCalendar)',
+    label        TEXT NOT NULL DEFAULT '3rd Party API Key',
     last_used_at TIMESTAMPTZ,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()

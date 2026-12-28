@@ -899,7 +899,7 @@ export function ClientProfilePage() {
         </section>
       )}
 
-      {/* Personal REST API Key Card (for TideCalendar & external family tools) */}
+      {/* 3rd Party API Key Card */}
       <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 sm:p-5 flex flex-col gap-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -907,9 +907,9 @@ export function ClientProfilePage() {
               <Icon name="api" size={20} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base font-bold truncate">Personal REST API (TideCalendar)</h2>
+              <h2 className="text-base font-bold truncate">3rd Party API Key</h2>
               <p className="text-xs text-on-surface-secondary">
-                Sync your habits, meals, and scheduled workouts with external apps via API key
+                Sync your habits, meals, and scheduled workouts with external apps via REST API
               </p>
             </div>
           </div>
@@ -939,7 +939,7 @@ export function ClientProfilePage() {
         {freshPersonalApiToken && (
           <div className="rounded-xl bg-primary-tint/40 border border-primary-border p-3 flex flex-col gap-2">
             <div className="text-[11px] text-primary font-semibold">
-              Copy this API key now — it will only be shown once. Paste it into TideCalendar Settings.
+              Copy this API key now — it will only be shown once.
             </div>
             <div className="flex gap-2">
               <input
