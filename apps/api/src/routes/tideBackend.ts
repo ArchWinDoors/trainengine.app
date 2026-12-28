@@ -833,26 +833,34 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
   app.put("/api/tide/api/v1/sync", handlePutSync);
 
   // =========================================================================
-  // 2. SERVER-SIDE GOOGLE WORKSPACE OAUTH BROKER (iPhone, iPad & Web)
+  // 2. SERVER-SIDE GOOGLE WORKSPACE OAUTH BROKER (Multi-Account: Mac, iOS, Web)
   // =========================================================================
   app.get("/api/tide/google/status", async (req, reply) => {
     const principal = await requirePrincipal(req, reply);
     if (!principal) return;
-    const row = await withRlsTx(
+    const rows = await withRlsTx(
       { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
       async (db) => {
-        const res = await db.query<{ google_email: string | null; expires_at: string }>(
-          `SELECT google_email, expires_at FROM tide_google_connections WHERE client_id = $1 LIMIT 1`,
+        const res = await db.query<{ google_email: string; expires_at: string }>(
+          `SELECT google_email, expires_at
+           FROM tide_google_connections
+           WHERE client_id = $1
+           ORDER BY updated_at DESC`,
           [principal.clientId]
         );
-        return res.rows[0] ?? null;
+        return res.rows;
       }
     );
+    const primary = rows[0] ?? null;
     return reply.send({
       configured: Boolean(config.TIDE_GOOGLE_CLIENT_ID && config.TIDE_GOOGLE_CLIENT_SECRET),
-      connected: Boolean(row),
-      email: row?.google_email ?? null,
-      expiresAt: row ? new Date(row.expires_at).getTime() : null,
+      connected: rows.length > 0,
+      email: primary?.google_email ?? null,
+      expiresAt: primary ? new Date(primary.expires_at).getTime() : null,
+      accounts: rows.map((r) => ({
+        email: r.google_email,
+        expiresAt: new Date(r.expires_at).getTime(),
+      })),
       callbackUrl: getCallbackUrl(req),
     });
   });
@@ -892,7 +900,7 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
       scope: TIDE_GOOGLE_SCOPES,
       access_type: "offline",
       include_granted_scopes: "true",
-      prompt: "consent",
+      prompt: "select_account consent",
       state: stateToken,
     });
 
@@ -954,17 +962,19 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
       scope?: string;
     };
 
-    let googleEmail: string | null = null;
+    let googleEmail = "primary";
     try {
       const infoRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
       });
       if (infoRes.ok) {
         const info = (await infoRes.json()) as { email?: string };
-        googleEmail = info.email ?? null;
+        if (info.email && info.email.trim()) {
+          googleEmail = info.email.trim().toLowerCase();
+        }
       }
     } catch {
-      // Optional email display
+      // Fallback to primary
     }
 
     const expiresAt = new Date(Date.now() + (tokenJson.expires_in ?? 3600) * 1000);
@@ -980,9 +990,8 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
           `INSERT INTO tide_google_connections (
              client_id, trainer_id, google_email, access_token_enc, refresh_token_enc, expires_at, scopes, updated_at
            ) VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-           ON CONFLICT (client_id) DO UPDATE
-           SET google_email = COALESCE(EXCLUDED.google_email, tide_google_connections.google_email),
-               access_token_enc = EXCLUDED.access_token_enc,
+           ON CONFLICT (client_id, google_email) DO UPDATE
+           SET access_token_enc = EXCLUDED.access_token_enc,
                refresh_token_enc = COALESCE(EXCLUDED.refresh_token_enc, tide_google_connections.refresh_token_enc),
                expires_at = EXCLUDED.expires_at,
                scopes = EXCLUDED.scopes,
@@ -994,47 +1003,28 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
 
     if (state.returnUrl) {
       const sep = state.returnUrl.includes("?") ? "&" : "?";
-      return reply.redirect(`${state.returnUrl}${sep}tide_google=connected`);
+      return reply.redirect(`${state.returnUrl}${sep}tide_google=connected&email=${encodeURIComponent(googleEmail)}`);
     }
 
     return reply
       .type("text/html; charset=utf-8")
       .send(
-        `<!doctype html><html><body style="font-family:sans-serif;background:#FDF9F3;color:#1C1C18;padding:40px;text-align:center"><h2>Google Workspace Connected!</h2><p>${googleEmail ?? "Your family account"} is linked to TideCalendar. You can return to the app now.</p></body></html>`
+        `<!doctype html><html><body style="font-family:sans-serif;background:#FDF9F3;color:#1C1C18;padding:40px;text-align:center"><h2>Google Account Connected!</h2><p>${googleEmail} is now linked to Maede. You can return to the app now.</p></body></html>`
       );
   });
 
-  app.get("/api/tide/google/token", async (req, reply) => {
-    const principal = await requirePrincipal(req, reply);
-    if (!principal) return;
-
-    const row = await withRlsTx(
-      { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
-      async (db) => {
-        const res = await db.query<{
-          google_email: string | null;
-          access_token_enc: string;
-          refresh_token_enc: string | null;
-          expires_at: string;
-        }>(
-          `SELECT google_email, access_token_enc, refresh_token_enc, expires_at
-           FROM tide_google_connections
-           WHERE client_id = $1
-           LIMIT 1`,
-          [principal.clientId]
-        );
-        return res.rows[0] ?? null;
-      }
-    );
-
-    if (!row) {
-      return reply.code(404).send({ error: "Google account not connected yet." });
+  async function refreshConnectionRow(
+    principal: ResolvedApiPrincipal,
+    row: {
+      google_email: string;
+      access_token_enc: string;
+      refresh_token_enc: string | null;
+      expires_at: string;
     }
-
+  ): Promise<{ email: string; accessToken: string; expiresAt: number } | null> {
     let accessToken = decryptSecret(row.access_token_enc, config.SESSION_SECRET);
     let expiresAtMs = new Date(row.expires_at).getTime();
 
-    // Auto-refresh silently if expired or expiring within 2 minutes
     if (expiresAtMs - Date.now() < 120_000 && row.refresh_token_enc) {
       const refreshToken = decryptSecret(row.refresh_token_enc, config.SESSION_SECRET);
       const refreshRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -1057,30 +1047,129 @@ export async function registerTideBackendRoutes(app: FastifyInstance) {
           { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
           async (db) => {
             await db.query(
-              `UPDATE tide_google_connections SET access_token_enc = $1, expires_at = $2, updated_at = now() WHERE client_id = $3`,
-              [nextEnc, new Date(expiresAtMs), principal.clientId]
+              `UPDATE tide_google_connections
+               SET access_token_enc = $1, expires_at = $2, updated_at = now()
+               WHERE client_id = $3 AND google_email = $4`,
+              [nextEnc, new Date(expiresAtMs), principal.clientId, row.google_email]
             );
           }
         );
       } else {
-        return reply.code(401).send({ error: "Google refresh token expired. Please reconnect Google in Settings." });
+        return null;
       }
     }
 
-    return reply.send({
+    return {
+      email: row.google_email,
       accessToken,
       expiresAt: expiresAtMs,
-      email: row.google_email ?? "",
-    });
+    };
+  }
+
+  // Return fresh tokens for ALL connected Google accounts
+  app.get("/api/tide/google/tokens", async (req, reply) => {
+    const principal = await requirePrincipal(req, reply);
+    if (!principal) return;
+
+    const rows = await withRlsTx(
+      { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
+      async (db) => {
+        const res = await db.query<{
+          google_email: string;
+          access_token_enc: string;
+          refresh_token_enc: string | null;
+          expires_at: string;
+        }>(
+          `SELECT google_email, access_token_enc, refresh_token_enc, expires_at
+           FROM tide_google_connections
+           WHERE client_id = $1
+           ORDER BY updated_at DESC`,
+          [principal.clientId]
+        );
+        return res.rows;
+      }
+    );
+
+    const accounts: Array<{ email: string; accessToken: string; expiresAt: number }> = [];
+    const expiredEmails: string[] = [];
+    for (const row of rows) {
+      const refreshed = await refreshConnectionRow(principal, row);
+      if (refreshed) accounts.push(refreshed);
+      else expiredEmails.push(row.google_email);
+    }
+
+    return reply.send({ accounts, expiredEmails });
+  });
+
+  app.get("/api/tide/google/token", async (req, reply) => {
+    const principal = await requirePrincipal(req, reply);
+    if (!principal) return;
+    const requestedEmail = String(((req.query as Record<string, string | undefined>) ?? {}).email || "")
+      .trim()
+      .toLowerCase();
+
+    const row = await withRlsTx(
+      { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
+      async (db) => {
+        const res = requestedEmail
+          ? await db.query<{
+              google_email: string;
+              access_token_enc: string;
+              refresh_token_enc: string | null;
+              expires_at: string;
+            }>(
+              `SELECT google_email, access_token_enc, refresh_token_enc, expires_at
+               FROM tide_google_connections
+               WHERE client_id = $1 AND LOWER(google_email) = $2
+               LIMIT 1`,
+              [principal.clientId, requestedEmail]
+            )
+          : await db.query<{
+              google_email: string;
+              access_token_enc: string;
+              refresh_token_enc: string | null;
+              expires_at: string;
+            }>(
+              `SELECT google_email, access_token_enc, refresh_token_enc, expires_at
+               FROM tide_google_connections
+               WHERE client_id = $1
+               ORDER BY updated_at DESC
+               LIMIT 1`,
+              [principal.clientId]
+            );
+        return res.rows[0] ?? null;
+      }
+    );
+
+    if (!row) {
+      return reply.code(404).send({ error: "Google account not connected yet." });
+    }
+
+    const refreshed = await refreshConnectionRow(principal, row);
+    if (!refreshed) {
+      return reply.code(401).send({ error: "Google refresh token expired. Please reconnect Google in Settings." });
+    }
+
+    return reply.send(refreshed);
   });
 
   app.delete("/api/tide/google/disconnect", async (req, reply) => {
     const principal = await requirePrincipal(req, reply);
     if (!principal) return;
+    const targetEmail = String(((req.query as Record<string, string | undefined>) ?? {}).email || "")
+      .trim()
+      .toLowerCase();
     await withRlsTx(
       { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
       async (db) => {
-        await db.query(`DELETE FROM tide_google_connections WHERE client_id = $1`, [principal.clientId]);
+        if (targetEmail) {
+          await db.query(
+            `DELETE FROM tide_google_connections WHERE client_id = $1 AND LOWER(google_email) = $2`,
+            [principal.clientId, targetEmail]
+          );
+        } else {
+          await db.query(`DELETE FROM tide_google_connections WHERE client_id = $1`, [principal.clientId]);
+        }
       }
     );
     return reply.send({ ok: true });
