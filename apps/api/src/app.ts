@@ -11,9 +11,11 @@ import {
 import { extractRequestHost, resolveTenantByHost } from "./middleware/tenant.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerClientRoutes } from "./routes/client.js";
+import { registerExternalApiRoutes } from "./routes/externalApi.js";
 import { registerHtmlEntryRoute } from "./routes/htmlEntry.js";
 import { registerPlatformRoutes } from "./routes/platform.js";
 import { registerPublicRoutes } from "./routes/public.js";
+import { registerTideBackendRoutes } from "./routes/tideBackend.js";
 import { registerTrainerRoutes } from "./routes/trainer.js";
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
@@ -40,6 +42,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(cors, {
     origin: true,
     credentials: true,
+    allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Health-Sync-Token", "X-Dev-Host"],
   });
 
   app.decorateRequest("tenant", null);
@@ -54,7 +57,10 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     // Allow health, brand bootstrap, auth routes, and authenticated platform_admins during maintenance
     const urlPath = req.url.split("?")[0];
     const bypassPaths = ["/api/health", "/api/public/brand", "/api/public/manifest.webmanifest", "/api/internal/verify-domain"];
-    const isAuthRoute = urlPath.startsWith("/api/auth/") || urlPath.startsWith("/media/public/");
+    const isAuthRoute =
+      urlPath.startsWith("/api/auth/") ||
+      urlPath.startsWith("/api/tide/google/callback") ||
+      urlPath.startsWith("/media/public/");
     const isAdmin = req.authUser?.role === "platform_admin";
 
     if (!isAdmin && !isAuthRoute && !bypassPaths.includes(urlPath)) {
@@ -82,6 +88,8 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await registerPlatformRoutes(app);
   await registerTrainerRoutes(app);
   await registerClientRoutes(app);
+  await registerExternalApiRoutes(app);
+  await registerTideBackendRoutes(app);
   await registerHtmlEntryRoute(app);
 
   return app;

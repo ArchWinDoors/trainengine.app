@@ -143,9 +143,22 @@ export function ClientProfilePage() {
     queryFn: () => apiFetch<{ entries: BodyWeightEntry[] }>("/api/client/body-weight"),
   });
 
+  const [freshPersonalApiToken, setFreshPersonalApiToken] = useState<string | null>(null);
+
   const { data: syncStatus } = useQuery({
     queryKey: ["client-health-sync-status"],
     queryFn: () => apiFetch<HealthSyncStatus>("/api/client/health-sync/status"),
+  });
+
+  const { data: personalApiStatus } = useQuery({
+    queryKey: ["client-personal-api-status"],
+    queryFn: () =>
+      apiFetch<{
+        enabled: boolean;
+        baseUrl: string;
+        tokenPrefix: string | null;
+        lastUsedAt: string | null;
+      }>("/api/client/personal-api/status"),
   });
 
   const savePreferences = useMutation({
@@ -224,6 +237,25 @@ export function ClientProfilePage() {
       setFreshToken(null);
       setTestSyncMsg(null);
       qc.invalidateQueries({ queryKey: ["client-health-sync-status"] });
+    },
+  });
+
+  const generatePersonalApiToken = useMutation({
+    mutationFn: () =>
+      apiFetch<{ token: string; tokenPrefix: string; baseUrl: string }>("/api/client/personal-api/token", {
+        method: "POST",
+      }),
+    onSuccess: (res) => {
+      setFreshPersonalApiToken(res.token);
+      qc.invalidateQueries({ queryKey: ["client-personal-api-status"] });
+    },
+  });
+
+  const revokePersonalApiToken = useMutation({
+    mutationFn: () => apiFetch("/api/client/personal-api/token", { method: "DELETE" }),
+    onSuccess: () => {
+      setFreshPersonalApiToken(null);
+      qc.invalidateQueries({ queryKey: ["client-personal-api-status"] });
     },
   });
 
@@ -866,6 +898,100 @@ export function ClientProfilePage() {
           </button>
         </section>
       )}
+
+      {/* Personal REST API Key Card (for TideCalendar & external family tools) */}
+      <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 sm:p-5 flex flex-col gap-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary-tint text-primary flex items-center justify-center shrink-0">
+              <Icon name="api" size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold truncate">Personal REST API (TideCalendar)</h2>
+              <p className="text-xs text-on-surface-secondary">
+                Sync your habits, meals, and scheduled workouts with external apps via API key
+              </p>
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+              personalApiStatus?.enabled
+                ? "bg-success-tint text-success"
+                : "bg-surface-card-elevated text-on-surface-muted"
+            }`}
+          >
+            {personalApiStatus?.enabled ? "Active" : "Off"}
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-card-elevated border border-outline-subtle px-3 py-2">
+            <span className="text-on-surface-secondary shrink-0">Base URL</span>
+            <code className="font-mono text-on-surface truncate">
+              {personalApiStatus?.baseUrl ?? "https://trainengine.app"}
+            </code>
+          </div>
+          <div className="text-[11px] font-mono text-on-surface-muted px-1">
+            GET/POST /api/v1/habits · /api/v1/meals · /api/v1/workouts · /api/v1/summary
+          </div>
+        </div>
+
+        {freshPersonalApiToken && (
+          <div className="rounded-xl bg-primary-tint/40 border border-primary-border p-3 flex flex-col gap-2">
+            <div className="text-[11px] text-primary font-semibold">
+              Copy this API key now — it will only be shown once. Paste it into TideCalendar Settings.
+            </div>
+            <div className="flex gap-2">
+              <input
+                readOnly
+                value={freshPersonalApiToken}
+                className="flex-1 min-w-0 h-9 rounded-lg bg-surface-input border border-outline-subtle px-2.5 text-xs font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => void copyText("personal-api-key", freshPersonalApiToken)}
+                className="h-9 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer shrink-0"
+              >
+                {copiedKey === "personal-api-key" ? "Copied!" : "Copy Key"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {personalApiStatus?.enabled && !freshPersonalApiToken && (
+          <div className="text-xs text-on-surface-secondary flex flex-wrap items-center justify-between gap-2 px-1">
+            <span>
+              Active key: <code className="font-mono text-on-surface">{personalApiStatus.tokenPrefix}…</code>
+            </span>
+            {personalApiStatus.lastUsedAt && (
+              <span className="text-[11px] text-on-surface-muted">
+                Last synced {new Date(personalApiStatus.lastUsedAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={generatePersonalApiToken.isPending}
+            onClick={() => generatePersonalApiToken.mutate()}
+            className="h-9 px-4 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {personalApiStatus?.enabled ? "Rotate API Key" : "Generate API Key"}
+          </button>
+          {personalApiStatus?.enabled && (
+            <button
+              type="button"
+              disabled={revokePersonalApiToken.isPending}
+              onClick={() => revokePersonalApiToken.mutate()}
+              className="h-9 px-4 rounded-full bg-destructive-tint/80 text-destructive border border-destructive/30 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Revoke Key
+            </button>
+          )}
+        </div>
+      </section>
 
       {/* Account & Privacy Card (App Store Guideline 5.1.1(v) Account Deletion + Legal Links) */}
       <section className="bg-surface-card border border-outline-subtle rounded-[20px] p-4 sm:p-5 flex flex-col gap-3">

@@ -55,6 +55,11 @@ const EnvSchema = z.object({
 
   GOOGLE_CLIENT_ID: z.string().optional().default(""),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  // Dedicated Family Google OAuth client for TideCalendar (Calendar/Gmail/Tasks/Drive scopes)
+  // Kept separate from TrainEngine's public GOOGLE_CLIENT_ID so public sign-in stays unaffected
+  TIDE_GOOGLE_CLIENT_ID: z.string().optional().default(""),
+  TIDE_GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  TIDE_OAUTH_CALLBACK_URL: z.string().optional().default(""),
   APPLE_CLIENT_ID: z.string().optional().default(""),
   APPLE_TEAM_ID: z.string().optional().default(""),
   APPLE_KEY_ID: z.string().optional().default(""),
