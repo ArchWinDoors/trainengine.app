@@ -42,7 +42,14 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(cors, {
     origin: true,
     credentials: true,
-    allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Health-Sync-Token", "X-Dev-Host"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-TrainEngine-Client",
+      "X-API-Key",
+      "X-Health-Sync-Token",
+      "X-Dev-Host",
+    ],
   });
 
   app.decorateRequest("tenant", null);
