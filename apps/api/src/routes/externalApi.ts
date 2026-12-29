@@ -2,6 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withRlsTx } from "../db/pool.js";
+import { estimateMealWithGemini, isGeminiConfigured } from "../lib/gemini.js";
+import { searchOpenFoodFacts, type NormalizedFoodResult } from "../lib/openFoodFacts.js";
 import { requireRole } from "../middleware/auth.js";
 
 function sha256Hex(raw: string): string {
@@ -658,6 +660,9 @@ export async function registerExternalApiRoutes(app: FastifyInstance) {
     proteinGrams: z.coerce.number().min(0).max(500).default(0),
     carbsGrams: z.coerce.number().min(0).max(1000).default(0),
     fatGrams: z.coerce.number().min(0).max(500).default(0),
+    fiberGrams: z.coerce.number().min(0).max(200).default(0),
+    servings: z.coerce.number().min(0.05).max(50).default(1),
+    servingDesc: z.string().trim().max(120).optional(),
   });
 
   const handleCreateMeal = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -677,8 +682,8 @@ export async function registerExternalApiRoutes(app: FastifyInstance) {
       async (db) => {
         const res = await db.query<{ id: string }>(
           `INSERT INTO nutrition_logs (
-             trainer_id, client_id, logged_date, meal_slot, item_name, calories, protein_g, carbs_g, fat_g
-           ) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9)
+             trainer_id, client_id, logged_date, meal_slot, item_name, calories, protein_g, carbs_g, fat_g, fiber_g, servings, serving_desc
+           ) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            RETURNING id`,
           [
             principal.trainerId,
@@ -690,6 +695,9 @@ export async function registerExternalApiRoutes(app: FastifyInstance) {
             d.proteinGrams,
             d.carbsGrams,
             d.fatGrams,
+            d.fiberGrams,
+            d.servings,
+            d.servingDesc ?? null,
           ]
         );
         return res.rows[0];
@@ -703,10 +711,129 @@ export async function registerExternalApiRoutes(app: FastifyInstance) {
       title: d.title,
       calories: Math.round(d.calories),
       proteinGrams: d.proteinGrams,
+      carbsGrams: d.carbsGrams,
+      fatGrams: d.fatGrams,
+      servingDesc: d.servingDesc,
     });
   };
   app.post("/api/v1/meals", handleCreateMeal);
   app.post("/api/meals", handleCreateMeal);
+
+  // --- GET Food Database Search (/api/v1/foods/search) ---
+  app.get<{ Querystring: { q?: string; category?: string; external?: string } }>(
+    "/api/v1/foods/search",
+    async (req, reply) => {
+      const principal = await requireExternalPrincipal(req, reply);
+      if (!principal) return;
+
+      const q = (req.query.q ?? "").trim();
+      const category = (req.query.category ?? "all").trim().toLowerCase();
+      const includeExternal =
+        req.query.external !== "0" && q.length >= 2 && (category === "all" || category === "packaged");
+
+      const localRows = await withRlsTx(
+        { role: "client", trainerId: principal.trainerId, userId: principal.clientId },
+        async (db) => {
+          const params: unknown[] = [principal.clientId, principal.trainerId];
+          const clauses: string[] = [
+            `(trainer_id IS NULL OR (trainer_id = $2 AND (client_id IS NULL OR client_id = $1)))`,
+          ];
+          if (category && category !== "all") {
+            params.push(category);
+            clauses.push(`LOWER(category) = $${params.length}`);
+          }
+          if (q.length > 0) {
+            const qLower = q.toLowerCase();
+            const qNoApos = qLower.replace(/['’]/g, "");
+            params.push(`%${qLower}%`);
+            const likeIdx = params.length;
+            params.push(`%${qNoApos}%`);
+            const noAposIdx = params.length;
+            params.push(q.replace(/\D/g, "") || "__none__");
+            const codeIdx = params.length;
+            clauses.push(
+              `(LOWER(name) LIKE $${likeIdx} OR LOWER(COALESCE(brand, '')) LIKE $${likeIdx} OR REPLACE(LOWER(name), '''', '') LIKE $${noAposIdx} OR REPLACE(LOWER(COALESCE(brand, '')), '''', '') LIKE $${noAposIdx} OR COALESCE(barcode, '') = $${codeIdx})`
+            );
+          }
+
+          const sql = `
+            SELECT id, name, brand, barcode, category, serving_desc, serving_grams,
+                   calories, protein_g, carbs_g, fat_g, fiber_g, is_verified, source
+            FROM foods
+            WHERE ${clauses.join(" AND ")}
+            ORDER BY (client_id = $1) DESC, (source = 'curated') DESC, name ASC
+            LIMIT 30
+          `;
+          const res = await db.query(sql, params);
+          return res.rows;
+        }
+      );
+
+      const localItems: NormalizedFoodResult[] = localRows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        brand: r.brand ?? null,
+        barcode: r.barcode ?? null,
+        category: r.category ?? "general",
+        servingDesc: r.serving_desc,
+        servingGrams: Number(r.serving_grams ?? 100),
+        calories: Number(r.calories),
+        proteinG: Number(r.protein_g),
+        carbsG: Number(r.carbs_g),
+        fatG: Number(r.fat_g),
+        fiberG: Number(r.fiber_g ?? 0),
+        isVerified: Boolean(r.is_verified),
+        source: (r.source as "curated" | "openfoodfacts" | "custom") || "curated",
+      }));
+
+      let externalItems: NormalizedFoodResult[] = [];
+      if (includeExternal) {
+        const offHits = await searchOpenFoodFacts(q, 12);
+        const existingNames = new Set(
+          localItems.map((i) => `${i.name.toLowerCase()}|${(i.brand || "").toLowerCase()}`)
+        );
+        externalItems = offHits.filter(
+          (hit) => !existingNames.has(`${hit.name.toLowerCase()}|${(hit.brand || "").toLowerCase()}`)
+        );
+      }
+
+      return reply.send({
+        local: localItems,
+        external: externalItems,
+        items: [...localItems, ...externalItems],
+      });
+    }
+  );
+
+  // --- POST AI Meal Estimator (/api/v1/meals/ai-estimate) ---
+  app.post("/api/v1/meals/ai-estimate", async (req, reply) => {
+    const principal = await requireExternalPrincipal(req, reply);
+    if (!principal) return;
+
+    const parsed = z
+      .object({
+        description: z.string().trim().max(1000).optional(),
+        imageBase64: z.string().max(6_500_000).optional(),
+        imageMimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/heic"]).optional(),
+      })
+      .safeParse(req.body ?? {});
+
+    if (!parsed.success || (!parsed.data.description && !parsed.data.imageBase64)) {
+      return reply.code(400).send({ error: "Describe your meal or attach a photo first." });
+    }
+    if (!isGeminiConfigured()) {
+      return reply.code(503).send({ error: "AI meal estimation is not configured on this server." });
+    }
+
+    try {
+      const estimate = await estimateMealWithGemini(parsed.data);
+      return reply.send({ estimate });
+    } catch (err) {
+      return reply.code(422).send({
+        error: err instanceof Error ? err.message : "Could not estimate meal right now.",
+      });
+    }
+  });
 
   // --- GET Workouts (/api/v1/workouts & /api/workouts) ---
   const handleGetWorkouts = async (req: FastifyRequest, reply: FastifyReply) => {
